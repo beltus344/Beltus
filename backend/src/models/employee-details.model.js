@@ -1,0 +1,17 @@
+import mongoose from 'mongoose';
+
+const employeeDetailsSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
+  employeeId: { type: String, required: true, uppercase: true, trim: true, index: true },
+  email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
+  name: { type: String, required: true, trim: true, maxlength: 160 },
+  details: { type: mongoose.Schema.Types.Mixed, default: {} },
+  offerLetterEmail: {
+    status: { type: String, enum: ['pending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },
+    attempt: { type: Number, min: 0, default: 0 },
+    sentAt: { type: Date, default: null },
+    lastError: { type: String, maxlength: 300, default: '' },
+  },
+}, { timestamps: true, collection: 'employee_details' });
+
+export const EmployeeDetails = mongoose.models.EmployeeDetails || mongoose.model('EmployeeDetails', employeeDetailsSchema);

@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "keplars": {
+      "source": "KeplarsHQ/keplars-skills",
+      "commit": "b3bbdd114c7340ef2207ffc6a83bd3013537cfcf",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "3a4b681cb3a640886a50f0aad7cd11cb9cc7a26770bc79f0fe9fa9a7f8c29a87"
+    }
+  }
+}

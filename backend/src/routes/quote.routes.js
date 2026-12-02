@@ -1,0 +1,390 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate } from '../middleware/authenticate.js';
+import { Counter } from '../models/counter.model.js';
+import { Quote } from '../models/quote.model.js';
+import { Package } from '../models/package.model.js';
+import { Invoice } from '../models/invoice.model.js';
+import { User } from '../models/user.model.js';
+import { Role } from '../models/role.model.js';
+import { getOrCreateClientDetails, clientName } from '../services/client-details.service.js';
+import { mailer } from '../config/email.js';
+import { env } from '../config/env.js';
+import { HttpError } from '../utils/http-error.js';
+import { generateQuotePdf } from '../services/quote-pdf.service.js';
+
+const router = Router();
+const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
+const itemSchema = z.object({
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().max(1000).default(''),
+  packageId: idSchema.nullable().optional().default(null),
+  packageName: z.string().trim().max(120).optional().default(''),
+  quantity: z.coerce.number().min(0.01).max(1000000),
+  adjustmentPercent: z.coerce.number().min(-100).max(1000).default(0),
+  rate: z.coerce.number().min(0).max(1000000000),
+  taxable: z.boolean().default(true),
+});
+const quoteInputSchema = z.object({
+  title: z.string().trim().min(2).max(180),
+  description: z.string().trim().max(10000).default(''),
+  clientId: idSchema,
+  status: z.enum(['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired']).default('Draft'),
+  items: z.array(itemSchema).min(1).max(100),
+  taxRate: z.coerce.number().min(0).max(100).default(18),
+  pricesIncludeTax: z.boolean().default(false),
+  discountType: z.enum(['none', 'percent', 'fixed']).default('none'),
+  discountValue: z.coerce.number().min(0).max(1000000000).default(0),
+  createdDate: z.coerce.date().default(() => new Date()),
+  validUntil: z.coerce.date(),
+  terms: z.string().trim().max(5000).default(''),
+});
+const statusSchema = z.object({ status: z.enum(['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired']) });
+async function requireQuoteManager(request, _response, next) {
+  try {
+    const roles = await Role.find({ _id: { $in: request.user.roleIds } }).select('name').lean();
+    const names = new Set(roles.map((item) => String(item.name || '').trim().toLowerCase()));
+    const isAdmin = names.has('admin') || names.has('super admin');
+    const role = isAdmin ? 'admin' : names.has('employee') ? 'employee' : '';
+    if (!role) throw new HttpError(403, 'QUOTE_ACCESS_DENIED', 'Only Admin, Super Admin, and Employee accounts can manage quotes.');
+    request.quoteRole = role;
+    next();
+  } catch (error) { next(error); }
+}
+
+function quoteOwnerQuery(request, id) {
+  return { ...(id ? { _id: id } : {}), ...(request.quoteRole === 'admin' ? {} : { createdById: request.user.id }) };
+}
+
+function assertEmployeeQuoteEditable(request, quote) {
+  if (request.quoteRole === 'employee' && !['Draft', 'Sent'].includes(quote.status)) {
+    throw new HttpError(403, 'QUOTE_STATUS_ADMIN_MANAGED', 'This quote status is managed by Admin. Employees can edit only Draft or Sent quotes.');
+  }
+}
+
+function assertEmployeeStatusAllowed(request, status) {
+  if (request.quoteRole === 'employee' && !['Draft', 'Sent'].includes(status)) {
+    throw new HttpError(403, 'QUOTE_STATUS_ADMIN_MANAGED', 'Employees can set a quote status to Draft or Sent only.');
+  }
+}
+
+async function findAccessibleQuote(request, id) {
+  const quote = await Quote.findOne(quoteOwnerQuery(request, id));
+  if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found or is not assigned to your account.');
+  return quote;
+}
+
+async function senderDetails(request) {
+  const user = await User.findById(request.user.id).select('firstName lastName email').lean();
+  if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Your account could not be verified. Sign in again.');
+  return {
+    name: request.quoteRole === 'admin' ? 'Admin' : [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email,
+    email: user.email,
+    role: request.quoteRole === 'admin' ? 'Admin' : 'Employee',
+  };
+}
+
+function calculateTotals(input) {
+  const items = input.items.map((item) => {
+    const grossAmount = Math.max(0, item.quantity * item.rate * (1 + item.adjustmentPercent / 100));
+    const amount = input.pricesIncludeTax && item.taxable && input.taxRate > 0
+      ? grossAmount / (1 + input.taxRate / 100) : grossAmount;
+    return { ...item, amount: Math.round(amount * 100) / 100 };
+  });
+  const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+  const taxableSubtotal = items.filter((item) => item.taxable).reduce((sum, item) => sum + item.amount, 0);
+  const discountTotal = Math.min(subtotal, input.discountType === 'percent'
+    ? subtotal * Math.min(input.discountValue, 100) / 100
+    : input.discountType === 'fixed' ? input.discountValue : 0);
+  const taxableDiscount = subtotal ? discountTotal * taxableSubtotal / subtotal : 0;
+  const taxTotal = taxableSubtotal ? (taxableSubtotal - taxableDiscount) * input.taxRate / 100 : 0;
+  return {
+    items,
+    subtotal: Math.round(subtotal * 100) / 100,
+    discountTotal: Math.round(discountTotal * 100) / 100,
+    taxTotal: Math.round(taxTotal * 100) / 100,
+    total: Math.round((subtotal - discountTotal + taxTotal) * 100) / 100,
+  };
+}
+
+async function findClient(clientId) {
+  const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
+  const client = await User.findOne({ _id: clientId, isActive: true, deletedAt: null, ...(clientRole ? { roles: clientRole._id } : {}) }).lean();
+  if (!client) throw new HttpError(404, 'QUOTE_CLIENT_NOT_FOUND', 'Choose an active client account for this quote.');
+  const details = await getOrCreateClientDetails(client);
+  return { clientId: client._id, clientName: details?.name || clientName(client), clientCompany: details?.details?.company || client.clientProfile?.company || '', clientEmail: client.email };
+}
+
+async function buildQuote(input) {
+  const client = await findClient(input.clientId);
+  return { ...input, ...client, ...calculateTotals(input), currency: 'INR' };
+}
+
+async function validateEmployeePackageDefaults(request, input, currentQuote = null) {
+  if (request.quoteRole !== 'employee') return;
+  const packageIds = [...new Set(input.items.map((item) => item.packageId).filter(Boolean))];
+  if (!currentQuote && packageIds.length === 0) {
+    throw new HttpError(422, 'QUOTE_PACKAGE_REQUIRED', 'Employees must select an Admin package so its saved tax rate and terms are applied.');
+  }
+  const packages = packageIds.length
+    ? await Package.find({ _id: { $in: packageIds } }).select('taxRate termsAndConditions').lean()
+    : [];
+  const defaultsMatch = packages.some((plan) =>
+    Number(plan.taxRate ?? 18) === input.taxRate
+    && String(plan.termsAndConditions || '').trim() === input.terms
+  );
+  const unchangedLegacyValues = currentQuote
+    && Number(currentQuote.taxRate) === input.taxRate
+    && String(currentQuote.terms || '').trim() === input.terms;
+  if (!defaultsMatch && !unchangedLegacyValues) {
+    throw new HttpError(403, 'QUOTE_PACKAGE_DEFAULTS_LOCKED', 'Employees must use the selected package tax rate and terms. Only Admin can change these values.');
+  }
+}
+
+async function ensureInvoiceForQuote(quote) {
+  let invoice = await Invoice.findOne({ quoteId: quote._id });
+  if (!invoice) {
+    const counter = await Counter.findOneAndUpdate({ _id: 'invoice' }, { $inc: { value: 1 } }, { upsert: true, new: true });
+    const invoiceNumber = `INV-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
+    try {
+      invoice = await Invoice.create({
+        invoiceNumber,
+        quoteId: quote._id,
+        quoteNumber: quote.quoteNumber,
+        title: quote.title,
+        description: quote.description,
+        clientId: quote.clientId,
+        clientName: quote.clientName,
+        clientCompany: quote.clientCompany,
+        clientEmail: quote.clientEmail,
+        items: quote.items.map((item) => item.toObject ? item.toObject() : item),
+        currency: quote.currency,
+        taxRate: quote.taxRate,
+        pricesIncludeTax: quote.pricesIncludeTax,
+        discountType: quote.discountType,
+        discountValue: quote.discountValue,
+        subtotal: quote.subtotal,
+        taxTotal: quote.taxTotal,
+        discountTotal: quote.discountTotal,
+        total: quote.total,
+        issuedAt: quote.acceptedAt || new Date(),
+        acceptedAt: quote.acceptedAt || new Date(),
+        terms: quote.terms,
+        sentByName: quote.sentByName,
+        sentByEmail: quote.sentByEmail,
+        sentByRole: quote.sentByRole,
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      invoice = await Invoice.findOne({ quoteId: quote._id });
+      if (!invoice) throw error;
+    }
+  }
+  if (quote.invoiceNumber !== invoice.invoiceNumber) {
+    quote.invoiceNumber = invoice.invoiceNumber;
+    await quote.save();
+  }
+  return invoice;
+}
+
+function sendQuotePdf(request, response, buffer, quote) {
+  const safeNumber = String(quote.invoiceNumber || quote.quoteNumber).replace(/[^a-zA-Z0-9_-]/g, '');
+  const mode = request.query.download === 'true' ? 'attachment' : 'inline';
+  response.set({
+    'Content-Type': 'application/pdf',
+    'Content-Length': String(buffer.length),
+    'Content-Disposition': `${mode}; filename="Beltus-${safeNumber}.pdf"`,
+    'Cache-Control': 'private, no-store, max-age=0',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  response.send(buffer);
+}
+
+async function requireClientPortal(request, _response, next) {
+  try {
+    const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
+    const hasClientRole = clientRole && request.user.roleIds.includes(String(clientRole._id));
+    if (!hasClientRole) throw new HttpError(403, 'CLIENT_ACCOUNT_REQUIRED', 'A client account is required to access these quotes.');
+    next();
+  } catch (error) { next(error); }
+}
+
+// Client routes must be registered before the Admin-only router guard below.
+router.get('/portal', authenticate, requireClientPortal, async (request, response) => {
+  const quotes = await Quote.find({ clientId: request.user.id, status: { $ne: 'Draft' } })
+    .sort({ createdDate: -1, createdAt: -1 }).limit(200).lean();
+  response.json({ ok: true, data: { quotes } });
+});
+
+router.get('/portal/:id/pdf', authenticate, requireClientPortal, async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const quote = await Quote.findOne({ _id: id, clientId: request.user.id, status: { $ne: 'Draft' } }).lean();
+  if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'This quote is not available in your client account.');
+  let pdfQuote = quote;
+  if (quote.status === 'Accepted') {
+    const invoice = await ensureInvoiceForQuote(await Quote.findById(quote._id));
+    pdfQuote = { ...quote, ...invoice.toObject(), createdDate: quote.createdDate, validUntil: quote.validUntil, documentType: 'Invoice' };
+  }
+  const pdf = await generateQuotePdf(pdfQuote);
+  sendQuotePdf(request, response, pdf, pdfQuote);
+});
+
+router.post('/portal/:id/decision', authenticate, requireClientPortal, async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const decision = z.object({ decision: z.enum(['Accepted', 'Declined']) }).parse(request.body).decision;
+  const current = await Quote.findOne({ _id: id, clientId: request.user.id });
+  if (!current || current.status === 'Draft') throw new HttpError(404, 'QUOTE_NOT_FOUND', 'This quote is not available in your client account.');
+  if (current.status === decision) {
+    const invoice = current.status === 'Accepted' ? await ensureInvoiceForQuote(current) : null;
+    return response.json({ ok: true, data: { quote: current, invoice } });
+  }
+  if (current.status !== 'Sent') throw new HttpError(409, 'QUOTE_DECISION_CLOSED', 'This quote can no longer be accepted or rejected.');
+  if (new Date(current.validUntil).getTime() < Date.now()) {
+    current.status = 'Expired';
+    await current.save();
+    throw new HttpError(409, 'QUOTE_EXPIRED', 'This quote has expired and can no longer be accepted.');
+  }
+  const decidedAt = new Date();
+  const quote = await Quote.findOneAndUpdate(
+    { _id: id, clientId: request.user.id, status: 'Sent' },
+    { $set: decision === 'Accepted' ? { status: 'Accepted', acceptedAt: decidedAt, declinedAt: null } : { status: 'Declined', declinedAt: decidedAt } },
+    { new: true, runValidators: true },
+  );
+  if (!quote) throw new HttpError(409, 'QUOTE_DECISION_CLOSED', 'This quote was already updated. Refresh the page to see its current status.');
+  const invoice = decision === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
+  response.json({ ok: true, data: { quote, invoice } });
+});
+
+router.use(authenticate, requireQuoteManager);
+
+router.get('/clients', async (_request, response) => {
+  const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
+  const users = clientRole ? await User.find({ roles: clientRole._id, isActive: true, deletedAt: null }).sort({ firstName: 1, lastName: 1 }).lean() : [];
+  const clients = await Promise.all(users.map(async (user) => {
+    const details = await getOrCreateClientDetails(user);
+    return { id: String(user._id), name: details?.name || clientName(user), email: user.email, company: details?.details?.company || user.clientProfile?.company || '' };
+  }));
+  response.json({ ok: true, data: { clients } });
+});
+
+router.get('/', async (request, response) => {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  await Quote.updateMany({ status: { $in: ['Draft', 'Sent'] }, validUntil: { $lt: today } }, { $set: { status: 'Expired' } });
+  const query = String(request.query.q || '').trim().slice(0, 100);
+  const status = ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'].includes(request.query.status) ? request.query.status : '';
+  const clientId = request.query.clientId && idSchema.safeParse(request.query.clientId).success ? request.query.clientId : '';
+  const filter = { ...(status ? { status } : {}), ...(clientId ? { clientId } : {}) };
+  if (query) filter.$or = [
+    { title: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
+    { quoteNumber: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
+    { clientName: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
+    { clientEmail: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
+  ];
+  Object.assign(filter, quoteOwnerQuery(request));
+  const quotes = await Quote.find(filter).sort({ createdDate: -1, createdAt: -1 }).limit(500).lean();
+  response.json({ ok: true, data: { quotes } });
+});
+
+router.get('/:id/pdf', async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const quote = await Quote.findOne(quoteOwnerQuery(request, id)).lean();
+  if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found or is not assigned to your account.');
+  const quoteData = quote;
+  let pdfQuote = quoteData;
+  if (quote.status === 'Accepted') {
+    const invoice = await ensureInvoiceForQuote(await Quote.findById(quote._id));
+    pdfQuote = { ...quoteData, ...invoice.toObject(), createdDate: quoteData.createdDate, validUntil: quoteData.validUntil, documentType: 'Invoice' };
+  }
+  const pdf = await generateQuotePdf(pdfQuote);
+  sendQuotePdf(request, response, pdf, pdfQuote);
+});
+
+router.post('/', async (request, response, next) => {
+  try {
+    const input = quoteInputSchema.parse(request.body);
+    assertEmployeeStatusAllowed(request, input.status);
+    await validateEmployeePackageDefaults(request, input);
+    const data = await buildQuote(input);
+    const counter = await Counter.findOneAndUpdate({ _id: 'quote' }, { $inc: { value: 1 } }, { upsert: true, new: true });
+    const quoteNumber = `QUO-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
+    const sender = await senderDetails(request);
+    const quote = await Quote.create({ ...data, quoteNumber, acceptedAt: data.status === 'Accepted' ? new Date() : null, createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role });
+    const invoice = quote.status === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
+    response.status(201).json({ ok: true, data: { quote, invoice } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id', async (request, response, next) => {
+  try {
+    const id = idSchema.parse(request.params.id);
+    const input = quoteInputSchema.parse(request.body);
+    const current = await findAccessibleQuote(request, id);
+    assertEmployeeQuoteEditable(request, current);
+    assertEmployeeStatusAllowed(request, input.status);
+    await validateEmployeePackageDefaults(request, input, current);
+    const data = await buildQuote(input);
+    Object.assign(current, data);
+    if (data.status === 'Accepted' && !current.acceptedAt) current.acceptedAt = new Date();
+    if (data.status !== 'Accepted' && current.status !== 'Accepted') current.declinedAt = data.status === 'Declined' ? current.declinedAt : null;
+    await current.save();
+    const invoice = current.status === 'Accepted' ? await ensureInvoiceForQuote(current) : null;
+    response.json({ ok: true, data: { quote: current, invoice } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id/status', async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const { status } = statusSchema.parse(request.body);
+  const quote = await findAccessibleQuote(request, id);
+  assertEmployeeQuoteEditable(request, quote);
+  assertEmployeeStatusAllowed(request, status);
+  quote.status = status;
+  if (status === 'Accepted') quote.acceptedAt = quote.acceptedAt || new Date();
+  if (status === 'Declined') quote.declinedAt = quote.declinedAt || new Date();
+  await quote.save();
+  const invoice = status === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
+  response.json({ ok: true, data: { quote, invoice } });
+});
+
+router.delete('/:id', async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const quote = await findAccessibleQuote(request, id);
+  assertEmployeeQuoteEditable(request, quote);
+  await quote.deleteOne();
+  response.json({ ok: true, data: { deleted: true } });
+});
+
+router.post('/:id/send', async (request, response) => {
+  if (!mailer) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Quote email is not available because SMTP is not configured.');
+  const id = idSchema.parse(request.params.id);
+  const quote = await findAccessibleQuote(request, id);
+  assertEmployeeQuoteEditable(request, quote);
+  const fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
+  const lines = quote.items.map((item, index) => `${index + 1}. ${item.title} — ${item.quantity} × ${fmt.format(item.rate)} = ${fmt.format(item.amount)}${item.description ? `\n   ${item.description}` : ''}`).join('\n');
+  const text = [
+    `Dear ${quote.clientName},`, '', `Please find quote ${quote.quoteNumber}: ${quote.title}.`,
+    '', lines, '', `Subtotal: ${fmt.format(quote.subtotal)}`, `Discount: ${fmt.format(quote.discountTotal)}`,
+    `Tax (${quote.taxRate}%): ${fmt.format(quote.taxTotal)}`, `Total: ${fmt.format(quote.total)}`,
+    '', `Valid until: ${new Intl.DateTimeFormat('en-IN', { dateStyle: 'long' }).format(quote.validUntil)}`,
+    quote.terms ? `\nTerms & Conditions:\n${quote.terms}` : '', '', 'Regards,', 'Beltus',
+  ].filter(Boolean).join('\n');
+  const sender = await senderDetails(request);
+  const pdf = await generateQuotePdf({ ...quote.toObject(), sentByName: sender.name });
+  await mailer.sendMail({
+    from: env.EMAIL_USER,
+    to: quote.clientEmail,
+    subject: `Quote ${quote.quoteNumber}: ${quote.title}`,
+    text,
+    attachments: [{ filename: `Beltus-${quote.quoteNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
+  });
+  quote.status = 'Sent';
+  quote.emailSentAt = new Date();
+  quote.sentByName = sender.name;
+  quote.sentByEmail = sender.email;
+  quote.sentByRole = sender.role;
+  await quote.save();
+  response.json({ ok: true, data: { quote } });
+});
+
+export default router;

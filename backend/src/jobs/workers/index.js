@@ -1,0 +1,73 @@
+import Redis from 'ioredis';
+import { pathToFileURL } from 'node:url';
+import { connectDatabase, disconnectDatabase } from '../../config/database.js';
+import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
+import { ActivityLog } from '../../models/activity-log.model.js';
+import { RefreshSession } from '../../models/refresh-session.model.js';
+import { User } from '../../models/user.model.js';
+import { publishUserSocketEvent } from '../../services/socket-events.service.js';
+import { closeQueues, getQueue, QUEUE_NAMES } from '../queues/registry.js';
+import { createEmailProcessor } from '../processors/email.processor.js';
+import { createNotificationProcessor } from '../processors/notification.processor.js';
+import { createReportProcessor } from '../processors/report.processor.js';
+import { createCleanupProcessor } from '../processors/cleanup.processor.js';
+import { createManagedWorker } from './worker-factory.js';
+
+export async function startWorkers() {
+  if (!env.REDIS_URL) throw new Error('Set REDIS_URL before starting workers.');
+  await connectDatabase();
+
+  await getQueue(QUEUE_NAMES.cleanup).upsertJobScheduler(
+    'daily-expired-session-and-activity-cleanup',
+    { every: 24 * 60 * 60 * 1000 },
+    { name: 'expired-sessions-and-activity', data: { kind: 'expired-sessions-and-activity', activityRetentionDays: 365 } },
+  );
+
+  const eventPublisher = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, connectionName: 'beltuz-worker-socket-publisher' });
+  eventPublisher.on('error', (error) => logger.error('Socket event publisher error', { code: error.code || 'UNKNOWN' }));
+  const managed = [
+    createManagedWorker(QUEUE_NAMES.email, createEmailProcessor(), { concurrency: 5 }),
+    createManagedWorker(QUEUE_NAMES.notification, createNotificationProcessor({
+      emitToUser: (recipientUserId, event, payload) => publishUserSocketEvent(eventPublisher, { recipientUserId, event, payload }),
+    }), { concurrency: 10 }),
+    createManagedWorker(QUEUE_NAMES.report, createReportProcessor({
+      countActiveUsers: () => User.countDocuments({ isActive: true, deletedAt: null }).setOptions({ maxTimeMS: 5000 }),
+    }), { concurrency: 2 }),
+    createManagedWorker(QUEUE_NAMES.cleanup, createCleanupProcessor({
+      deleteExpiredSessions: (now) => RefreshSession.deleteMany({ expiresAt: { $lte: now } }),
+      deleteOldActivity: (cutoff) => ActivityLog.deleteMany({ createdAt: { $lt: cutoff } }),
+    }), { concurrency: 1 }),
+  ];
+
+  logger.info('BullMQ workers started', { queues: Object.values(QUEUE_NAMES) });
+  let closing;
+  async function close() {
+    if (closing) return closing;
+    closing = (async () => {
+      await Promise.allSettled(managed.map(async ({ worker, connection }) => {
+        await worker.close();
+        await connection.quit();
+      }));
+      await Promise.allSettled([eventPublisher.quit(), disconnectDatabase()]);
+      await closeQueues();
+      logger.info('BullMQ workers stopped');
+    })();
+    return closing;
+  }
+  return { close, workers: managed.map(({ worker }) => worker) };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const runtime = await startWorkers();
+  let shuttingDown = false;
+  const shutdown = async (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('Stopping background workers', { signal });
+    await runtime.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}

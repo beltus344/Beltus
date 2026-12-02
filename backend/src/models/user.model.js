@@ -1,0 +1,27 @@
+import mongoose from 'mongoose';
+
+const userSchema = new mongoose.Schema({
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+    lowercase: true,
+    trim: true,
+    maxlength: 254,
+    match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email address.'],
+  },
+  employeeId: { type: String, required: true, unique: true, uppercase: true, trim: true, minlength: 3, maxlength: 32 },
+  passwordHash: { type: String, required: true, select: false },
+  profileImage: { type: mongoose.Schema.Types.Mixed, default: null },
+  firstName: { type: String, required: true, trim: true, maxlength: 80 },
+  lastName: { type: String, required: true, trim: true, maxlength: 80 },
+  employeeProfile: { type: mongoose.Schema.Types.Mixed, default: {} },
+  clientProfile: { type: mongoose.Schema.Types.Mixed, default: {} },
+  roles: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
+  isActive: { type: Boolean, default: true },
+  deletedAt: { type: Date, default: null },
+}, { timestamps: true, collection: 'users' });
+
+userSchema.index({ isActive: 1, deletedAt: 1 });
+
+export const User = mongoose.models.User || mongoose.model('User', userSchema);

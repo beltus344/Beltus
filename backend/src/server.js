@@ -1,0 +1,77 @@
+import { createServer } from 'node:http';
+import jwt from 'jsonwebtoken';
+import { Server as SocketServer } from 'socket.io';
+import { createAdapter } from '@socket.io/redis-adapter';
+import { app } from './app.js';
+import { env } from './config/env.js';
+import { logger } from './config/logger.js';
+import { connectDatabase, disconnectDatabase } from './config/database.js';
+import { redis } from './config/redis.js';
+import { User } from './models/user.model.js';
+import { subscribeSocketEvents, userRoomName } from './services/socket-events.service.js';
+import { createSocketAuthentication } from './services/socket-auth.service.js';
+import { closeQueues } from './jobs/queues/registry.js';
+
+const httpServer = createServer(app);
+const io = new SocketServer(httpServer, {
+  cors: { origin: env.FRONTEND_ORIGIN, credentials: true },
+  serveClient: false,
+});
+
+let socketRedisClients = [];
+if (redis) {
+  const subscriber = redis.duplicate({ connectionName: 'beltuz-crm-socket-subscriber' });
+  const eventSubscriber = redis.duplicate({ connectionName: 'beltuz-crm-event-subscriber' });
+  socketRedisClients = [redis, subscriber, eventSubscriber];
+  io.adapter(createAdapter(redis, subscriber));
+  for (const client of socketRedisClients) {
+    if (client.status === 'wait') {
+      client.connect().catch((error) => logger.warn('Redis client will reconnect in the background', { code: error.code || 'UNKNOWN' }));
+    }
+  }
+  const subscribeEvents = () => {
+    subscribeSocketEvents(eventSubscriber, io)
+      .then(() => logger.info('Redis enabled for shared Socket.IO events and auth rate limits'))
+      .catch((error) => logger.warn('Socket event subscription unavailable; Redis will reconnect', { code: error.code || 'UNKNOWN' }));
+  };
+  if (eventSubscriber.status === 'ready') subscribeEvents();
+  else eventSubscriber.once('ready', subscribeEvents);
+} else {
+  logger.warn('REDIS_URL is empty; using process-local rate limits and Socket.IO events');
+}
+
+io.use(createSocketAuthentication({
+  verifyToken: (token) => jwt.verify(token, env.JWT_ACCESS_SECRET, {
+    issuer: 'beltuz-crm-api', audience: 'beltuz-crm', algorithms: ['HS256'],
+  }),
+  findActiveUser: (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).select('_id').lean(),
+}));
+
+io.on('connection', (socket) => {
+  // Assign only the room derived from the verified token, never from client input.
+  socket.join(userRoomName(socket.data.userId));
+  logger.info('Authenticated socket connected', { socketId: socket.id });
+});
+
+await connectDatabase();
+const server = httpServer.listen(env.PORT, () => logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV }));
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logger.info('Shutting down API', { signal });
+  server.close(async () => {
+    io.close();
+    await Promise.allSettled([
+      disconnectDatabase(),
+      closeQueues(),
+      ...socketRedisClients.map((client) => client.quit()),
+    ]);
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

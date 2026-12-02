@@ -1,0 +1,53 @@
+import mongoose from 'mongoose';
+
+const lineItemSchema = new mongoose.Schema({
+  title: { type: String, required: true, trim: true, maxlength: 160 },
+  description: { type: String, trim: true, maxlength: 1000, default: '' },
+  packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package', default: null },
+  packageName: { type: String, trim: true, maxlength: 120, default: '' },
+  quantity: { type: Number, required: true, min: 0.01, max: 1000000 },
+  adjustmentPercent: { type: Number, min: -100, max: 1000, default: 0 },
+  rate: { type: Number, required: true, min: 0, max: 1000000000 },
+  taxable: { type: Boolean, default: true },
+  amount: { type: Number, required: true, min: 0 },
+}, { _id: true });
+
+const quoteSchema = new mongoose.Schema({
+  quoteNumber: { type: String, required: true, unique: true, index: true },
+  title: { type: String, required: true, trim: true, maxlength: 180 },
+  description: { type: String, trim: true, maxlength: 10000, default: '' },
+  clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  clientName: { type: String, required: true, trim: true, maxlength: 160 },
+  clientCompany: { type: String, trim: true, maxlength: 160, default: '' },
+  clientEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+  status: { type: String, enum: ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'], default: 'Draft', index: true },
+  items: { type: [lineItemSchema], validate: [(items) => items.length >= 1 && items.length <= 100, 'A quote must contain between 1 and 100 items.'] },
+  currency: { type: String, enum: ['INR'], default: 'INR' },
+  taxRate: { type: Number, min: 0, max: 100, default: 18 },
+  pricesIncludeTax: { type: Boolean, default: false },
+  discountType: { type: String, enum: ['none', 'percent', 'fixed'], default: 'none' },
+  discountValue: { type: Number, min: 0, default: 0 },
+  subtotal: { type: Number, required: true, min: 0 },
+  taxTotal: { type: Number, required: true, min: 0 },
+  discountTotal: { type: Number, required: true, min: 0 },
+  total: { type: Number, required: true, min: 0 },
+  createdDate: { type: Date, default: Date.now },
+  validUntil: { type: Date, required: true },
+  terms: { type: String, trim: true, maxlength: 5000, default: '' },
+  emailSentAt: { type: Date, default: null },
+  acceptedAt: { type: Date, default: null },
+  declinedAt: { type: Date, default: null },
+  invoiceNumber: { type: String, trim: true, default: '' },
+  createdById: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+  createdByName: { type: String, trim: true, maxlength: 160, default: '' },
+  createdByEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
+  createdByRole: { type: String, enum: ['Admin', 'Employee'], default: 'Admin' },
+  sentByName: { type: String, trim: true, maxlength: 160, default: '' },
+  sentByEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
+  sentByRole: { type: String, enum: ['Admin', 'Employee', ''], default: '' },
+}, { timestamps: true, collection: 'quotes' });
+
+quoteSchema.index({ status: 1, createdDate: -1 });
+quoteSchema.index({ clientId: 1, createdDate: -1 });
+
+export const Quote = mongoose.models.Quote || mongoose.model('Quote', quoteSchema);

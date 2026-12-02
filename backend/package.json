@@ -1,0 +1,45 @@
+{
+  "name": "beltuz-crm-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node --import ./src/config/load-env.js --watch src/server.js",
+    "start": "node --import ./src/config/load-env.js src/server.js",
+    "workers": "node --import ./src/config/load-env.js src/jobs/workers/index.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/load-env.js && node --check src/config/env.js && node --check src/config/database.js && node --check src/routes/auth.routes.js && node --check src/routes/employee.routes.js && node --check src/routes/client.routes.js && node --check src/routes/package.routes.js && node --check src/routes/quote.routes.js && node --check src/routes/blog.routes.js && node --check src/routes/upload.routes.js && node --check src/middleware/upload.js && node --check src/models/user.model.js && node --check src/models/blog.model.js && node --check src/models/package.model.js && node --check src/models/quote.model.js && node --check src/models/invoice.model.js && node --check src/models/package-catalog-state.model.js && node --check src/models/client-details.model.js && node --check src/models/employee-details.model.js && node --check src/models/counter.model.js && node --check src/scripts/seed.js && node --check src/scripts/migrate-client-details.js && node --check src/services/cache.service.js && node --check src/services/client-details.service.js && node --check src/services/cloudinary.service.js && node --check src/services/offer-letter.service.js && node --check src/services/socket-events.service.js && node --check src/services/socket-auth.service.js && node --check src/jobs/workers/index.js && node --check src/jobs/queues/registry.js",
+    "test": "node --test",
+    "db:seed": "node src/scripts/seed.js",
+    "db:migrate:client-details": "node src/scripts/migrate-client-details.js"
+  },
+  "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
+    "bcrypt": "^6.0.0",
+    "bullmq": "^5.58.5",
+    "cloudinary": "^2.7.0",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "file-type": "^21.0.0",
+    "helmet": "^8.1.0",
+    "ioredis": "^5.8.1",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.0",
+    "morgan": "^1.10.1",
+    "multer": "^2.0.2",
+    "nodemailer": "^10.6.1",
+    "pdfkit": "^0.21.0",
+    "rate-limit-redis": "^6.0.2",
+    "socket.io": "^4.8.1",
+    "winston": "^3.18.3",
+    "zod": "^4.1.12"
+  },
+  "allowScripts": {
+    "bcrypt@6.0.0": true
+  }
+}

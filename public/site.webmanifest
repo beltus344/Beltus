@@ -1,0 +1,12 @@
+{
+  "name": "Beltus — Digital Solutions",
+  "short_name": "Beltus",
+  "description": "Kolkata-based IT solutions company: web design & development, SEO, digital marketing, lead generation and custom SaaS.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#04050A",
+  "theme_color": "#E8834E",
+  "icons": [
+    { "src": "/logo.png", "sizes": "320x320", "type": "image/png", "purpose": "any" }
+  ]
+}

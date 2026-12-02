@@ -1,0 +1,40 @@
+{
+  "name": "beltus",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint --ext .js,.jsx app components data lib redux",
+    "backend:dev": "npm --prefix backend run dev",
+    "backend:start": "npm --prefix backend start",
+    "backend:workers": "npm --prefix backend run workers",
+    "backend:check": "npm --prefix backend run check",
+    "backend:db:seed": "npm --prefix backend run db:seed"
+  },
+  "dependencies": {
+    "@react-email/components": "^1.0.12",
+    "@reduxjs/toolkit": "^2.5.0",
+    "axios": "^1.21.1",
+    "bcryptjs": "^3.0.3",
+    "bullmq": "^6.7.10",
+    "docxtemplater": "^3.71.1",
+    "framer-motion": "^11.15.0",
+    "lucide-react": "^0.469.0",
+    "next": "^16.4.6",
+    "nodemailer": "^10.6.1",
+    "pizzip": "^3.3.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-email": "^6.11.17",
+    "react-redux": "^9.2.0"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.4.20",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "^15.5.29",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17"
+  }
+}
