@@ -16,10 +16,12 @@ import opsRoutes from './routes/ops.routes.js';
 import authRoutes from './routes/auth.routes.js';
 import employeeRoutes from './routes/employee.routes.js';
 import clientRoutes from './routes/client.routes.js';
+import publicEmailRoutes from './routes/public-email.routes.js';
 import blogRoutes from './routes/blog.routes.js';
 import packageRoutes from './routes/package.routes.js';
 import quoteRoutes from './routes/quote.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
+import projectRoutes from './routes/project.routes.js';
 
 export const app = express();
 
@@ -33,34 +35,30 @@ app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 app.use(cookieParser());
 app.use(morgan(':method :status :response-time ms', { stream: { write: (message) => logger.info(message.trim()) } }));
 
-const authRateLimit = {
+const publicEmailRateLimit = {
   windowMs: 15 * 60 * 1000,
-  // Local users share one loopback IP, so allow more account switching while
-  // testing Admin, Employee, and Client logins. Keep the stricter production cap.
-  limit: env.NODE_ENV === 'production' ? 20 : 100,
-  message: {
-    ok: false,
-    error: { code: 'AUTH_RATE_LIMITED', message: 'Too many login attempts. Wait 15 minutes, then try again.' },
-  },
+  limit: 300,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
   passOnStoreError: true,
 };
-if (redis) {
-  authRateLimit.store = new RedisStore({
+// Redis is used for the public email endpoint's shared production rate limit.
+if (redis && env.NODE_ENV === 'production') {
+  publicEmailRateLimit.store = new RedisStore({
     sendCommand: (...args) => redis.call(...args),
-    prefix: 'beltuz:ratelimit:auth:',
+    prefix: 'beltuz:ratelimit:public-email:',
   });
 }
-app.use(`${API_PREFIX}/auth`, rateLimit(authRateLimit));
 app.use(`${API_PREFIX}/health`, healthRoutes);
 app.use(`${API_PREFIX}/ops`, opsRoutes);
 app.use(`${API_PREFIX}/auth`, authRoutes);
 app.use(`${API_PREFIX}/employees`, employeeRoutes);
 app.use(`${API_PREFIX}/clients`, clientRoutes);
+app.use(`${API_PREFIX}/public/email`, rateLimit(publicEmailRateLimit), publicEmailRoutes);
 app.use(`${API_PREFIX}/blogs`, blogRoutes);
 app.use(`${API_PREFIX}/packages`, packageRoutes);
 app.use(`${API_PREFIX}/quotes`, quoteRoutes);
 app.use(`${API_PREFIX}/uploads`, uploadRoutes);
+app.use(`${API_PREFIX}/projects`, projectRoutes);
 app.use(notFound);
 app.use(errorHandler);
