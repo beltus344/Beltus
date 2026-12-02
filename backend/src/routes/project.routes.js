@@ -1,0 +1,225 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { authenticate } from '../middleware/authenticate.js';
+import { ClientDetails } from '../models/client-details.model.js';
+import { EmployeeDetails } from '../models/employee-details.model.js';
+import { Project } from '../models/project.model.js';
+import { Role } from '../models/role.model.js';
+import { User } from '../models/user.model.js';
+import { HttpError } from '../utils/http-error.js';
+
+const router = Router();
+const objectId = z.string().regex(/^[a-f\d]{24}$/i);
+const projectFields = {
+  title: z.string().trim().min(2).max(180),
+  description: z.string().trim().max(10000).default(''),
+  serviceType: z.enum(['Web Development', 'Digital Marketing', 'Other']),
+  clientId: objectId.nullable().optional().default(null),
+  clientName: z.string().trim().min(2).max(160),
+  clientCompany: z.string().trim().max(160).default(''),
+  clientEmail: z.string().trim().email().max(254).or(z.literal('')).default(''),
+  estimatedValue: z.coerce.number().min(0).max(1000000000).default(0),
+  dueDate: z.coerce.date(),
+};
+const createSchema = z.object(projectFields).strict();
+const assignmentSchema = z.object({ employeeId: objectId }).strict();
+const statusSchema = z.object({
+  status: z.enum(['In Progress', 'Revision Requested', 'Completed', 'Declined']),
+  message: z.string().trim().max(2000).default(''),
+}).strict();
+const submissionSchema = z.object({
+  notes: z.string().trim().min(2).max(5000),
+  deliverableUrl: z.string().trim().max(2000).default(''),
+}).strict();
+const progressSchema = z.object({ message: z.string().trim().min(2).max(2000) }).strict();
+
+function nameOf(user) {
+  return `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
+}
+
+async function getActor(request) {
+  const user = await User.findOne({ _id: request.user.id, isActive: true, deletedAt: null }).populate('roles', 'name').lean();
+  if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Please sign in again.');
+  const roleNames = (user.roles || []).map((role) => role.name);
+  const isAdmin = roleNames.includes('Super Admin');
+  const isEmployee = roleNames.includes('Employee');
+  if (!isAdmin && !isEmployee) throw new HttpError(403, 'PROJECT_ACCESS_DENIED', 'Only admin and employee accounts can access project workflow.');
+  const employeeDetails = isEmployee ? await EmployeeDetails.findOne({ userId: user._id }).select('details').lean() : null;
+  const profile = employeeDetails?.details || user.employeeProfile || {};
+  const designation = String(profile.designation || '').trim();
+  return {
+    user,
+    isAdmin,
+    isEmployee,
+    isSales: /sales/i.test(designation),
+    designation,
+    snapshot: { userId: user._id, name: isAdmin ? 'Admin' : nameOf(user), email: user.email, role: isAdmin ? 'Admin' : designation || 'Employee', department: String(profile.department || '') },
+  };
+}
+
+function event(action, message, actor) { return { action, message, actor, createdAt: new Date() }; }
+function employeeMatchesService(profile, serviceType) {
+  const team = `${profile.designation || ''} ${profile.department || ''}`.toLowerCase();
+  const webTeam = /web|developer|development|engineering|frontend|backend|software/.test(team);
+  const marketingTeam = /digital marketing|marketing|seo|sem|social media|content/.test(team);
+  if (serviceType === 'Web Development') return webTeam;
+  if (serviceType === 'Digital Marketing') return marketingTeam;
+  if (serviceType === 'Other') return webTeam || marketingTeam;
+  return false;
+}
+function indiaDate(date) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+async function activeProjectEmployee(employeeId, serviceType) {
+  const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
+  if (!employeeRole) throw new HttpError(503, 'PROJECT_ROLES_NOT_READY', 'Employee roles are not configured.');
+  const user = await User.findOne({ _id: employeeId, isActive: true, deletedAt: null, roles: employeeRole._id }).lean();
+  if (!user) throw new HttpError(404, 'PROJECT_EMPLOYEE_NOT_FOUND', 'Select an active employee account.');
+  const record = await EmployeeDetails.findOne({ userId: user._id }).select('details name').lean();
+  const profile = record?.details || user.employeeProfile || {};
+  if (!employeeMatchesService(profile, serviceType)) {
+    throw new HttpError(422, 'PROJECT_TEAM_MISMATCH', `The selected employee is not in the ${serviceType} team.`);
+  }
+  const designation = String(profile.designation || '').trim();
+  return { user, snapshot: { userId: user._id, name: record?.name || nameOf(user), email: user.email, role: designation || 'Employee', department: String(profile.department || '') } };
+}
+
+router.use(authenticate);
+
+router.get('/clients', async (request, response) => {
+  await getActor(request);
+  const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
+  if (!clientRole) return response.json({ ok: true, data: { clients: [] } });
+  const users = await User.find({ roles: clientRole._id, isActive: true, deletedAt: null })
+    .select('_id employeeId email firstName lastName clientProfile').sort({ firstName: 1, lastName: 1 }).lean();
+  if (!users.length) return response.json({ ok: true, data: { clients: [] } });
+  const details = await ClientDetails.find({ userId: { $in: users.map((user) => user._id) } }).select('userId name details').lean();
+  const detailsByUserId = new Map(details.map((item) => [String(item.userId), item]));
+  const clients = users.map((user) => {
+    const record = detailsByUserId.get(String(user._id));
+    return {
+      id: String(user._id),
+      clientId: user.employeeId,
+      name: record?.name || nameOf(user),
+      company: record?.details?.company || user.clientProfile?.company || '',
+      email: user.email,
+    };
+  });
+  response.json({ ok: true, data: { clients } });
+});
+
+router.get('/', async (request, response) => {
+  const actor = await getActor(request);
+  const filter = actor.isAdmin
+    ? {}
+    : actor.isSales
+      ? { $or: [{ 'createdBy.userId': actor.user._id }, { 'assignedTo.userId': actor.user._id }] }
+      : { 'assignedTo.userId': actor.user._id };
+  const projects = await Project.find(filter).sort({ updatedAt: -1, createdAt: -1 }).limit(500).lean();
+  response.json({ ok: true, data: { projects } });
+});
+
+router.post('/', async (request, response, next) => {
+  try {
+    const actor = await getActor(request);
+    if (!actor.isAdmin && !actor.isSales) throw new HttpError(403, 'SALES_ROLE_REQUIRED', 'Only admin or an employee designated Sales Team can submit new projects.');
+    const input = createSchema.parse(request.body);
+    if (indiaDate(input.dueDate) < indiaDate(new Date())) throw new HttpError(422, 'PROJECT_DUE_DATE_INVALID', 'Choose today or a future due date.');
+    let clientId = null;
+    if (input.clientId) {
+      const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
+      const client = await User.findOne({ _id: input.clientId, isActive: true, deletedAt: null, ...(clientRole ? { roles: clientRole._id } : {}) }).select('_id email firstName lastName clientProfile').lean();
+      if (!client) throw new HttpError(404, 'PROJECT_CLIENT_NOT_FOUND', 'The selected client account is not active.');
+      clientId = client._id;
+      const clientDetails = await ClientDetails.findOne({ userId: client._id }).select('name details').lean();
+      input.clientName = clientDetails?.name || nameOf(client);
+      input.clientCompany = clientDetails?.details?.company || client.clientProfile?.company || '';
+      input.clientEmail = client.email;
+    }
+    const status = 'Pending Review';
+    const project = await Project.create({
+      ...input,
+      clientId,
+      status,
+      createdBy: actor.snapshot,
+      events: [event(actor.isAdmin ? 'created' : 'submitted', actor.isAdmin ? 'Project created by admin.' : 'Sales team submitted this client project for admin review.', actor.snapshot)],
+    });
+    response.status(201).json({ ok: true, data: { project } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id/assign', async (request, response, next) => {
+  try {
+    const actor = await getActor(request);
+    if (!actor.isAdmin) throw new HttpError(403, 'ADMIN_REQUIRED', 'Only an admin can assign a project.');
+    const id = objectId.parse(request.params.id);
+    const { employeeId } = assignmentSchema.parse(request.body);
+    const project = await Project.findById(id);
+    if (!project) throw new HttpError(404, 'PROJECT_NOT_FOUND', 'Project was not found.');
+    if (['Submitted', 'Completed', 'Declined'].includes(project.status)) throw new HttpError(409, 'PROJECT_CLOSED', 'Review or reopen this project before assigning it again.');
+    const assigned = await activeProjectEmployee(employeeId, project.serviceType);
+    project.assignedTo = assigned.snapshot;
+    project.assignedAt = new Date();
+    project.status = 'Assigned';
+    project.events.push(event('assigned', `Assigned to ${assigned.snapshot.name} (${assigned.snapshot.email}).`, actor.snapshot));
+    await project.save();
+    response.json({ ok: true, data: { project } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id/submit', async (request, response, next) => {
+  try {
+    const actor = await getActor(request);
+    if (!actor.isEmployee) throw new HttpError(403, 'EMPLOYEE_REQUIRED', 'Only the assigned employee can submit project work.');
+    const id = objectId.parse(request.params.id);
+    const input = submissionSchema.parse(request.body);
+    const project = await Project.findOne({ _id: id, 'assignedTo.userId': actor.user._id });
+    if (!project) throw new HttpError(404, 'PROJECT_NOT_ASSIGNED', 'This project is not assigned to your account.');
+    if (!['In Progress', 'Revision Requested'].includes(project.status)) throw new HttpError(409, 'PROJECT_NOT_READY', 'Start the project or address the requested revisions before submitting it.');
+    project.status = 'Submitted';
+    project.submission = { ...input, submittedAt: new Date(), submittedBy: actor.snapshot };
+    project.events.push(event('submitted_for_review', input.notes, actor.snapshot));
+    await project.save();
+    response.json({ ok: true, data: { project } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id/progress', async (request, response, next) => {
+  try {
+    const actor = await getActor(request);
+    if (!actor.isEmployee) throw new HttpError(403, 'EMPLOYEE_REQUIRED', 'Only the assigned employee can post a progress update.');
+    const id = objectId.parse(request.params.id);
+    const { message } = progressSchema.parse(request.body);
+    const project = await Project.findOne({ _id: id, 'assignedTo.userId': actor.user._id, status: 'In Progress' });
+    if (!project) throw new HttpError(404, 'PROJECT_NOT_IN_PROGRESS', 'Progress updates are available for projects assigned to you that are in progress.');
+    project.events.push(event('progress_update', message, actor.snapshot));
+    await project.save();
+    response.json({ ok: true, data: { project } });
+  } catch (error) { next(error); }
+});
+
+router.patch('/:id/status', async (request, response, next) => {
+  try {
+    const actor = await getActor(request);
+    const id = objectId.parse(request.params.id);
+    const input = statusSchema.parse(request.body);
+    const project = await Project.findById(id);
+    if (!project) throw new HttpError(404, 'PROJECT_NOT_FOUND', 'Project was not found.');
+    if (actor.isAdmin) {
+      if (input.status === 'In Progress') throw new HttpError(422, 'ASSIGNMENT_REQUIRED', 'Assign the project to an employee before work starts.');
+      if (input.status === 'Revision Requested' && project.status !== 'Submitted') throw new HttpError(409, 'PROJECT_NOT_SUBMITTED', 'Revision requests are available after an employee submits work.');
+      if (input.status === 'Completed' && project.status !== 'Submitted') throw new HttpError(409, 'PROJECT_NOT_SUBMITTED', 'Complete the project after reviewing an employee submission.');
+      if (input.status === 'Declined' && project.status !== 'Pending Review') throw new HttpError(409, 'PROJECT_NOT_PENDING', 'Only a sales submission awaiting review can be declined.');
+    } else {
+      if (!actor.isEmployee || !project.assignedTo?.userId || String(project.assignedTo.userId) !== String(actor.user._id)) throw new HttpError(403, 'PROJECT_NOT_ASSIGNED', 'Only the assigned employee can update this project.');
+      if (!['Assigned', 'Revision Requested'].includes(project.status) || input.status !== 'In Progress') throw new HttpError(403, 'ADMIN_ACTION_REQUIRED', 'Employees can start assigned work; admin approval is required for other status changes.');
+    }
+    project.status = input.status;
+    project.events.push(event(input.status.toLowerCase().replaceAll(' ', '_'), input.message || `Project status changed to ${input.status}.`, actor.snapshot));
+    await project.save();
+    response.json({ ok: true, data: { project } });
+  } catch (error) { next(error); }
+});
+
+export default router;
