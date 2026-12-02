@@ -7,7 +7,7 @@ import { HttpError } from '../utils/http-error.js';
 import {
   amcPlans, customSoftwarePackages, ecommercePackages, leadPackages, marketingPackages,
   schoolPackages, seoPackages, websitePackages,
-} from '../../../data/pricing.js';
+} from '../data/pricing.js';
 
 const router = Router();
 const categorySchema = z.enum(['websites', 'ecommerce', 'seo', 'marketing', 'leads', 'school', 'software', 'amc']);
