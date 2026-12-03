@@ -3,7 +3,9 @@ import mongoose from 'mongoose';
 const actorSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   name: { type: String, trim: true, maxlength: 160, default: '' },
+  employeeId: { type: String, trim: true, uppercase: true, maxlength: 40, default: '' },
   email: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
+  phone: { type: String, trim: true, maxlength: 40, default: '' },
   role: { type: String, trim: true, maxlength: 40, default: '' },
   department: { type: String, trim: true, maxlength: 100, default: '' },
 }, { _id: false });

@@ -22,7 +22,10 @@ const projectFields = {
   dueDate: z.coerce.date(),
 };
 const createSchema = z.object(projectFields).strict();
-const assignmentSchema = z.object({ employeeId: objectId }).strict();
+const assignmentSchema = z.object({
+  employeeId: objectId,
+  serviceType: z.enum(['Web Development', 'Digital Marketing']).optional(),
+}).strict();
 const statusSchema = z.object({
   status: z.enum(['In Progress', 'Revision Requested', 'Completed', 'Declined']),
   message: z.string().trim().max(2000).default(''),
@@ -44,7 +47,7 @@ async function getActor(request) {
   const isAdmin = roleNames.includes('Super Admin');
   const isEmployee = roleNames.includes('Employee');
   if (!isAdmin && !isEmployee) throw new HttpError(403, 'PROJECT_ACCESS_DENIED', 'Only admin and employee accounts can access project workflow.');
-  const employeeDetails = isEmployee ? await EmployeeDetails.findOne({ userId: user._id }).select('details').lean() : null;
+  const employeeDetails = isEmployee ? await EmployeeDetails.findOne({ userId: user._id }).select('details employeeId').lean() : null;
   const profile = employeeDetails?.details || user.employeeProfile || {};
   const designation = String(profile.designation || '').trim();
   return {
@@ -53,7 +56,7 @@ async function getActor(request) {
     isEmployee,
     isSales: /sales/i.test(designation),
     designation,
-    snapshot: { userId: user._id, name: isAdmin ? 'Admin' : nameOf(user), email: user.email, role: isAdmin ? 'Admin' : designation || 'Employee', department: String(profile.department || '') },
+    snapshot: { userId: user._id, name: isAdmin ? 'Admin' : nameOf(user), employeeId: employeeDetails?.employeeId || user.employeeId || '', email: user.email, phone: String(profile.phone || ''), role: isAdmin ? 'Admin' : designation || 'Employee', department: String(profile.department || '') },
   };
 }
 
@@ -76,13 +79,13 @@ async function activeProjectEmployee(employeeId, serviceType) {
   if (!employeeRole) throw new HttpError(503, 'PROJECT_ROLES_NOT_READY', 'Employee roles are not configured.');
   const user = await User.findOne({ _id: employeeId, isActive: true, deletedAt: null, roles: employeeRole._id }).lean();
   if (!user) throw new HttpError(404, 'PROJECT_EMPLOYEE_NOT_FOUND', 'Select an active employee account.');
-  const record = await EmployeeDetails.findOne({ userId: user._id }).select('details name').lean();
+  const record = await EmployeeDetails.findOne({ userId: user._id }).select('details name employeeId').lean();
   const profile = record?.details || user.employeeProfile || {};
   if (!employeeMatchesService(profile, serviceType)) {
     throw new HttpError(422, 'PROJECT_TEAM_MISMATCH', `The selected employee is not in the ${serviceType} team.`);
   }
   const designation = String(profile.designation || '').trim();
-  return { user, snapshot: { userId: user._id, name: record?.name || nameOf(user), email: user.email, role: designation || 'Employee', department: String(profile.department || '') } };
+  return { user, snapshot: { userId: user._id, name: record?.name || nameOf(user), employeeId: record?.employeeId || user.employeeId || '', email: user.email, phone: String(profile.phone || ''), role: designation || 'Employee', department: String(profile.department || '') } };
 }
 
 router.use(authenticate);
@@ -154,15 +157,19 @@ router.patch('/:id/assign', async (request, response, next) => {
     const actor = await getActor(request);
     if (!actor.isAdmin) throw new HttpError(403, 'ADMIN_REQUIRED', 'Only an admin can assign a project.');
     const id = objectId.parse(request.params.id);
-    const { employeeId } = assignmentSchema.parse(request.body);
+    const { employeeId, serviceType } = assignmentSchema.parse(request.body);
     const project = await Project.findById(id);
     if (!project) throw new HttpError(404, 'PROJECT_NOT_FOUND', 'Project was not found.');
     if (['Submitted', 'Completed', 'Declined'].includes(project.status)) throw new HttpError(409, 'PROJECT_CLOSED', 'Review or reopen this project before assigning it again.');
-    const assigned = await activeProjectEmployee(employeeId, project.serviceType);
+    const assignedServiceType = serviceType || project.serviceType;
+    const assigned = await activeProjectEmployee(employeeId, assignedServiceType);
+    const previousServiceType = project.serviceType;
+    project.serviceType = assignedServiceType;
     project.assignedTo = assigned.snapshot;
     project.assignedAt = new Date();
     project.status = 'Assigned';
-    project.events.push(event('assigned', `Assigned to ${assigned.snapshot.name} (${assigned.snapshot.email}).`, actor.snapshot));
+    const teamChange = previousServiceType === assignedServiceType ? '' : ` Delivery team changed from ${previousServiceType} to ${assignedServiceType}.`;
+    project.events.push(event('assigned', `Assigned to ${assigned.snapshot.name} (${assigned.snapshot.email}) in ${assignedServiceType}.${teamChange}`, actor.snapshot));
     await project.save();
     response.json({ ok: true, data: { project } });
   } catch (error) { next(error); }
