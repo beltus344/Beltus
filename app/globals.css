@@ -427,3 +427,37 @@
 .crm-project-assignment{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .crm-project-assignment .crm-project-assign{min-width:190px}
 @media(max-width:700px){.crm-project-assignment{width:100%;align-items:stretch;flex-direction:column}.crm-project-assignment .crm-project-assign{width:100%}}
+
+/* Responsive safety net for CRM tablet layouts and short mobile viewports. */
+@media(max-width:850px){
+  .crm-sidebar{position:fixed;z-index:31;inset:0 auto 0 0;width:min(280px,86vw);height:100vh;height:100dvh;transform:translateX(-105%);transition:transform .2s ease;box-shadow:12px 0 35px #201a1410}
+  .crm-sidebar.crm-sidebar-open{transform:translateX(0)}
+  .crm-menu-button{display:grid}
+  .crm-content{width:100%;padding-right:23px;padding-left:23px}
+  .crm-topbar{padding-right:20px;padding-left:20px}
+  .crm-page-heading{flex-wrap:wrap}
+  .crm-page-heading>div{min-width:0}
+  .crm-modal-backdrop{padding:12px}
+  .crm-modal{max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain}
+  .crm-blog-editor-modal{max-height:calc(100dvh - 24px)}
+  .crm-quote-modal,.crm-quote-view-modal,.crm-project-modal,.crm-project-details-modal,.crm-employee-modal,.crm-profile-modal{max-height:calc(100dvh - 24px)}
+}
+
+@media(max-width:700px){
+  .crm-content{padding-right:14px;padding-left:14px;padding-bottom:calc(35px + env(safe-area-inset-bottom))}
+  .crm-topbar{padding-right:14px;padding-left:14px}
+  .crm-page-heading{align-items:flex-start}
+  .crm-page-heading>button,.crm-page-heading-actions{max-width:100%}
+  .crm-page-heading .crm-primary-button{white-space:normal;text-align:center}
+  .crm-project-heading-actions{width:100%;flex-wrap:wrap}
+}
+
+@media(max-width:390px){
+  .crm-content{padding-right:11px;padding-left:11px}
+  .crm-topbar{padding-right:9px;padding-left:9px}
+  .crm-page-heading{width:100%}
+  .crm-page-heading>button,.crm-page-heading-actions{width:100%}
+  .crm-page-heading .crm-primary-button{width:100%}
+  .crm-form-actions{flex-wrap:wrap}
+  .crm-form-actions>*{flex:1 1 120px}
+}
