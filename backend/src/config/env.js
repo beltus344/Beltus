@@ -4,6 +4,7 @@ import { z } from 'zod';
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
+  WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(0),
   FRONTEND_ORIGIN: z.string().url().default('http://localhost:3000'),
   MONGODB_URI: z.string().min(1).refine((value) => value.startsWith('mongodb://') || value.startsWith('mongodb+srv://'), 'MONGODB_URI must be a MongoDB connection string.'),
   MONGODB_DB_NAME: z.string().min(1).default('beltuz_crm'),

@@ -1,0 +1,13 @@
+{$BELTUS_DOMAIN} {
+	handle /socket.io/* {
+		reverse_proxy 127.0.0.1:4100
+	}
+
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:4100
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3100
+	}
+}

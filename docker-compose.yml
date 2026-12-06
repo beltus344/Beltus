@@ -1,0 +1,122 @@
+name: beltus
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-node-service: &node-service
+  init: true
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging: *logging
+
+x-backend-service: &backend-service
+  <<: *node-service
+  image: beltus/backend:local
+  env_file:
+    - ${BELTUS_BACKEND_ENV_FILE:-./backend/.env.docker}
+  environment:
+    NODE_ENV: production
+    PORT: "4000"
+    REDIS_URL: redis://redis:6379
+    FRONTEND_ORIGIN: ${BELTUS_FRONTEND_ORIGIN:-http://localhost:3100}
+    COOKIE_SECURE: "true"
+  networks:
+    - app
+    - queue
+
+x-healthcheck: &healthcheck
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+services:
+  frontend:
+    <<: *node-service
+    container_name: beltus-frontend
+    image: beltus/frontend:local
+    build:
+      context: .
+      target: production
+      args:
+        NEXT_PUBLIC_CRM_API_URL: ${NEXT_PUBLIC_CRM_API_URL:-/api/v1}
+    env_file:
+      - path: ${BELTUS_FRONTEND_ENV_FILE:-./.env.docker.frontend}
+        required: false
+    environment:
+      CRM_API_INTERNAL_URL: http://backend:4000
+    ports:
+      - "127.0.0.1:${BELTUS_FRONTEND_PORT:-3100}:3000"
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - app
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  backend:
+    <<: *backend-service
+    container_name: beltus-backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "127.0.0.1:${BELTUS_BACKEND_PORT:-4100}:4000"
+    depends_on:
+      redis:
+        condition: service_healthy
+    stop_grace_period: 20s
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/health/ready',{signal:AbortSignal.timeout(3500)}).then(async r=>{const b=await r.json();process.exit(r.ok&&b.data?.database==='ok'&&b.data?.redis==='ok'?0:1)}).catch(()=>process.exit(1))"]
+
+  worker:
+    <<: *backend-service
+    container_name: beltus-worker
+    pull_policy: never
+    command: ["node", "--import", "./src/config/load-env.js", "src/jobs/workers/index.js"]
+    environment:
+      NODE_ENV: production
+      REDIS_URL: redis://redis:6379
+      FRONTEND_ORIGIN: ${BELTUS_FRONTEND_ORIGIN:-http://localhost:3100}
+      COOKIE_SECURE: "true"
+      WORKER_HEALTH_PORT: "4001"
+    depends_on:
+      backend:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 60s
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/ready',{signal:AbortSignal.timeout(3500)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  redis:
+    container_name: beltus-redis
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    logging: *logging
+    volumes:
+      - redis_data:/data
+    networks:
+      - queue
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+networks:
+  app:
+  queue:
+    internal: true
+
+volumes:
+  redis_data:

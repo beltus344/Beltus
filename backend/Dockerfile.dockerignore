@@ -1,0 +1,14 @@
+**
+!backend/
+!backend/package.json
+!backend/package-lock.json
+!backend/src/
+!backend/src/**
+!public/
+!public/logo.png
+!public/Offerletter.jpeg
+**/.env
+**/.env.*
+**/.npmrc
+**/*.key
+**/*.pem

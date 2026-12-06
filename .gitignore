@@ -13,6 +13,9 @@ out/
 backend/.env
 backend/.env.*
 !backend/.env.example
+!.env.docker.example
+!.env.docker.frontend.example
+!backend/.env.docker.example
 
 # deployment/platform output
 /vercel

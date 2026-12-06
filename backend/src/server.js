@@ -54,23 +54,21 @@ io.on('connection', (socket) => {
 });
 
 await connectDatabase();
-const server = httpServer.listen(env.PORT, () => logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV }));
+httpServer.listen(env.PORT, () => logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV }));
 
 let shuttingDown = false;
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info('Shutting down API', { signal });
-  server.close(async () => {
-    io.close();
-    await Promise.allSettled([
-      disconnectDatabase(),
-      closeQueues(),
-      ...socketRedisClients.map((client) => client.quit()),
-    ]);
-    process.exit(0);
-  });
   setTimeout(() => process.exit(1), 10_000).unref();
+  await io.close();
+  await Promise.allSettled([
+    disconnectDatabase(),
+    closeQueues(),
+    ...socketRedisClients.map((client) => client.quit()),
+  ]);
+  process.exit(0);
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));

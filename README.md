@@ -129,7 +129,7 @@ npm run backend:db:seed
 npm run backend:dev
 ```
 
-Run the Next.js frontend separately with `npm run dev`. Its API base is `NEXT_PUBLIC_CRM_API_URL` (default: `http://localhost:4000/api/v1`). Redis runs locally at `redis://127.0.0.1:6379` by default; start it with `redis-server`. Set `REDIS_URL` to a hosted Redis connection string for deployment. Start API and workers in separate terminals. MongoDB remains the source of durable CRM data. No Docker or PostgreSQL service is used by this setup.
+For a local run outside Docker, start Next.js with `npm run dev` and start the API and workers in separate terminals. The browser defaults to `/api/v1` and Next.js proxies to the API at `http://127.0.0.1:4000`. Local Redis defaults to `redis://127.0.0.1:6379`. To run all four services together, use the [Docker deployment guide](deploy/README.md). Both setups use the configured MongoDB database.
 
 Checks:
 

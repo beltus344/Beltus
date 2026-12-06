@@ -1,0 +1,59 @@
+services:
+  frontend:
+    image: beltus/frontend:dev
+    build:
+      target: development
+    environment:
+      NEXT_PUBLIC_CRM_API_URL: ${NEXT_PUBLIC_CRM_API_URL:-/api/v1}
+      WATCHPACK_POLLING: "true"
+    develop:
+      watch:
+        - action: sync
+          path: .
+          target: /app
+          ignore:
+            - backend/
+            - deploy/
+            - .env*
+            - docker-compose*
+            - Dockerfile
+            - package.json
+            - package-lock.json
+        - action: sync
+          path: backend/src/config/brevo.mjs
+          target: /app/backend/src/config/brevo.mjs
+        - action: rebuild
+          path: package.json
+        - action: rebuild
+          path: package-lock.json
+
+  backend:
+    command: ["node", "--import", "./src/config/load-env.js", "--watch", "src/server.js"]
+    environment:
+      NODE_ENV: development
+      COOKIE_SECURE: "false"
+    develop:
+      watch:
+        - &sync-backend
+          action: sync
+          path: backend/src
+          target: /app/backend/src
+        - &sync-logo
+          action: sync
+          path: public/logo.png
+          target: /app/public/logo.png
+        - &sync-offer-letter
+          action: sync
+          path: public/Offerletter.jpeg
+          target: /app/public/Offerletter.jpeg
+
+  worker:
+    command: ["node", "--import", "./src/config/load-env.js", "--watch", "src/jobs/workers/index.js"]
+    environment:
+      NODE_ENV: development
+      COOKIE_SECURE: "false"
+    develop:
+      watch:
+        - *sync-backend
+        - *sync-logo
+        - *sync-offer-letter

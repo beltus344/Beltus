@@ -1,6 +1,7 @@
 import Redis from 'ioredis';
+import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { connectDatabase, disconnectDatabase } from '../../config/database.js';
+import { connectDatabase, disconnectDatabase, isDatabaseReady } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { ActivityLog } from '../../models/activity-log.model.js';
@@ -55,15 +56,31 @@ export async function startWorkers() {
     })();
     return closing;
   }
-  return { close, workers: managed.map(({ worker }) => worker) };
+  function isReady() {
+    return isDatabaseReady()
+      && eventPublisher.status === 'ready'
+      && managed.every(({ worker, connection }) => worker.isRunning() && connection.status === 'ready');
+  }
+  return { close, isReady, workers: managed.map(({ worker }) => worker) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const runtime = await startWorkers();
+  const healthServer = env.WORKER_HEALTH_PORT ? createServer((request, response) => {
+    if (request.method !== 'GET' || request.url !== '/ready') {
+      response.writeHead(404).end();
+      return;
+    }
+    const ready = runtime.isReady();
+    response.writeHead(ready ? 200 : 503, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ ok: ready }));
+  }).listen(env.WORKER_HEALTH_PORT, '127.0.0.1') : null;
+
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    healthServer?.close();
     logger.info('Stopping background workers', { signal });
     await runtime.close();
     process.exit(0);
