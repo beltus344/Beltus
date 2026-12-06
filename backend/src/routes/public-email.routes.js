@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { emailConfigured, mailer } from '../config/email.js';
+import { mailer } from '../config/email.js';
 import { env } from '../config/env.js';
 import { NewsletterSubscriber } from '../models/newsletter-subscriber.model.js';
 import { HttpError } from '../utils/http-error.js';
@@ -19,7 +19,7 @@ const contactSchema = z.object({
 const newsletterSchema = z.object({ email: z.string().trim().email().max(254) });
 
 function requireEmailConfiguration() {
-  if (!emailConfigured || !mailer) {
+  if (!mailer) {
     throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Email delivery is not configured on this server.');
   }
 }
@@ -41,7 +41,6 @@ router.post('/contact', async (request, response, next) => {
       data.message,
     ].join('\n');
     await mailer.sendMail({
-      from: env.EMAIL_USER,
       to: env.CONTACT_TO_EMAIL,
       replyTo: { name: fullName, address: data.email },
       subject: `New website enquiry: ${data.service} — ${fullName}`,
@@ -61,7 +60,6 @@ router.post('/newsletter', async (request, response, next) => {
       { upsert: true },
     );
     await mailer.sendMail({
-      from: env.EMAIL_USER,
       to: email,
       subject: 'You are on the Beltuz newsletter list',
       text: 'Thank you for subscribing to Beltuz updates. We will share occasional product, technology, and company news.',

@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server';
+import { createBrevoMailer } from '@/backend/src/config/brevo.mjs';
+import { site } from '@/data/site';
+import { contactConfirmation } from '@/lib/contact-confirmation';
 import { validateContactForm } from '@/lib/validators';
 
 export const runtime = 'nodejs';
@@ -22,27 +25,11 @@ function rateLimited(ip) {
   return entry.count > MAX_PER_WINDOW;
 }
 
-async function forwardToWebhook(payload, url) {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(process.env.CONTACT_WEBHOOK_TOKEN
-        ? { Authorization: `Bearer ${process.env.CONTACT_WEBHOOK_TOKEN}` }
-        : {}),
-    },
-    body: JSON.stringify({ source: 'beltuz.com', receivedAt: new Date().toISOString(), ...payload }),
-  });
-  if (!res.ok) throw new Error(`Webhook responded ${res.status}`);
-}
-
-async function sendWithResend(payload) {
-  const apiKey = process.env.RESEND_API_KEY;
-  const to = process.env.CONTACT_TO_EMAIL;
-  const from = process.env.CONTACT_FROM_EMAIL || 'Beltus Website <onboarding@resend.dev>';
+async function sendEnquiry(mailer, payload) {
+  const fullName = `${payload.firstName} ${payload.lastName}`.trim();
 
   const lines = [
-    `Name: ${payload.firstName} ${payload.lastName || ''}`.trim(),
+    `Name: ${fullName}`,
     `Email: ${payload.email}`,
     `Phone: ${payload.phone}`,
     `Company: ${payload.company || '—'}`,
@@ -53,22 +40,12 @@ async function sendWithResend(payload) {
     payload.message,
   ].join('\n');
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from,
-      to: [to],
-      reply_to: payload.email,
-      subject: `New enquiry: ${payload.service} — ${payload.firstName} ${payload.lastName || ''}`.trim(),
-      text: lines,
-    }),
+  await mailer.sendMail({
+    to: process.env.CONTACT_TO_EMAIL?.trim() || site.email,
+    replyTo: { address: payload.email, name: fullName },
+    subject: `New website enquiry: ${payload.service} — ${fullName}`,
+    text: lines,
   });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`Mail provider error ${res.status} ${detail.slice(0, 200)}`);
-  }
 }
 
 export async function POST(request) {
@@ -105,7 +82,7 @@ export async function POST(request) {
   const payload = {
     firstName: String(body.firstName).trim().slice(0, 80),
     lastName: String(body.lastName || '').trim().slice(0, 80),
-    email: String(body.email).trim().slice(0, 160),
+    email: String(body.email).trim(),
     phone: String(body.phone).trim().slice(0, 40),
     company: String(body.company || '').trim().slice(0, 160),
     service: String(body.service).trim().slice(0, 120),
@@ -113,45 +90,27 @@ export async function POST(request) {
     message: String(body.message).trim().slice(0, 2000),
   };
 
-  const webhook = process.env.CONTACT_WEBHOOK_URL;
-  const resendKey = process.env.RESEND_API_KEY;
-  const resendTo = process.env.CONTACT_TO_EMAIL;
+  const mailer = createBrevoMailer(process.env);
+  const error = `We could not deliver your message just now. Please email ${site.email} or WhatsApp ${site.phoneDisplay}.`;
+  if (!mailer) {
+    console.error('[contact] Brevo API key or sender email is missing.');
+    return NextResponse.json({ ok: false, error }, { status: 503 });
+  }
 
   try {
-    if (webhook) {
-      await forwardToWebhook(payload, webhook);
-      return NextResponse.json({ ok: true, message: 'Enquiry delivered.' });
-    }
-
-    if (resendKey && resendTo) {
-      await sendWithResend(payload);
-      return NextResponse.json({ ok: true, message: 'Enquiry delivered.' });
-    }
-
-    // No transport configured: do not pretend the message was sent.
-    console.warn(
-      '[contact] No delivery transport configured. Set CONTACT_WEBHOOK_URL or (RESEND_API_KEY + CONTACT_TO_EMAIL). Enquiry not delivered:',
-      { service: payload.service, email: payload.email }
-    );
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          'Our enquiry form is not connected to a mailbox on this deployment yet. Please email contact.beltuz@gmail.com or WhatsApp +91 94775 42637 and we will respond right away.',
-      },
-      { status: 503 }
-    );
+    await sendEnquiry(mailer, payload);
   } catch (err) {
-    console.error('[contact] delivery failed:', err.message);
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          'We could not deliver your message just now. Please email contact.beltuz@gmail.com or call +91 94775 42637.',
-      },
-      { status: 502 }
-    );
+    console.error('[contact] Delivery failed:', err.code || err.name, err.message);
+    return NextResponse.json({ ok: false, error }, { status: 502 });
   }
+
+  try {
+    await mailer.sendMail(contactConfirmation(payload));
+  } catch (err) {
+    console.error('[contact] Confirmation email failed:', err.code || err.name, err.message);
+  }
+
+  return NextResponse.json({ ok: true, message: 'Enquiry delivered.' });
 }
 
 export function GET() {

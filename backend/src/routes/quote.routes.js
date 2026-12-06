@@ -9,7 +9,6 @@ import { User } from '../models/user.model.js';
 import { Role } from '../models/role.model.js';
 import { getOrCreateClientDetails, clientName } from '../services/client-details.service.js';
 import { mailer } from '../config/email.js';
-import { env } from '../config/env.js';
 import { HttpError } from '../utils/http-error.js';
 import { generateQuotePdf } from '../services/quote-pdf.service.js';
 
@@ -200,6 +199,60 @@ function sendQuotePdf(request, response, buffer, quote) {
   response.send(buffer);
 }
 
+async function emailPortalInvoice(quote, invoice, clientEmail) {
+  if (quote.invoiceEmailSentAt) return quote.invoiceEmailSentAt;
+  if (!mailer) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Invoice email is temporarily unavailable.');
+
+  const startedAt = new Date();
+  const claimed = await Quote.updateOne({
+    _id: quote._id,
+    invoiceEmailSentAt: null,
+    $or: [
+      { invoiceEmailSendingAt: null },
+      { invoiceEmailSendingAt: { $lt: new Date(startedAt.getTime() - 120_000) } },
+    ],
+  }, { $set: { invoiceEmailSendingAt: startedAt } });
+  if (!claimed.modifiedCount) {
+    const latest = await Quote.findById(quote._id).select('invoiceEmailSentAt').lean();
+    if (latest?.invoiceEmailSentAt) return latest.invoiceEmailSentAt;
+    throw new HttpError(409, 'INVOICE_EMAIL_IN_PROGRESS', 'Your invoice email is already being prepared.');
+  }
+
+  const claim = { _id: quote._id, invoiceEmailSendingAt: startedAt };
+  try {
+    const pdf = await generateQuotePdf({
+      ...invoice.toObject(),
+      createdDate: quote.createdDate,
+      validUntil: quote.validUntil,
+      documentType: 'Invoice',
+    });
+    await mailer.sendMail({
+      to: clientEmail,
+      subject: `Invoice ${invoice.invoiceNumber}: ${invoice.title}`,
+      text: `Dear ${invoice.clientName},\n\nPlease find invoice ${invoice.invoiceNumber} attached.\n\nRegards,\nBeltus`,
+      attachments: [{ filename: `Beltus-${invoice.invoiceNumber}.pdf`, content: pdf }],
+    });
+  } catch {
+    await Quote.updateOne(claim, { $unset: { invoiceEmailSendingAt: 1 } });
+    throw new HttpError(502, 'INVOICE_EMAIL_FAILED', 'We could not email the invoice. Please try again shortly.');
+  }
+
+  const sentAt = new Date();
+  await Quote.updateOne(claim, { $set: { invoiceEmailSentAt: sentAt }, $unset: { invoiceEmailSendingAt: 1 } });
+  return sentAt;
+}
+
+async function invoiceEmailStatus(quote, invoice, userId) {
+  if (!invoice) return {};
+  try {
+    const client = await User.findById(userId).select('email').lean();
+    quote.invoiceEmailSentAt = await emailPortalInvoice(quote, invoice, client.email);
+    return { invoiceEmailSent: true };
+  } catch {
+    return { invoiceEmailSent: false, invoiceEmailMessage: 'Your invoice is ready. You can download it or retry email delivery from the portal.' };
+  }
+}
+
 async function requireClientPortal(request, _response, next) {
   try {
     const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
@@ -236,7 +289,8 @@ router.post('/portal/:id/decision', authenticate, requireClientPortal, async (re
   if (!current || current.status === 'Draft') throw new HttpError(404, 'QUOTE_NOT_FOUND', 'This quote is not available in your client account.');
   if (current.status === decision) {
     const invoice = current.status === 'Accepted' ? await ensureInvoiceForQuote(current) : null;
-    return response.json({ ok: true, data: { quote: current, invoice } });
+    const delivery = await invoiceEmailStatus(current, invoice, request.user.id);
+    return response.json({ ok: true, data: { quote: current, invoice, ...delivery } });
   }
   if (current.status !== 'Sent') throw new HttpError(409, 'QUOTE_DECISION_CLOSED', 'This quote can no longer be accepted or rejected.');
   if (new Date(current.validUntil).getTime() < Date.now()) {
@@ -252,7 +306,18 @@ router.post('/portal/:id/decision', authenticate, requireClientPortal, async (re
   );
   if (!quote) throw new HttpError(409, 'QUOTE_DECISION_CLOSED', 'This quote was already updated. Refresh the page to see its current status.');
   const invoice = decision === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
-  response.json({ ok: true, data: { quote, invoice } });
+  const delivery = await invoiceEmailStatus(quote, invoice, request.user.id);
+  response.json({ ok: true, data: { quote, invoice, ...delivery } });
+});
+
+router.post('/portal/:id/invoice/resend', authenticate, requireClientPortal, async (request, response) => {
+  const id = idSchema.parse(request.params.id);
+  const quote = await Quote.findOne({ _id: id, clientId: request.user.id, status: 'Accepted' });
+  if (!quote) throw new HttpError(404, 'INVOICE_NOT_FOUND', 'This invoice is not available in your client account.');
+  const invoice = await ensureInvoiceForQuote(quote);
+  const client = await User.findById(request.user.id).select('email').lean();
+  const invoiceEmailSentAt = await emailPortalInvoice(quote, invoice, client.email);
+  response.json({ ok: true, data: { invoiceEmailSentAt } });
 });
 
 router.use(authenticate, requireQuoteManager);
@@ -356,7 +421,7 @@ router.delete('/:id', async (request, response) => {
 });
 
 router.post('/:id/send', async (request, response) => {
-  if (!mailer) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Quote email is not available because SMTP is not configured.');
+  if (!mailer) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Quote email is temporarily unavailable.');
   const id = idSchema.parse(request.params.id);
   const quote = await findAccessibleQuote(request, id);
   assertEmployeeQuoteEditable(request, quote);
@@ -372,7 +437,6 @@ router.post('/:id/send', async (request, response) => {
   const sender = await senderDetails(request);
   const pdf = await generateQuotePdf({ ...quote.toObject(), sentByName: sender.name });
   await mailer.sendMail({
-    from: env.EMAIL_USER,
     to: quote.clientEmail,
     subject: `Quote ${quote.quoteNumber}: ${quote.title}`,
     text,

@@ -39,7 +39,7 @@ const roles = site.hiring.roles.map((title, i) => ({
 const culture = [
   { k: 'Small team, real ownership', v: 'You work on live projects with direct input into decisions, not a single slice of a giant pipeline.' },
   { k: 'Learning by building', v: 'Exposure across design, development and growth work if you want it.' },
-  { k: 'Kolkata, on-site', v: 'Office hours Monday–Saturday, 10:30 AM – 7:00 PM, at our M.M Feeder Road office.' },
+  { k: 'Kolkata, on-site', v: `Office hours Monday–Saturday, 10:30 AM – 7:00 PM, at ${site.address.building}.` },
   { k: 'Straight feedback', v: 'Reviews happen in the work, not once a year.' },
 ];
 

@@ -63,6 +63,8 @@ export default function Footer() {
               <p className="flex items-start gap-2.5">
                 <MapPin size={15} className="mt-0.5 shrink-0 text-cyan-300" />
                 <span>
+                  {site.legalName}
+                  <br />
                   {site.address.street},
                   <br />
                   {site.address.city} {site.address.postalCode}, {site.address.region}, {site.address.country}

@@ -18,94 +18,32 @@ export async function POST(request) {
     return NextResponse.json({ ok: false, error }, { status: 422 });
   }
 
-  const webhook = process.env.NEWSLETTER_WEBHOOK_URL;
-  const mailchimpWebhook = process.env.MAILCHIMP_WEBHOOK_URL;
-  const webhookSecret = process.env.MAILCHIMP_WEBHOOK_SIGNING_SECRET;
-  const apiKey = process.env.MAILCHIMP_API_KEY;
-  const listId = process.env.MAILCHIMP_LIST_ID;
-  const dc = process.env.MAILCHIMP_DC;
-  const hasMailchimp = Boolean(apiKey && listId && dc);
+  const internalOrigin = process.env.CRM_API_INTERNAL_URL?.replace(/\/$/, '');
+  const publicBase = process.env.NEXT_PUBLIC_CRM_API_URL?.replace(/\/$/, '');
+  const apiBase = internalOrigin
+    ? `${internalOrigin}/api/v1`
+    : (publicBase?.startsWith('https://') || publicBase?.startsWith('http://') ? publicBase : 'http://127.0.0.1:4000/api/v1');
+  const unavailable = 'Newsletter signup is temporarily unavailable. Please try again shortly or email contact.beltuz@gmail.com.';
 
   try {
-    const targetWebhook = mailchimpWebhook || webhook;
-
-    if (targetWebhook) {
-      try {
-        const res = await fetch(targetWebhook, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(webhookSecret
-              ? {
-                  Authorization: `Bearer ${webhookSecret}`,
-                  'X-Webhook-Secret': webhookSecret,
-                }
-              : {}),
-          },
-          body: JSON.stringify({ email, source: 'beltuz.com', subscribedAt: new Date().toISOString() }),
-        });
-        if (res.ok) {
-          return NextResponse.json({ ok: true, message: 'You are subscribed. Thank you!' });
-        }
-        console.warn(`[newsletter] Webhook responded ${res.status}.`);
-      } catch (err) {
-        console.warn('[newsletter] Webhook request failed:', err.message);
-      }
-
-      // If Pipedream is unavailable or rejects the request, use the configured
-      // Mailchimp connection so a webhook outage does not block subscriptions.
-      if (!hasMailchimp) {
-        return NextResponse.json(
-          { ok: false, error: 'The newsletter service could not accept your signup. Please try again shortly.' },
-          { status: 502 }
-        );
-      }
+    const response = await fetch(`${apiBase}/public/email/newsletter`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status === 429) {
+      return NextResponse.json({ ok: false, error: 'Too many signups. Please try again shortly.' }, { status: 429 });
     }
-
-    if (hasMailchimp) {
-      const res = await fetch(`https://${dc}.api.mailchimp.com/3.0/lists/${listId}/members`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${Buffer.from(`anystring:${apiKey}`).toString('base64')}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email_address: email, status: 'subscribed' }),
-      });
-
-      if (res.status === 400) {
-        const data = await res.json().catch(() => ({}));
-        if (data?.title === 'Member Exists') {
-          return NextResponse.json({ ok: true, message: 'You are already on the list.' });
-        }
-        throw new Error('Mailchimp rejected the address.');
-      }
-      if (!res.ok) throw new Error(`Mailchimp responded ${res.status}`);
-      return NextResponse.json({ ok: true, message: 'You are subscribed. Thank you!' });
+    const result = await response.json();
+    if (!response.ok || result?.data?.subscribed !== true) {
+      console.error('[newsletter] CRM signup failed:', response.status);
+      return NextResponse.json({ ok: false, error: unavailable }, { status: 503 });
     }
-
-    console.warn('[newsletter] No transport configured. Set a newsletter webhook or Mailchimp env vars.');
-    return NextResponse.json(
-      {
-        ok: false,
-        error:
-          'Newsletter signup is not connected on this deployment yet. Email contact.beltuz@gmail.com to be added to the list.',
-      },
-      { status: 503 }
-    );
+    return NextResponse.json({ ok: true, message: 'You are subscribed. Thank you!' });
   } catch (err) {
-    console.error('[newsletter] failed:', err.message);
-    let message = 'Subscription failed. Please try again or email contact.beltuz@gmail.com.';
-    if (/Mailchimp responded (401|403)/.test(err.message)) {
-      message = 'Mailchimp rejected the API credentials. Check the API key and server prefix.';
-    } else if (/Mailchimp responded 404/.test(err.message)) {
-      message = 'Mailchimp could not find the audience. Check the Audience ID and server prefix.';
-    } else if (/Mailchimp rejected the address/.test(err.message)) {
-      message = 'Mailchimp rejected this signup. Check the audience settings and try another email address.';
-    }
-    return NextResponse.json(
-      { ok: false, error: message },
-      { status: 502 }
-    );
+    console.error('[newsletter] CRM request failed:', err.name);
+    return NextResponse.json({ ok: false, error: unavailable }, { status: 503 });
   }
 }
 

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { emailConfigured, mailer } from '../config/email.js';
+import { mailer } from '../config/email.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { User } from '../models/user.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
@@ -107,13 +107,8 @@ router.post('/forgot-password', async (request, response, next) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
       throw new HttpError(400, 'INVALID_EMAIL', 'Enter a valid account email address.');
     }
-    if (!emailConfigured || !mailer) {
-      throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'Nodemailer SMTP is not configured. Set EMAIL_USER and a valid EMAIL_PASSWORD in backend/.env.');
-    }
-    try {
-      await mailer.verify();
-    } catch {
-      throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'Nodemailer could not authenticate with SMTP. Use a valid Google App Password in backend/.env.');
+    if (!mailer) {
+      throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'Password reset email is temporarily unavailable.');
     }
     const user = await User.findOne({ email, isActive: true, deletedAt: null }).select('_id email firstName').lean();
     if (user) {
@@ -128,14 +123,13 @@ router.post('/forgot-password', async (request, response, next) => {
       });
       try {
         await mailer.sendMail({
-          from: env.EMAIL_USER,
           to: user.email,
           subject: 'Reset your Beltuz password',
           text: `Hello ${user.firstName},\n\nUse this secure link to reset your Beltuz password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
         });
       } catch {
         await PasswordResetToken.deleteMany({ userId: user._id });
-        throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'Nodemailer could not send the reset email. Check your SMTP settings and try again.');
+        throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'We could not send the password reset email. Please try again shortly.');
       }
     }
     response.json({ ok: true, data: { message: 'If an active account uses that email, a reset link has been sent.' } });

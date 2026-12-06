@@ -1,9 +1,18 @@
-// Single source of truth for verified, publicly displayed Beltus business information.
-// Everything here comes from beltuz.com. Do not add unverified stats, clients or social profiles.
+// Single source of truth for publicly displayed Beltus business information.
+// Do not add unverified stats, clients or social profiles.
+
+const legalName = 'Beltus India Private Limited';
+const building = '26 Chittaranjan Avenue';
+const street = `Room No. 02, 3rd Floor, ${building}`;
+const city = 'Kolkata';
+const region = 'West Bengal';
+const postalCode = '700012';
+const country = 'India';
+const locality = `${city} ${postalCode}`;
 
 export const site = {
   name: 'Beltus',
-  legalName: 'Beltus',
+  legalName,
   tagline: 'Digital Solutions That Move Business Forward',
   shortIntro:
     'Beltus is a Kolkata-based IT solutions and digital transformation company working across web design & development, SEO, digital marketing, lead generation and custom software / SaaS.',
@@ -13,14 +22,15 @@ export const site = {
   phoneHref: '+919477542637',
   whatsapp: '919477542637',
   address: {
-    street: '21/9 M.M Feeder Road',
-    city: 'Kolkata',
-    region: 'West Bengal',
-    postalCode: '700057',
-    country: 'India',
+    building,
+    street,
+    city,
+    region,
+    postalCode,
+    country,
     countryCode: 'IN',
-    full: '21/9 M.M Feeder Road, Kolkata 700057, West Bengal, India.',
-    mapQuery: '21/9 M.M. Feeder Road, Kolkata 700057, West Bengal, India',
+    full: `${legalName}, ${street}, ${locality}, ${region}, ${country}`,
+    mapQuery: `${building}, ${locality}, ${region}, ${country}`,
   },
   hours: [
     { days: 'Monday – Saturday', time: '10:30 AM – 7:00 PM' },

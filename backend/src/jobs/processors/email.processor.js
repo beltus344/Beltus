@@ -8,7 +8,7 @@ import { generateOfferLetterPdf } from '../../services/offer-letter.service.js';
 import { emailJobSchema } from '../queues/email.queue.js';
 
 function requiredMailer() {
-  if (!mailer) throw new Error('Email worker requires SMTP configuration.');
+  if (!mailer) throw new Error('Email worker requires Brevo configuration.');
   return mailer;
 }
 
@@ -35,7 +35,6 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
         if (!designation) throw new Error('Employee designation is required.');
         const pdf = await generateOfferLetterPdf({ name: employeeName, designation, monthlySalary: salary });
         await sendEmail({
-          from: env.EMAIL_USER,
           to: user.email,
           subject: `Official Offer Letter – ${employeeName}`,
           text: `Dear ${employeeName},\n\nCongratulations!\n\nWe are pleased to offer you the position of ${designation} at our organization.\n\nPlease find your official offer letter attached to this email. It contains the details of your designation, monthly salary, and other terms and conditions of employment.\n\nKindly review the offer letter.\n\nWe look forward to welcoming you to our team.\n\nBest Regards,\nHR Department`,
@@ -63,7 +62,6 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
       const resetUrl = new URL('/reset-password', env.FRONTEND_ORIGIN);
       resetUrl.searchParams.set('token', token);
       await sendEmail({
-        from: env.EMAIL_USER,
         to: user.email,
         subject: 'Reset your Beltuz password',
         text: `Hello ${user.firstName},\n\nUse this link to reset your password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
@@ -82,7 +80,7 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
       subject = data.subject;
       text = data.text;
     }
-    await sendEmail({ from: env.EMAIL_USER, to: data.to, subject, text });
+    await sendEmail({ to: data.to, subject, text });
     return { delivered: true };
   };
 }

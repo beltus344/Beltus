@@ -30,14 +30,14 @@ npm start
 Pages analysed: `/`, `/about-us/`, `/design-development/`, `/keywords-tags-seo/`,
 `/digital-marketing-lead-generation/`, `/custom-web-services-saas/`, `/contact-us/`, `/blog/`.
 
-Kept verbatim (verified business facts):
+Business details used in this build
 
 | Item | Value |
 | --- | --- |
 | Company | Beltus |
 | Email | contact.beltuz@gmail.com |
 | Phone | +91 94775 42637 |
-| Address | 21/9 M.M Feeder Road, Kolkata 700057, West Bengal, India |
+| Address | Beltus India Private Limited, Room No. 02, 3rd Floor, 26 Chittaranjan Avenue, Kolkata 700012, West Bengal, India |
 | Hours | Mon–Sat 10:30 AM – 7:00 PM · Sunday closed |
 | Hiring | Web Designer & Web Developer · Telecallers & Sales Marketing Executives · Digital Marketing Executives |
 | Services | Web design & development (static, dynamic, responsive, custom, e-commerce, UI/UX, SaaS) · SEO / keywords / tags · digital marketing & lead generation · custom web services / SaaS (school, hospital, hotel, cab, billing, job & news portals) |
@@ -52,9 +52,6 @@ Kept verbatim (verified business facts):
 - **Portfolio** pages are labelled **"Solution blueprint"** concepts, not delivered client work.
 - **Social links are omitted entirely** — the live site renders `href="#"` placeholders, so no profile URLs
   could be verified. Email, phone and WhatsApp are used instead.
-- The live site shows two different numbers/addresses (`9477749186` / `21/1 MM Feeder Road` on the contact page
-  vs `94775 42637` / `21/9 M.M Feeder Road` in the footer). This build uses the footer/primary listing
-  (`+91 94775 42637`, `21/9`). **Please confirm before deployment.**
 
 Blog articles are original Beltus-authored educational content (no invented metrics).
 
@@ -192,25 +189,13 @@ Purely visual state (open FAQ item, active showcase tab, hover/tilt) stays local
 
 ---
 
-## 7. Forms — real integration, never fake
+## 7. Form delivery with Brevo
 
-Both endpoints return honest errors when no transport is configured (they never pretend success).
+- The Next.js contact route validates submissions, filters the honeypot, and limits each IP to five requests per ten minutes. Brevo sends enquiries to `CONTACT_TO_EMAIL`, which defaults to `contact.beltuz@gmail.com`. Replies go to the visitor's email address.
+- The Next.js newsletter route uses the CRM API to record the signup in MongoDB and send a Brevo confirmation email.
+- The CRM API and workers use Brevo for password resets, account emails, employee offer letters, quotes, and invoices. Quote, invoice, and offer-letter emails include their PDFs.
 
-`app/api/contact/route.js`
-- Server-side validation (same rules as client), honeypot, IP rate limit (5 / 10 min), length clamping.
-- Transport priority: **`CONTACT_WEBHOOK_URL`** (any CRM/automation/Make/Zapier/n8n endpoint) →
-  **`RESEND_API_KEY` + `CONTACT_TO_EMAIL`** (email) → otherwise `503` with a message telling the
-  visitor to email/WhatsApp directly.
-
-`app/api/newsletter/route.js`
-- `MAILCHIMP_WEBHOOK_URL` (or `NEWSLETTER_WEBHOOK_URL`) is tried first; if it fails, the route falls back
-  to direct **Mailchimp** using `MAILCHIMP_API_KEY`, `MAILCHIMP_LIST_ID` (Audience ID), and `MAILCHIMP_DC`.
-- `MAILCHIMP_WEBHOOK_SIGNING_SECRET`, when set, is sent as `Authorization: Bearer` and `X-Webhook-Secret`.
-- If no transport is configured, the endpoint returns `503` with a mailto fallback message.
-
-Copy `.env.example` → `.env.local` and set one option for each. Verified locally: submissions are delivered
-to the webhook with correct payloads, and the UI shows the success state; with no config the UI shows the
-fallback message instead of a false confirmation.
+Set `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, and optionally `BREVO_SENDER_NAME` in the Next.js and backend environments. For local development, use `.env.local` and `backend/.env`. For deployment, set them on the frontend, backend API, and worker services. Use a sender registered and verified in Brevo. Set `CRM_API_INTERNAL_URL` on Next.js to the CRM API origin if it is hosted separately.
 
 ---
 
@@ -270,17 +255,15 @@ Contacts, leads, tasks, and workspace profile preferences remain local to the cu
 
 ### Configuration to review
 
-1. Copy `.env.example` to `.env.local`; leave provider secrets only in `.env.local` and never commit that file. Set the real contact/newsletter delivery values if those forms need to send messages.
+1. Copy `.env.example` to `.env.local`; set the frontend Brevo values in `.env.local`, and keep that file out of version control.
 2. Set `NEXT_PUBLIC_SITE_URL` to the deployed site URL.
 3. Configure `backend/.env` with a working MongoDB URI and one-time `BOOTSTRAP_ADMIN_*` values, then run `npm run backend:db:seed` to create the first admin. Employee accounts are database-backed; other CRM data remains browser-local.
-4. Website contact and newsletter forms use the configured webhook/Mailchimp/Resend transports first, then fall back to the backend Nodemailer service. For Gmail, set `EMAIL_USER` and a Google App Password in `EMAIL_PASSWORD` in `backend/.env`; Nodemailer uses `smtp.gmail.com:587`. Set `CONTACT_TO_EMAIL` if enquiries should go to a different inbox. The Access Portal's Forgot password flow sends a one-time secure reset link to the registered email. MongoDB stores only the token hash; reset links expire after 15 minutes and are consumed once. The newsletter signup is recorded in MongoDB and gets a confirmation email.
+4. Configure Brevo on the frontend, API, and workers as described in section 7. Password reset links expire after 15 minutes, are consumed once, and are represented in MongoDB by token hashes.
 5. Set `CRM_API_INTERNAL_URL` on the Next.js server if the backend is not on `127.0.0.1:4000`.
-6. Confirm the phone/address discrepancy listed earlier in this README before deployment.
 
 1. Set `NEXT_PUBLIC_SITE_URL` (used by canonicals, sitemap, OG) — currently `https://www.beltuz.com`.
-2. Set one contact transport + one newsletter transport (section 7).
-3. Confirm the phone/address discrepancy noted in section 2, and add verified social profile URLs to
-   `data/site.js` (`socials`) plus the footer once they exist.
+2. Configure Brevo and the CRM API origin (section 7).
+3. Add verified social profile URLs to `data/site.js` (`socials`) plus the footer once they exist.
 4. `npm run build && npm start` — deployable to Vercel, Node host, or any platform supporting Next.js 15.
 5. Replace `public/og-image.svg` with a 1200×630 PNG/JPG if your social platforms prefer raster images.
 6. The site chatbot answers using Beltus website information and does not require an external AI API key.

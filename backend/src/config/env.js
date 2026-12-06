@@ -19,9 +19,10 @@ const schema = z.object({
   JWT_REFRESH_TTL: z.string().default('7d'),
   COOKIE_SECURE: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
-  EMAIL_USER: z.string().trim().optional().default(''),
-  EMAIL_PASSWORD: z.string().optional().default(''),
-  CONTACT_TO_EMAIL: z.string().trim().email().optional().or(z.literal('')).default(''),
+  BREVO_API_KEY: z.string().trim().default(''),
+  BREVO_SENDER_EMAIL: z.string().trim().email().or(z.literal('')).default(''),
+  BREVO_SENDER_NAME: z.string().trim().default('Beltuz'),
+  CONTACT_TO_EMAIL: z.string().trim().email().or(z.literal('')).default(''),
   CLOUDINARY_URL: z.string().optional().default(''),
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
@@ -56,6 +57,5 @@ if (!parsed.success) {
 const configured = parsed.data;
 export const env = {
   ...configured,
-  EMAIL_PASSWORD: configured.EMAIL_PASSWORD.replace(/\s+/g, ''),
-  CONTACT_TO_EMAIL: configured.CONTACT_TO_EMAIL || configured.EMAIL_USER,
+  CONTACT_TO_EMAIL: configured.CONTACT_TO_EMAIL || 'contact.beltuz@gmail.com',
 };

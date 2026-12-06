@@ -664,8 +664,7 @@ function ClientServices() {
     if (preview) preview.opener = null;
     try {
       const base = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
-      const route = documentType === 'invoice' ? 'invoice.pdf' : 'pdf';
-      const response = await fetch(`${base}/quotes/portal/${encodeURIComponent(quote._id)}/${route}${download ? '?download=1' : ''}`, { credentials: 'include', cache: 'no-store' });
+      const response = await fetch(`${base}/quotes/portal/${encodeURIComponent(quote._id)}/pdf${download ? '?download=true' : ''}`, { credentials: 'include', cache: 'no-store' });
       if (!response.ok) throw new Error(response.status === 401 ? 'Your session expired. Please sign in again.' : `Could not open this ${documentType} PDF.`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -680,7 +679,7 @@ function ClientServices() {
     if (status === 'Declined' && !window.confirm(`Decline quote ${quote.quoteNumber}?`)) return;
     setBusyQuote(quote._id); setError(''); setNotice('');
     try {
-      const result = await apiRequest(`/quotes/portal/${quote._id}/respond`, { method: 'POST', body: JSON.stringify({ status }) });
+      const result = await apiRequest(`/quotes/portal/${quote._id}/decision`, { method: 'POST', body: JSON.stringify({ decision: status }) });
       setQuotes((current) => current.map((item) => item._id === quote._id ? result.quote : item));
       if (status === 'Accepted') {
         setNotice(`Quote accepted. Invoice ${result.quote.invoiceNumber} is ready${result.invoiceEmailSent ? ' and has been emailed to you.' : '.'}`);
@@ -692,8 +691,8 @@ function ClientServices() {
   const resendInvoice = async (quote) => {
     setBusyQuote(quote._id); setError(''); setNotice('');
     try {
-      await apiRequest(`/quotes/portal/${quote._id}/invoice/resend`, { method: 'POST' });
-      setQuotes((current) => current.map((item) => item._id === quote._id ? { ...item, invoiceEmailSentAt: new Date().toISOString() } : item));
+      const { invoiceEmailSentAt } = await apiRequest(`/quotes/portal/${quote._id}/invoice/resend`, { method: 'POST' });
+      setQuotes((current) => current.map((item) => item._id === quote._id ? { ...item, invoiceEmailSentAt } : item));
       setNotice(`Invoice ${quote.invoiceNumber} was emailed to your registered email address.`);
     } catch (emailError) { setError(emailError.message || 'Could not resend the invoice email.'); }
     finally { setBusyQuote(''); }

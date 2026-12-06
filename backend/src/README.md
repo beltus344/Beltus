@@ -11,10 +11,10 @@
 - `controllers/`, `repositories/`, and `validators/`: add these when a real business module needs them.
 - `models/`: Mongoose models and indexes. Keep model definitions small and add business collections with their API modules.
 
-Run the API with `npm run backend:dev` and workers separately with `npm run backend:workers`. Email jobs need SMTP settings. Password reset email jobs generate the one-time secret inside the worker and store only its hash in MongoDB; the app still needs a token-redemption/reset-password route and page. Retry jobs idempotently and put tenant/user/permission scope in any cache key used for private data. BullMQ job data is stored in Redis, so do not enqueue access tokens, passwords, or private documents.
+Run the API with `npm run backend:dev` and workers separately with `npm run backend:workers`. Email jobs need the Brevo API key and a verified sender. Password reset email jobs generate the one-time secret inside the worker and store only its hash in MongoDB; the app still needs a token-redemption/reset-password route and page. Retry jobs idempotently and put tenant/user/permission scope in any cache key used for private data. BullMQ job data is stored in Redis, so do not enqueue access tokens, passwords, or private documents.
 
 ## Local services
 
 Start Redis in a separate terminal with `redis-server`; the development URL is `redis://127.0.0.1:6379`. Set `REDIS_URL` to the private connection URL from your managed Redis provider in deployment. Use a TLS (`rediss://`) URL for a hosted service that requires TLS, and keep credentials only in `backend/.env` or your deployment secret store.
 
-- `models/quote.model.js` and `routes/quote.routes.js`: Admin-only quote CRUD, generated quote numbers, MongoDB client links, server-calculated totals, SMTP email, and browser print-to-PDF.
+- `models/quote.model.js` and `routes/quote.routes.js`: Admin-only quote CRUD, generated quote numbers, MongoDB client links, server-calculated totals, Brevo email, and browser print-to-PDF.

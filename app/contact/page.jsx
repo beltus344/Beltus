@@ -11,8 +11,7 @@ import { faqs } from '@/data/content';
 
 export const metadata = buildMetadata({
   title: 'Contact Beltus — Kolkata Web Development & Digital Agency',
-  description:
-    'Contact Beltus at 21/9 M.M Feeder Road, Kolkata 700057. Call +91 94775 42637, email contact.beltuz@gmail.com or send a project enquiry. Office hours Monday–Saturday, 10:30 AM – 7:00 PM.',
+  description: `Contact Beltus at ${site.address.building}, ${site.address.city} ${site.address.postalCode}. Call ${site.phoneDisplay} or send a project enquiry.`,
   path: '/contact',
 });
 
@@ -88,6 +87,7 @@ export default function ContactPage() {
                       <div>
                         <p className="text-[12.5px] font-semibold text-white">Office</p>
                         <p className="mt-0.5 text-[12.5px] leading-relaxed text-mist-400">
+                          {site.legalName}<br />
                           {site.address.street},<br />
                           {site.address.city} {site.address.postalCode},<br />
                           {site.address.region}, {site.address.country}
@@ -153,7 +153,9 @@ export default function ContactPage() {
                     allowFullScreen
                   />
                   <div className="flex items-center justify-between gap-3 px-4 py-3">
-                    <p className="text-[11.5px] text-mist-500">21/9 M.M Feeder Road, Kolkata 700057</p>
+                    <p className="text-[11.5px] text-mist-500">
+                      {site.address.building}, {site.address.city} {site.address.postalCode}
+                    </p>
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.address.mapQuery)}`}
                       target="_blank"

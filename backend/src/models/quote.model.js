@@ -38,6 +38,8 @@ const quoteSchema = new mongoose.Schema({
   acceptedAt: { type: Date, default: null },
   declinedAt: { type: Date, default: null },
   invoiceNumber: { type: String, trim: true, default: '' },
+  invoiceEmailSentAt: { type: Date, default: null },
+  invoiceEmailSendingAt: { type: Date, default: null, select: false },
   createdById: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
   createdByName: { type: String, trim: true, maxlength: 160, default: '' },
   createdByEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },
