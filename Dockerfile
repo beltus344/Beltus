@@ -24,7 +24,9 @@ CMD ["node", "node_modules/next/dist/bin/next", "dev", "--webpack", "--hostname"
 
 FROM source AS build
 ARG NEXT_PUBLIC_CRM_API_URL=/api/v1
+ARG NEXT_PUBLIC_SITE_URL=https://beltus.in
 ENV NEXT_PUBLIC_CRM_API_URL=${NEXT_PUBLIC_CRM_API_URL} \
+    NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL} \
     NEXT_STANDALONE=1 \
     NEXT_TELEMETRY_DISABLED=1
 USER node

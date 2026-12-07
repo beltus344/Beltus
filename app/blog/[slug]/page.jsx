@@ -9,13 +9,11 @@ import { posts, postBySlug, getRelatedPosts, formatDate } from '@/data/blog';
 import { blogCategories } from '@/data/blog';
 import MarkdownContent from '@/components/blog/MarkdownContent';
 import { buildMetadata, breadcrumbSchema, articleSchema } from '@/lib/seo';
-
-const API_BASE = (process.env.CRM_API_INTERNAL_URL || process.env.NEXT_PUBLIC_CRM_API_URL || 'http://127.0.0.1:4000/api/v1').replace(/\/$/, '');
-const BLOG_API = `${API_BASE.replace(/\/api\/v1$/, '')}/api/v1/blogs`;
+import { CMS_BLOG_API } from '@/lib/cms-blog';
 
 async function getCmsPost(slug) {
   try {
-    const response = await fetch(`${BLOG_API}/${encodeURIComponent(slug)}`, { cache: 'no-store' });
+    const response = await fetch(`${CMS_BLOG_API}/${encodeURIComponent(slug)}`, { cache: 'no-store' });
     if (!response.ok) return null;
     const payload = await response.json();
     return payload?.data?.blog || null;
@@ -70,7 +68,7 @@ export default async function ArticlePage({ params }) {
   let related = getRelatedPosts(slug, 3);
   if (post.cms) {
     try {
-      const response = await fetch(`${BLOG_API}?category=${encodeURIComponent(post.category)}&limit=4`, { cache: 'no-store' });
+      const response = await fetch(`${CMS_BLOG_API}?category=${encodeURIComponent(post.category)}&limit=4`, { cache: 'no-store' });
       const payload = await response.json();
       const categoryName = (id) => blogCategories.find((item) => item.id === id)?.label || id;
       const cmsRelated = (payload?.data?.blogs || []).filter((item) => item.slug !== slug).slice(0, 3).map((item) => ({ ...toDisplayPost(item), categoryLabel: categoryName(item.category) }));

@@ -16,7 +16,7 @@ export const site = {
   tagline: 'Digital Solutions That Move Business Forward',
   shortIntro:
     'Beltus is a Kolkata-based IT solutions and digital transformation company working across web design & development, SEO, digital marketing, lead generation and custom software / SaaS.',
-  url: 'https://www.beltuz.com',
+  url: process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || 'https://beltus.in',
   email: 'contact.beltuz@gmail.com',
   phoneDisplay: '+91 94775 42637',
   phoneHref: '+919477542637',

@@ -46,6 +46,7 @@ services:
       target: production
       args:
         NEXT_PUBLIC_CRM_API_URL: ${NEXT_PUBLIC_CRM_API_URL:-/api/v1}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://beltus.in}
     env_file:
       - path: ${BELTUS_FRONTEND_ENV_FILE:-./.env.docker.frontend}
         required: false

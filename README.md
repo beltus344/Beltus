@@ -261,7 +261,7 @@ Contacts, leads, tasks, and workspace profile preferences remain local to the cu
 4. Configure Brevo on the frontend, API, and workers as described in section 7. Password reset links expire after 15 minutes, are consumed once, and are represented in MongoDB by token hashes.
 5. Set `CRM_API_INTERNAL_URL` on the Next.js server if the backend is not on `127.0.0.1:4000`.
 
-1. Set `NEXT_PUBLIC_SITE_URL` (used by canonicals, sitemap, OG) — currently `https://www.beltuz.com`.
+1. The canonical URLs, sitemap, and Open Graph metadata default to `https://beltus.in`. Set `NEXT_PUBLIC_SITE_URL` before building if the canonical origin changes.
 2. Configure Brevo and the CRM API origin (section 7).
 3. Add verified social profile URLs to `data/site.js` (`socials`) plus the footer once they exist.
 4. `npm run build && npm start` — deployable to Vercel, Node host, or any platform supporting Next.js 15.

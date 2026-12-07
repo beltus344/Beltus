@@ -40,6 +40,7 @@ chmod 600 .env.docker .env.docker.frontend backend/.env.docker
 | `CLOUDINARY_URL` | Backend runtime value for uploads. Alternatively, set all three of `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET`. |
 | `BELTUS_FRONTEND_ORIGIN` | Set in `.env.docker` to the browser origin, such as `https://beltus.in`, without a trailing slash. It controls Express and Socket.IO CORS and password-reset URLs. For local development the default is `http://localhost:3100`. |
 | `NEXT_PUBLIC_CRM_API_URL` | Browser-side API base, provided as a build argument. Keep `/api/v1` for same-origin traffic. If you use a separate public HTTPS API origin, append `/api/v1` and rebuild the frontend after changing it. |
+| `NEXT_PUBLIC_SITE_URL` | Optional build argument for canonical URLs and the sitemap. Defaults to `https://beltus.in`. Rebuild the frontend after changing it. |
 | `CRM_API_INTERNAL_URL` | Server-only runtime origin, set by Compose to `http://backend:4000`. The Next.js proxy, newsletter route, and CMS calls add the API path themselves. |
 | `REDIS_URL`, `WORKER_HEALTH_PORT`, `NODE_ENV`, `PORT`, `COOKIE_SECURE` | Compose sets these for the services. The API and worker use `redis://redis:6379`. The worker health endpoint binds to its own loopback interface on port 4001. |
 | `BELTUS_FRONTEND_PORT`, `BELTUS_BACKEND_PORT` | Optional host-port overrides in `.env.docker`. Update the proxy upstreams and local browser origin if the corresponding host ports change. |

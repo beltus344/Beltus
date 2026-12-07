@@ -15,7 +15,7 @@ import Testimonials from '@/components/sections/Testimonials';
 import Faq from '@/components/sections/Faq';
 import CtaBand from '@/components/sections/CtaBand';
 import JsonLd from '@/components/seo/JsonLd';
-import { faqSchema, organizationSchema, localBusinessSchema, breadcrumbSchema } from '@/lib/seo';
+import { baseUrl, faqSchema, organizationSchema, localBusinessSchema, breadcrumbSchema } from '@/lib/seo';
 import { faqs } from '@/data/content';
 
 export const metadata = {
@@ -24,7 +24,7 @@ export const metadata = {
   },
   description:
     'Beltus is a Kolkata-based IT solutions company delivering web design & development, SEO, digital marketing, lead generation and custom SaaS software. Transforming ideas into powerful digital experiences.',
-  alternates: { canonical: 'https://www.beltuz.com' },
+  alternates: { canonical: baseUrl },
 };
 
 export default function HomePage() {

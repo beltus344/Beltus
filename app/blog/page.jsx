@@ -2,7 +2,7 @@ import PageHero from '@/components/sections/PageHero';
 import BlogExplorer from '@/components/blog/BlogExplorer';
 import CtaBand from '@/components/sections/CtaBand';
 import JsonLd from '@/components/seo/JsonLd';
-import { buildMetadata, breadcrumbSchema } from '@/lib/seo';
+import { baseUrl, buildMetadata, breadcrumbSchema } from '@/lib/seo';
 import { posts } from '@/data/blog';
 
 export const metadata = buildMetadata({
@@ -25,12 +25,12 @@ export default function BlogPage() {
             '@context': 'https://schema.org',
             '@type': 'Blog',
             name: 'Beltus Insights',
-            url: 'https://www.beltuz.com/blog',
+            url: `${baseUrl}/blog`,
             blogPost: posts.slice(0, 10).map((p) => ({
               '@type': 'BlogPosting',
               headline: p.title,
               datePublished: p.date,
-              url: `https://www.beltuz.com/blog/${p.slug}`,
+              url: `${baseUrl}/blog/${p.slug}`,
             })),
           },
         ]}
