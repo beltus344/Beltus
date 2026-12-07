@@ -1,3 +1,5 @@
+import { captureException } from '@sentry/nextjs';
+
 const CRM_API_ORIGIN = (process.env.CRM_API_INTERNAL_URL || 'http://127.0.0.1:4000').replace(/\/$/, '');
 const FORWARDED_RESPONSE_HEADERS = [
   'content-type',
@@ -39,7 +41,8 @@ async function proxyRequest(request, context) {
       status: upstream.status,
       headers: responseHeaders,
     });
-  } catch {
+  } catch (error) {
+    captureException(error, { tags: { source: 'frontend-api', operation: 'crm-proxy' } });
     return Response.json({
       ok: false,
       error: { code: 'CRM_API_UNAVAILABLE', message: 'The CRM service is temporarily unavailable.' },

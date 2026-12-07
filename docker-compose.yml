@@ -20,12 +20,17 @@ x-backend-service: &backend-service
   image: beltus/backend:local
   env_file:
     - ${BELTUS_BACKEND_ENV_FILE:-./backend/.env.docker}
-  environment:
+  environment: &backend-env
     NODE_ENV: production
     PORT: "4000"
     REDIS_URL: redis://redis:6379
     FRONTEND_ORIGIN: ${BELTUS_FRONTEND_ORIGIN:-http://localhost:3100}
     COOKIE_SECURE: "true"
+    SENTRY_BACKEND_DSN: ${SENTRY_BACKEND_DSN:-}
+    SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+    SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+    SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
+    SENTRY_PROFILE_SESSION_SAMPLE_RATE: ${SENTRY_PROFILE_SESSION_SAMPLE_RATE:-0}
   networks:
     - app
     - queue
@@ -47,11 +52,19 @@ services:
       args:
         NEXT_PUBLIC_CRM_API_URL: ${NEXT_PUBLIC_CRM_API_URL:-/api/v1}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://beltus.in}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+        NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE:-}
+        NEXT_PUBLIC_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     env_file:
       - path: ${BELTUS_FRONTEND_ENV_FILE:-./.env.docker.frontend}
         required: false
     environment:
       CRM_API_INTERNAL_URL: http://backend:4000
+      SENTRY_FRONTEND_DSN: ${SENTRY_FRONTEND_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
     ports:
       - "127.0.0.1:${BELTUS_FRONTEND_PORT:-3100}:3000"
     depends_on:
@@ -83,12 +96,9 @@ services:
     <<: *backend-service
     container_name: beltus-worker
     pull_policy: never
-    command: ["node", "--import", "./src/config/load-env.js", "src/jobs/workers/index.js"]
+    command: ["node", "--import", "./src/config/sentry-init.js", "src/jobs/workers/index.js"]
     environment:
-      NODE_ENV: production
-      REDIS_URL: redis://redis:6379
-      FRONTEND_ORIGIN: ${BELTUS_FRONTEND_ORIGIN:-http://localhost:3100}
-      COOKIE_SECURE: "true"
+      <<: *backend-env
       WORKER_HEALTH_PORT: "4001"
     depends_on:
       backend:

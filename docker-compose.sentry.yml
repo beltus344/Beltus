@@ -1,0 +1,9 @@
+services:
+  frontend:
+    build:
+      secrets:
+        - SENTRY_AUTH_TOKEN
+
+secrets:
+  SENTRY_AUTH_TOKEN:
+    environment: SENTRY_AUTH_TOKEN

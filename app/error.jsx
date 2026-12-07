@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect } from 'react';
+import { captureException } from '@sentry/nextjs';
 import Link from 'next/link';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 export default function GlobalError({ error, reset }) {
   useEffect(() => {
-    console.error('[beltus] client error:', error);
+    if (!error?.digest) captureException(error);
   }, [error]);
 
   return (

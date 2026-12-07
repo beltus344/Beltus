@@ -1,6 +1,7 @@
 import { ZodError } from 'zod';
 import multer from 'multer';
 import { logger } from '../config/logger.js';
+import { captureOperationalError } from '../config/sentry.js';
 import { HttpError } from '../utils/http-error.js';
 
 export function notFound(request, response) {
@@ -11,7 +12,10 @@ export function notFound(request, response) {
 }
 
 export function errorHandler(error, request, response, _next) {
-  if (response.headersSent) return;
+  if (response.headersSent) {
+    captureOperationalError(error, { source: 'express' });
+    return _next(error);
+  }
   if (error instanceof multer.MulterError) {
     const tooLarge = error.code === 'LIMIT_FILE_SIZE';
     return response.status(tooLarge ? 413 : 400).json({
@@ -34,7 +38,10 @@ export function errorHandler(error, request, response, _next) {
   const status = Number.isInteger(error.statusCode) ? error.statusCode : 500;
   const expectedError = error instanceof HttpError;
   const code = expectedError || status < 500 ? error.code || 'REQUEST_ERROR' : 'INTERNAL_ERROR';
-  if (status >= 500) logger.error('Request failed', { requestId: request.id, name: error.name || 'Error', code: error.code || 'UNHANDLED' });
+  if (status >= 500) {
+    captureOperationalError(error, { source: 'express' });
+    logger.error('Request failed', { requestId: request.id, name: error.name || 'Error', code: error.code || 'UNHANDLED' });
+  }
   return response.status(status).json({
     ok: false,
     error: {

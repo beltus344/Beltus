@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { captureException } from '@sentry/nextjs';
 import { createBrevoMailer } from '@/backend/src/config/brevo.mjs';
 import { site } from '@/data/site';
 import { contactConfirmation } from '@/lib/contact-confirmation';
@@ -100,6 +101,7 @@ export async function POST(request) {
   try {
     await sendEnquiry(mailer, payload);
   } catch (err) {
+    captureException(err, { tags: { source: 'frontend-api', operation: 'contact-delivery' } });
     console.error('[contact] Delivery failed:', err.code || err.name, err.message);
     return NextResponse.json({ ok: false, error }, { status: 502 });
   }
@@ -107,6 +109,7 @@ export async function POST(request) {
   try {
     await mailer.sendMail(contactConfirmation(payload));
   } catch (err) {
+    captureException(err, { tags: { source: 'frontend-api', operation: 'contact-confirmation' } });
     console.error('[contact] Confirmation email failed:', err.code || err.name, err.message);
   }
 

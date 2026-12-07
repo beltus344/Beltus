@@ -14,4 +14,4 @@ COPY --chown=node:node public/logo.png public/Offerletter.jpeg /app/public/
 RUN chown node:node /app/backend /app/public
 USER node
 EXPOSE 4000
-CMD ["node", "--import", "./src/config/load-env.js", "src/server.js"]
+CMD ["node", "--import", "./src/config/sentry-init.js", "src/server.js"]

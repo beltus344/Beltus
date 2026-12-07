@@ -1,5 +1,7 @@
 # Beltus Docker deployment
 
+See the [Sentry monitoring guide](SENTRY.md) for application monitoring and Coolify configuration.
+
 Use Docker Engine with BuildKit and Docker Compose 2.32 or newer. The Compose project is named `beltus`. Its containers, networks, and Redis volume are scoped to that project. The frontend and API listen on host loopback ports 3100 and 4100. Redis and the worker health endpoint have no published host ports.
 
 ## Files

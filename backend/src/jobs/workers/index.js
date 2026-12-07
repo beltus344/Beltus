@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { connectDatabase, disconnectDatabase, isDatabaseReady } from '../../config/database.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
+import { captureOperationalError, flushMonitoring } from '../../config/sentry.js';
 import { ActivityLog } from '../../models/activity-log.model.js';
 import { RefreshSession } from '../../models/refresh-session.model.js';
 import { User } from '../../models/user.model.js';
@@ -26,7 +27,10 @@ export async function startWorkers() {
   );
 
   const eventPublisher = new Redis(env.REDIS_URL, { maxRetriesPerRequest: 2, connectionName: 'beltuz-worker-socket-publisher' });
-  eventPublisher.on('error', (error) => logger.error('Socket event publisher error', { code: error.code || 'UNKNOWN' }));
+  eventPublisher.on('error', (error) => {
+    logger.error('Socket event publisher error', { code: error.code || 'UNKNOWN' });
+    captureOperationalError(error, { source: 'socket', operation: 'redis-publisher', throttleKey: 'bullmq-infrastructure' });
+  });
   const managed = [
     createManagedWorker(QUEUE_NAMES.email, createEmailProcessor(), { concurrency: 5 }),
     createManagedWorker(QUEUE_NAMES.notification, createNotificationProcessor({
@@ -83,6 +87,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     healthServer?.close();
     logger.info('Stopping background workers', { signal });
     await runtime.close();
+    await flushMonitoring();
     process.exit(0);
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));

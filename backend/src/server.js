@@ -5,6 +5,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { app } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
+import { captureOperationalError, flushMonitoring } from './config/sentry.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { redis } from './config/redis.js';
 import { User } from './models/user.model.js';
@@ -32,7 +33,10 @@ if (redis) {
   const subscribeEvents = () => {
     subscribeSocketEvents(eventSubscriber, io)
       .then(() => logger.info('Redis enabled for shared Socket.IO events and auth rate limits'))
-      .catch((error) => logger.warn('Socket event subscription unavailable; Redis will reconnect', { code: error.code || 'UNKNOWN' }));
+      .catch((error) => {
+        logger.warn('Socket event subscription unavailable; Redis will reconnect', { code: error.code || 'UNKNOWN' });
+        captureOperationalError(error, { source: 'socket', operation: 'adapter-subscribe', throttleKey: 'socket-subscribe' });
+      });
   };
   if (eventSubscriber.status === 'ready') subscribeEvents();
   else eventSubscriber.once('ready', subscribeEvents);
@@ -45,9 +49,13 @@ io.use(createSocketAuthentication({
     issuer: 'beltuz-crm-api', audience: 'beltuz-crm', algorithms: ['HS256'],
   }),
   findActiveUser: (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).select('_id').lean(),
+  onLookupError: (error) => captureOperationalError(error, { source: 'socket', operation: 'authenticate', throttleKey: 'socket-auth' }),
 }));
 
 io.on('connection', (socket) => {
+  socket.on('error', (error) => {
+    captureOperationalError(error, { source: 'socket', operation: 'socket-error', throttleKey: 'socket-error' });
+  });
   // Assign only the room derived from the verified token, never from client input.
   socket.join(userRoomName(socket.data.userId));
   logger.info('Authenticated socket connected', { socketId: socket.id });
@@ -68,6 +76,7 @@ async function shutdown(signal) {
     closeQueues(),
     ...socketRedisClients.map((client) => client.quit()),
   ]);
+  await flushMonitoring();
   process.exit(0);
 }
 

@@ -1,3 +1,4 @@
+import { withSentryConfig } from '@sentry/nextjs/config';
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === '1' && { output: 'standalone' }),
@@ -21,4 +22,18 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN?.trim();
+
+export default withSentryConfig(nextConfig, {
+  org: 'beltus',
+  project: 'beltus-frontend',
+  authToken: sentryAuthToken,
+  release: { name: process.env.SENTRY_RELEASE || process.env.NEXT_PUBLIC_SENTRY_RELEASE },
+  sourcemaps: {
+    upload: Boolean(sentryAuthToken),
+    injectDebugIds: Boolean(sentryAuthToken),
+    delete: true,
+  },
+  telemetry: false,
+  webpack: { treeshake: { removeDebugLogging: true } },
+});

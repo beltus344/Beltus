@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { captureException } from '@sentry/nextjs';
 import { validateEmail } from '@/lib/validators';
 
 export const runtime = 'nodejs';
@@ -42,6 +43,7 @@ export async function POST(request) {
     }
     return NextResponse.json({ ok: true, message: 'You are subscribed. Thank you!' });
   } catch (err) {
+    captureException(err, { tags: { source: 'frontend-api', operation: 'newsletter' } });
     console.error('[newsletter] CRM request failed:', err.name);
     return NextResponse.json({ ok: false, error: unavailable }, { status: 503 });
   }

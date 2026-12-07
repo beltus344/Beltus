@@ -6,7 +6,7 @@
     "dev": "next dev --webpack",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint --ext .js,.jsx app components data lib redux",
+    "lint": "eslint --ext .js,.jsx app components data lib redux instrumentation.js instrumentation-client.js sentry.server.config.js sentry.edge.config.js next.config.mjs",
     "backend:dev": "npm --prefix backend run dev",
     "backend:start": "npm --prefix backend start",
     "backend:workers": "npm --prefix backend run workers",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@react-email/components": "^1.0.12",
     "@reduxjs/toolkit": "^2.5.0",
+    "@sentry/nextjs": "^11.23.0",
     "axios": "^1.21.1",
     "bcryptjs": "^3.0.3",
     "bullmq": "^6.7.10",

@@ -13,7 +13,8 @@ COPY --chown=node:node public ./public
 COPY --chown=node:node redux ./redux
 COPY --chown=node:node services ./services
 COPY --chown=node:node backend/src/config/brevo.mjs ./backend/src/config/brevo.mjs
-COPY --chown=node:node AGENTS.md jsconfig.json next.config.mjs postcss.config.js tailwind.config.js ./
+COPY --chown=node:node backend/src/config/sentry-privacy.mjs ./backend/src/config/sentry-privacy.mjs
+COPY --chown=node:node AGENTS.md jsconfig.json next.config.mjs postcss.config.js tailwind.config.js instrumentation*.js sentry.*.config.js ./
 RUN chown node:node /app /app/backend /app/backend/src /app/backend/src/config
 
 FROM source AS development
@@ -25,12 +26,20 @@ CMD ["node", "node_modules/next/dist/bin/next", "dev", "--webpack", "--hostname"
 FROM source AS build
 ARG NEXT_PUBLIC_CRM_API_URL=/api/v1
 ARG NEXT_PUBLIC_SITE_URL=https://beltus.in
+ARG NEXT_PUBLIC_SENTRY_DSN
+ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT
+ARG NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE
+ARG NEXT_PUBLIC_SENTRY_RELEASE
 ENV NEXT_PUBLIC_CRM_API_URL=${NEXT_PUBLIC_CRM_API_URL} \
     NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL} \
+    NEXT_PUBLIC_SENTRY_DSN=${NEXT_PUBLIC_SENTRY_DSN} \
+    NEXT_PUBLIC_SENTRY_ENVIRONMENT=${NEXT_PUBLIC_SENTRY_ENVIRONMENT} \
+    NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=${NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE} \
+    NEXT_PUBLIC_SENTRY_RELEASE=${NEXT_PUBLIC_SENTRY_RELEASE} \
     NEXT_STANDALONE=1 \
     NEXT_TELEMETRY_DISABLED=1
 USER node
-RUN npm run build
+RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN,env=SENTRY_AUTH_TOKEN npm run build
 
 FROM node:22-bookworm-slim AS production
 WORKDIR /app
