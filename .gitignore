@@ -31,5 +31,8 @@ coverage/
 build/
 dist/
 
+# Redis snapshots
+*.rdb
+
 # Sentry Config File
 .env.sentry-build-plugin

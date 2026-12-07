@@ -19,7 +19,8 @@ x-backend-service: &backend-service
   <<: *node-service
   image: beltus/backend:local
   env_file:
-    - ${BELTUS_BACKEND_ENV_FILE:-./backend/.env.docker}
+    - path: ${BELTUS_BACKEND_ENV_FILE:-./backend/.env.docker}
+      required: false
   environment: &backend-env
     NODE_ENV: production
     PORT: "4000"

@@ -1,6 +1,7 @@
 # Beltus Docker deployment
 
 See the [Sentry monitoring guide](SENTRY.md) for application monitoring and Coolify configuration.
+See the [Coolify production checklist](COOLIFY.md) for the application-level variables and data migration checks.
 
 Use Docker Engine with BuildKit and Docker Compose 2.32 or newer. The Compose project is named `beltus`. Its containers, networks, and Redis volume are scoped to that project. The frontend and API listen on host loopback ports 3100 and 4100. Redis and the worker health endpoint have no published host ports.
 
@@ -46,7 +47,7 @@ chmod 600 .env.docker .env.docker.frontend backend/.env.docker
 | `CRM_API_INTERNAL_URL` | Server-only runtime origin, set by Compose to `http://backend:4000`. The Next.js proxy, newsletter route, and CMS calls add the API path themselves. |
 | `REDIS_URL`, `WORKER_HEALTH_PORT`, `NODE_ENV`, `PORT`, `COOKIE_SECURE` | Compose sets these for the services. The API and worker use `redis://redis:6379`. The worker health endpoint binds to its own loopback interface on port 4001. |
 | `BELTUS_FRONTEND_PORT`, `BELTUS_BACKEND_PORT` | Optional host-port overrides in `.env.docker`. Update the proxy upstreams and local browser origin if the corresponding host ports change. |
-| `BELTUS_BACKEND_ENV_FILE`, `BELTUS_FRONTEND_ENV_FILE` | Paths to the dedicated runtime files. The backend file is required. The frontend file is optional for running pages without contact email delivery. |
+| `BELTUS_BACKEND_ENV_FILE`, `BELTUS_FRONTEND_ENV_FILE` | Optional paths to the dedicated runtime files. The API and worker still require Atlas and JWT settings from a runtime file or the hosting platform. The frontend needs Brevo settings to deliver contact emails. |
 | `BOOTSTRAP_ADMIN_EMPLOYEE_ID`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_FIRST_NAME`, `BOOTSTRAP_ADMIN_LAST_NAME` | Optional one-time backend settings for explicitly seeding a new database. Skip seeding when deploying against an existing database. |
 | `BELTUS_DOMAIN` | Host Caddy environment only. Set to the production domain when using the example proxy configuration. |
 
