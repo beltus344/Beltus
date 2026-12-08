@@ -6,14 +6,22 @@ process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/beltuz_crm';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-with-more-than-32-characters';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-with-more-than-32-characters';
-process.env.CLOUDINARY_URL = 'cloudinary://test-key:test-secret@test-cloud';
+process.env.CLOUDINARY_URL = '';
 process.env.CLOUDINARY_CLOUD_NAME = '';
 process.env.CLOUDINARY_API_KEY = '';
 process.env.CLOUDINARY_API_SECRET = '';
 
+const { v2: sdk } = await import('cloudinary');
+sdk.config(true);
+process.env.CLOUDINARY_URL = 'cloudinary://test-key:test-secret@test-cloud';
 const { cloudinary } = await import('../src/config/cloudinary.js');
 const { logger } = await import('../src/config/logger.js');
 const { uploadBlogImage } = await import('../src/services/cloudinary.service.js');
+
+test('the backend loads the configured URL even if the SDK has already cached its settings', () => {
+  const { cloud_name, api_key, api_secret } = cloudinary.config();
+  assert.deepEqual([cloud_name, api_key, api_secret], ['test-cloud', 'test-key', 'test-secret']);
+});
 
 test('blog uploads return the Cloudinary asset and use callback-only streaming', async (t) => {
   const image = Buffer.from('test image');
