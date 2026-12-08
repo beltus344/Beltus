@@ -56,11 +56,13 @@ function printQuote(quote) {
   popup.document.close();
 }
 
-export default function QuoteManagement({ role = 'admin', clients = [], onOpenClients }) {
+export default function QuoteManagement({ role = 'admin', clients: adminClients = [], onOpenClients }) {
   const isEmployee = role === 'employee';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
   const [quotes, setQuotes] = useState([]);
   const [packages, setPackages] = useState([]);
+  const [employeeClients, setEmployeeClients] = useState(null);
+  const clients = isEmployee ? employeeClients || [] : adminClients;
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -87,19 +89,26 @@ export default function QuoteManagement({ role = 'admin', clients = [], onOpenCl
         const quoteResult = await quoteRequest;
         setQuotes(quoteResult.quotes || []);
       } else {
-        const [quoteResult, packageResult] = await Promise.all([
+        const employeeClientRequest = isEmployee ? apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
+          setEmployeeClients(null);
+          setError('Could not load clients for quotes. Select Refresh to try again.');
+          return null;
+        }) : null;
+        const [quoteResult, packageResult, employeeClientResult] = await Promise.all([
           quoteRequest,
           apiRequest('/packages', { cache: 'no-store' }).catch(() => ({ packages: [] })),
+          employeeClientRequest,
         ]);
         setQuotes(quoteResult.quotes || []);
         setPackages(packageResult.packages || []);
+        if (employeeClientResult) setEmployeeClients(employeeClientResult.clients || []);
       }
     } catch (loadError) { if (!silent) setError(loadError.message || 'Could not load quotes from the CRM backend.'); }
     finally {
       quoteRefreshInFlight.current = false;
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [isEmployee]);
   useEffect(() => {
     void loadQuotes();
     const interval = window.setInterval(() => {
@@ -234,7 +243,12 @@ export default function QuoteManagement({ role = 'admin', clients = [], onOpenCl
     </section>
 
     {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-quote-modal" role="dialog" aria-modal="true" aria-labelledby="quote-form-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">QUOTE DETAILS</div><h2 id="quote-form-title">{editingQuote ? `Edit ${editingQuote.quoteNumber}` : 'Create a quote'}</h2><p>{isEmployee ? "Choose an Admin package. Its tax rate and terms are locked for this quote." : "Client, services, tax, discount and validity."}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button></div>
-      {!clients.length ? <div className="crm-quote-no-clients"><p>Create a client account before preparing a quote.</p><button className="crm-primary-button" type="button" onClick={() => { setShowForm(false); onOpenClients?.(); }}>Go to Clients</button></div> : <form className="crm-contact-form crm-quote-form" onSubmit={saveQuote}>
+      {!clients.length ? <div className="crm-quote-no-clients">
+        <p>{loading ? 'Loading clients…' : employeeClients === null && isEmployee
+          ? 'Close this form and select Refresh to load clients.'
+          : isEmployee ? 'No clients are available. Ask an admin to add a client account.' : 'Create a client account before preparing a quote.'}</p>
+        {onOpenClients && <button className="crm-primary-button" type="button" onClick={() => { setShowForm(false); onOpenClients(); }}>Go to Clients</button>}
+      </div> : <form className="crm-contact-form crm-quote-form" onSubmit={saveQuote}>
         <label>Client<select name="clientId" required value={form.clientId} onChange={setField}><option value="">Choose client</option>{clients.map((client) => <option value={client.id} key={client.id}>{client.company || client.name} — {client.email}</option>)}</select></label>
         <label>Quote title<input name="title" required minLength="2" maxLength="180" value={form.title} onChange={setField} placeholder="e.g. Website development proposal" /></label>
         <label>Created date<input name="createdDate" type="date" required value={form.createdDate} onChange={setField} /></label>

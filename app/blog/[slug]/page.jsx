@@ -5,11 +5,14 @@ import Reveal from '@/components/animations/Reveal';
 import CtaBand from '@/components/sections/CtaBand';
 import JsonLd from '@/components/seo/JsonLd';
 import NewsletterForm from '@/components/forms/NewsletterForm';
-import { posts, postBySlug, getRelatedPosts, formatDate } from '@/data/blog';
+import { postBySlug, getRelatedPosts, formatDate } from '@/data/blog';
 import { blogCategories } from '@/data/blog';
 import MarkdownContent from '@/components/blog/MarkdownContent';
 import { buildMetadata, breadcrumbSchema, articleSchema } from '@/lib/seo';
 import { CMS_BLOG_API } from '@/lib/cms-blog';
+
+// CMS articles can be published after the build and are fetched without caching.
+export const dynamic = 'force-dynamic';
 
 async function getCmsPost(slug) {
   try {
@@ -30,10 +33,6 @@ function toDisplayPost(blog) {
     tags: blog.tags || [],
     cms: true,
   };
-}
-
-export function generateStaticParams() {
-  return posts.map((p) => ({ slug: p.slug }));
 }
 
 export async function generateMetadata({ params }) {

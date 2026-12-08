@@ -425,7 +425,7 @@ export default function PortalDashboard() {
         <div className="crm-brand"><Logo href="/" showText={false} size={48} className="crm-brand-logo" /><span className="crm-brand-copy"><strong>Beltus</strong><span className="crm-brand-sub">{session?.role === 'admin' ? 'Admin Workspace' : 'Employee Workspace'}</span></span></div>
         <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
         <nav className="crm-nav" aria-label="CRM sections">
-          {sections.filter(({ id }) => session?.role === 'admin' || ['overview', 'packages', 'leads', 'settings'].includes(id)).map(({ id, label, icon }) => (
+          {sections.filter(({ id }) => session?.role === 'admin' || ['overview', 'packages', 'quotes', 'leads', 'settings'].includes(id)).map(({ id, label, icon }) => (
             <WorkspaceNavItem
               key={id}
               icon={icon}
@@ -505,7 +505,9 @@ export default function PortalDashboard() {
 
           {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} />}
 
-          {section === 'quotes' && session?.role === 'admin' && <QuoteManagement clients={clients} onOpenClients={() => setSection('clients')} />}
+          {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
+            <QuoteManagement role={session.role} clients={clients} onOpenClients={session.role === 'admin' ? () => setSection('clients') : undefined} />
+          )}
 
           {section === 'blog' && session?.role === 'admin' && <BlogManagement />}
 
