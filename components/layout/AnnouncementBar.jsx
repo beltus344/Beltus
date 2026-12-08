@@ -44,15 +44,15 @@ export default function AnnouncementBar() {
         <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(232,131,78,0.28),rgba(242,167,121,0.22),rgba(232,131,78,0.18))]" />
         <div className="absolute inset-0 grid-lines opacity-30" />
       </div>
-      <div className="container-x relative flex h-[42px] items-center justify-center gap-3 text-[12.5px]">
+      <div className="container-x relative flex min-h-11 items-center justify-center gap-2 sm:gap-3 text-[12.5px]">
         <span className="hidden items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-mist-100 sm:inline-flex">
           <Sparkles size={11} strokeWidth={2.2} /> We are hiring
         </span>
-        <p className="flex min-w-0 items-center gap-2">
+        <p className="flex min-w-0 items-center gap-2 py-1.5 text-center">
           <span className="hidden text-mist-300 sm:inline">Open role:</span>
           <span
             key={roleIndex}
-            className="animate-[fadeIn_420ms_ease] truncate font-medium text-white"
+            className="animate-[fadeIn_420ms_ease] break-words font-medium text-white"
             style={{ animation: 'fadeIn 420ms ease' }}
           >
             {site.hiring.roles[roleIndex]}
@@ -60,16 +60,16 @@ export default function AnnouncementBar() {
         </p>
         <Link
           href="/careers"
-          className="group hidden shrink-0 items-center gap-1 text-[12px] font-semibold text-cyan-300 transition-colors hover:text-white sm:inline-flex"
+          className="group inline-flex shrink-0 items-center gap-1 py-2 text-[12px] font-semibold text-cyan-300 transition-colors hover:text-white"
         >
-          View openings
+          <span className="sm:hidden">Careers</span><span className="hidden sm:inline">View openings</span>
           <ArrowUpRight size={13} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
         </Link>
         <button
           type="button"
           onClick={handleDismiss}
           aria-label="Dismiss hiring announcement"
-          className="absolute right-4 rounded-full p-1.5 text-mist-300 transition-colors hover:bg-white/10 hover:text-white sm:right-6"
+          className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-mist-300 transition-colors hover:bg-white/10 hover:text-white"
         >
           <X size={14} />
         </button>

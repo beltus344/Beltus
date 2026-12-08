@@ -12,7 +12,7 @@ Use Docker Engine with BuildKit and Docker Compose 2.32 or newer. The Compose pr
 | `Dockerfile` | Installs locked frontend dependencies, builds Next.js standalone output, and copies only the traced server and static assets into the non-root production image. Also provides a development target. |
 | `backend/Dockerfile` | Installs production dependencies in a separate stage, then packages the Express API, BullMQ workers, and both PDF assets. The API and worker share this non-root image. Use the project root as its build context. |
 | `docker-compose.yml` | Defines the frontend, backend, worker, and Redis services, health checks, startup dependencies, log rotation, networks, and Redis storage. |
-| `docker-compose.dev.yml` | Adds Next.js hot reload and Node.js watch mode. Compose Watch syncs source into containers when started with `--watch`. |
+| `docker-compose.dev.yml` | Adds Next.js hot reload and Node.js watch mode. Compose Watch syncs source edits into the containers. |
 | `.dockerignore` and `backend/Dockerfile.dockerignore` | Keep environment files, local dependencies and Redis database dumps out of the build contexts. The backend build context uses an allowlist that includes its source and the two PDF assets. |
 | `.env.docker.example` | Example public Compose settings for ports, origin, API URL, and the locations of runtime environment files. |
 | `.env.docker.frontend.example` | Example server-only Brevo settings for the Next.js enquiry route. |
@@ -72,7 +72,18 @@ To pause services, use `docker compose -p beltus --env-file .env.docker stop`. T
 
 ## Development
 
-Use a separate Atlas database. For local HTTP and hot reload, start the override from the same project directory.
+The development override points the Docker frontend on `http://localhost:3100` to the same host API on port 4000 as the host frontend on `http://localhost:3000`. Start the host API with `npm run backend:dev` using `FRONTEND_ORIGIN=http://localhost:3000`. Both frontends use that API's database and credentials. For standalone Docker development, set `BELTUS_DEV_CRM_API_INTERNAL_URL=http://backend:4000` on the Compose command to use the container API and its configured database.
+
+To hot-reload the frontend on port 3100 while keeping the current API, worker, and Redis containers running, run these commands from the project directory.
+
+```sh
+docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml up -d --build --no-deps --wait --wait-timeout 180 frontend
+docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml watch --no-up --prune=false frontend
+```
+
+Leave the watch command running while you edit. A save updates the host development server on port 3000 and syncs eligible frontend files into the Docker development server on port 3100. Compose Watch rebuilds the frontend image when the dependency manifests change. Host environment files, dependencies, and Next.js build output stay outside the sync.
+
+Use a separate Atlas database for a full development stack. For backend and worker source sync, start the override with Compose Watch from the same project directory.
 
 ```sh
 docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml config --quiet
@@ -101,5 +112,5 @@ The backend readiness endpoint reports Atlas and Redis connectivity. Worker read
 1. Deploy the Git revision to a Docker-capable Linux host. If migrating the live domain, verify the new stack before moving DNS or proxy traffic. Keep the existing Atlas URI, database name and signing secrets.
 2. Supply the runtime credentials and set `BELTUS_FRONTEND_ORIGIN` to the live HTTPS origin. Confirm that Atlas accepts connections from this host and that production indexes have been provisioned.
 3. Run the build and startup commands above. Use `ps`, readiness checks, and logs before making the site public.
-4. Terminate TLS on the host reverse proxy. Use the Caddy example or equivalent routes. Forward `/socket.io/*` with WebSocket upgrades and `/api/v1/*` directly to the API on loopback port 4100. Send other paths to Next.js on loopback port 3100. The existing Express production setting expects one trusted proxy hop. If you already have a reverse proxy on ports 80 and 443, add these routes to it.
+4. Terminate TLS on the host reverse proxy. Use the Caddy example or equivalent routes. Send `/api/v1/website/*` to Next.js on loopback port 3100 so the consent proxy can strip unrelated cookies and block internal analytics routes. Forward `/socket.io/*` with WebSocket upgrades and other `/api/v1/*` requests directly to Express on loopback port 4100. Send website pages to Next.js. The existing Express production setting expects one trusted proxy hop.
 5. Check the HTTPS homepage, `/api/v1/health/ready`, the Socket.IO handshake, and a signed-in CRM session. For subsequent releases, build and restart the Beltus project from the target Git revision while retaining the named Redis volume.

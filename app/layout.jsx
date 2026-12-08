@@ -2,6 +2,7 @@ import './globals.css';
 import StoreProvider from '@/redux/StoreProvider';
 import MotionPreferences from '@/components/layout/MotionPreferences';
 import SiteChrome from '@/components/layout/SiteChrome';
+import CookieConsent from '@/components/privacy/CookieConsent';
 import JsonLd from '@/components/seo/JsonLd';
 import { organizationSchema, localBusinessSchema, baseUrl } from '@/lib/seo';
 import { site } from '@/data/site';
@@ -49,6 +50,7 @@ export const metadata = {
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
+  viewportFit: 'cover',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
     { media: '(prefers-color-scheme: dark)', color: '#04050A' },
@@ -68,7 +70,7 @@ export default function RootLayout({ children }) {
           >
             Skip to content
           </a>
-          <SiteChrome>{children}</SiteChrome>
+          <CookieConsent><SiteChrome>{children}</SiteChrome></CookieConsent>
         </StoreProvider>
       </body>
     </html>

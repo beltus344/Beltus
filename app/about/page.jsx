@@ -239,7 +239,7 @@ export default function AboutPage() {
             <div className="absolute left-[15px] top-2 h-[calc(100%-1rem)] w-px bg-gradient-to-b from-electric-500/60 via-violet-500/30 to-transparent sm:left-1/2" aria-hidden="true" />
             <div className="space-y-8">
               {timeline.map((item, i) => (
-                <Reveal key={item.title} delay={i * 0.05} direction={i % 2 === 0 ? 'right' : 'left'}>
+                <Reveal key={item.title} delay={i * 0.05}>
                   <div className="relative pl-11 sm:pl-0">
                     <span
                       className={`absolute left-0 top-1.5 inline-flex h-[31px] w-[31px] items-center justify-center rounded-full border border-white/15 bg-ink-950 text-[10px] font-semibold text-cyan-300 sm:left-1/2 sm:-translate-x-1/2`}

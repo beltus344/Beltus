@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { Server as SocketServer } from 'socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import { app } from './app.js';
-import { env } from './config/env.js';
+import { env, frontendOrigins } from './config/env.js';
 import { logger } from './config/logger.js';
 import { captureOperationalError, flushMonitoring } from './config/sentry.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
@@ -15,7 +15,7 @@ import { closeQueues } from './jobs/queues/registry.js';
 
 const httpServer = createServer(app);
 const io = new SocketServer(httpServer, {
-  cors: { origin: env.FRONTEND_ORIGIN, credentials: true },
+  cors: { origin: frontendOrigins, credentials: true },
   serveClient: false,
 });
 

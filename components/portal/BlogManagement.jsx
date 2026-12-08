@@ -20,6 +20,11 @@ function explainRequestError(error) {
   return error?.message || 'Could not save the blog post.';
 }
 
+function explainUploadError(error, fallback) {
+  const message = error.message || fallback;
+  return error.requestId ? `${message} (Reference ${error.requestId})` : message;
+}
+
 const slugify = (value) => value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 180);
 const localDateTime = (value) => {
   if (!value) return '';
@@ -98,10 +103,10 @@ export default function BlogManagement() {
     {error && <div className="crm-employee-notice crm-blog-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
     <section className="crm-panel crm-full-panel">
       <div className="crm-list-toolbar"><div><h2>All blog posts <span className="crm-count-pill">{counts.all}</span></h2><p>{counts.published} published · {counts.draft} drafts</p></div><div className="crm-blog-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search blogs…" aria-label="Search blog posts" /></label><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter blog status"><option value="all">All statuses</option><option value="published">Published</option><option value="draft">Drafts</option></select></div></div>
-      {loading ? <p className="crm-blog-state" role="status">Loading blog posts…</p> : error && !blogs.length ? <p className="crm-blog-state">Could not load blog posts. Check your connection and try again.</p> : blogs.length ? <div className="crm-table-wrap"><table className="crm-table crm-blog-table"><thead><tr><th>POST</th><th>CATEGORY</th><th>UPDATED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{blogs.map((blog) => <tr key={blog._id}>
+      {loading ? <p className="crm-blog-state" role="status">Loading blog posts…</p> : error && !blogs.length ? <p className="crm-blog-state">Could not load blog posts. Check your connection and try again.</p> : blogs.length ? <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Blog posts table"><table className="crm-table crm-blog-table"><thead><tr><th>POST</th><th>CATEGORY</th><th>UPDATED</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{blogs.map((blog) => <tr key={blog._id}>
         <td><div className="crm-blog-title-cell">{blog.featuredImage?.url ? <img src={blog.featuredImage.url} alt="" loading="lazy" /> : <span className="crm-blog-thumb-placeholder"><FileText size={17} /></span>}<span><strong>{blog.title}</strong><small>/{blog.slug}</small></span></div></td>
         <td>{blogCategories.find((item) => item.id === blog.category)?.label || blog.category}</td>
-        <td>{new Date(blog.updatedAt).toLocaleDateString()}</td>
+        <td><time dateTime={blog.updatedAt}>{new Date(blog.updatedAt).toLocaleDateString()}</time></td>
         <td><span className={`crm-blog-status ${blog.status}`}>{blog.status === 'published' ? 'Published' : 'Draft'}</span></td>
         <td><div className="crm-blog-row-actions"><button type="button" className="crm-secondary-button" onClick={() => openEdit(blog)}><Pencil size={13} /> Edit</button><button type="button" className="crm-secondary-button" onClick={() => setStatus(blog, blog.status === 'published' ? 'draft' : 'published')}><Send size={13} /> {blog.status === 'published' ? 'Unpublish' : 'Publish'}</button><button type="button" className="crm-blog-delete" onClick={() => deleteBlog(blog)} aria-label={`Delete ${blog.title}`}><Trash2 size={15} /></button></div></td>
       </tr>)}</tbody></table></div> : <div className="crm-blog-empty"><span><FileText size={22} /></span><h3>No blog posts yet</h3><p>Create a draft or publish your first article to the public website.</p><button type="button" className="crm-primary-button" onClick={openNew}><Plus size={15} /> Create New Blog</button></div>}
@@ -131,7 +136,7 @@ function BlogEditor({ blog, onClose, onSaved }) {
     if (file.size > 8 * 1024 * 1024) { setError('Choose an image smaller than 8 MB.'); return; }
     setUploading('featured'); setError('');
     try { update('featuredImage', await uploadImage(file)); }
-    catch (requestError) { setError(requestError.message || 'Featured image upload failed.'); }
+    catch (requestError) { setError(explainUploadError(requestError, 'Featured image upload failed.')); }
     finally { setUploading(''); }
   };
   const addContentImage = async (file) => {
@@ -143,7 +148,7 @@ function BlogEditor({ blog, onClose, onSaved }) {
       const image = await uploadImage(file);
       update('contentImages', [...form.contentImages, image]);
       update('content', `${form.content}${form.content ? '\n\n' : ''}![${file.name.replace(/[\[\]]/g, '')}](${image.url})\n\n`);
-    } catch (requestError) { setError(requestError.message || 'Content image upload failed.'); }
+    } catch (requestError) { setError(explainUploadError(requestError, 'Content image upload failed.')); }
     finally { setUploading(''); }
   };
   const removeContentImage = (image) => {

@@ -16,6 +16,7 @@ import BlogManagement from '@/components/portal/BlogManagement';
 import PackageCatalog from '@/components/portal/PackageCatalog';
 import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
+import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 
 const STORAGE_KEY = 'beltus-crm-data-v1';
 const sections = [
@@ -28,6 +29,7 @@ const sections = [
   { id: 'leads', label: 'Sales pipeline', icon: BriefcaseBusiness },
   { id: 'tasks', label: 'Tasks & follow-ups', icon: ClipboardList },
   { id: 'blog', label: 'Blog Management', icon: FileText },
+  { id: 'analytics', label: 'Visitor & Cookie Analytics', icon: Activity },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -52,6 +54,26 @@ const initialData = {
 
 const money = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
+
+function WorkspaceNavItem({ label, icon: Icon, active, count, onSelect }) {
+  return (
+    <button type="button" className={`crm-nav-item${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onSelect}>
+      <Icon size={17} aria-hidden="true" />
+      <span className="crm-nav-label">{label}</span>
+      {count !== undefined && <span className="crm-nav-count">{count}</span>}
+    </button>
+  );
+}
+
+function WorkspaceBreadcrumb({ workspace, section }) {
+  return (
+    <div className="crm-breadcrumb">
+      <span className="crm-breadcrumb-root">{workspace}</span>
+      <span className="crm-breadcrumb-separator" aria-hidden="true">/</span>
+      <strong>{section}</strong>
+    </div>
+  );
+}
 
 function readEmployeeForm(form) {
   const readComponents = (labelName, amountName) => {
@@ -104,6 +126,61 @@ function readEmployeeForm(form) {
   };
 }
 
+function useWorkspaceDrawer() {
+  const [mobileNav, setMobileNav] = useState(false);
+  const drawerRef = useRef(null);
+  const drawerTriggerRef = useRef(null);
+
+  useEffect(() => {
+    if (!mobileNav) return;
+
+    const drawer = drawerRef.current;
+    const trigger = drawerTriggerRef.current;
+    const narrow = window.matchMedia('(max-width: 850px)');
+    if (!narrow.matches) {
+      setMobileNav(false);
+      return;
+    }
+    const focusDrawer = () => {
+      if (!drawer.contains(document.activeElement)) {
+        drawer.querySelector('.crm-drawer-close')?.focus({ preventScroll: true });
+      }
+    };
+    const focusFrame = requestAnimationFrame(focusDrawer);
+    drawer.addEventListener('transitionend', focusDrawer);
+
+    const closeOnWideLayout = () => {
+      if (!narrow.matches) setMobileNav(false);
+    };
+    const handleKey = (event) => {
+      if (event.key === 'Escape') {
+        setMobileNav(false);
+      } else if (event.key === 'Tab') {
+        const controls = [...drawer.querySelectorAll('a[href], button:not(:disabled)')];
+        const first = controls[0];
+        const last = controls.at(-1);
+        const active = document.activeElement;
+        if (!drawer.contains(active) || (event.shiftKey ? active === first : active === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
+      }
+    };
+
+    narrow.addEventListener('change', closeOnWideLayout);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      drawer.removeEventListener('transitionend', focusDrawer);
+      narrow.removeEventListener('change', closeOnWideLayout);
+      document.removeEventListener('keydown', handleKey);
+      if (narrow.matches) trigger?.focus({ preventScroll: true });
+    };
+  }, [mobileNav]);
+
+  return { mobileNav, setMobileNav, drawerRef, drawerTriggerRef };
+}
+
 export default function PortalDashboard() {
   const router = useRouter();
   const [session, setSession] = useState(null);
@@ -122,7 +199,7 @@ export default function PortalDashboard() {
   const [openEmployeeActions, setOpenEmployeeActions] = useState(null);
   const [employeeQuery, setEmployeeQuery] = useState('');
   const [employeeNotice, setEmployeeNotice] = useState('');
-  const [mobileNav, setMobileNav] = useState(false);
+  const { mobileNav, setMobileNav, drawerRef, drawerTriggerRef } = useWorkspaceDrawer();
   const [ready, setReady] = useState(false);
   const contentRef = useRef(null);
 
@@ -344,24 +421,38 @@ export default function PortalDashboard() {
 
   return (
     <div className="crm-shell">
-      <aside className={`crm-sidebar ${mobileNav ? 'crm-sidebar-open' : ''}`}>
+      <aside id="crm-navigation" ref={drawerRef} role={mobileNav ? 'dialog' : undefined} aria-modal={mobileNav || undefined} aria-label="Workspace navigation" className={`crm-sidebar ${mobileNav ? 'crm-sidebar-open' : ''}`}>
         <div className="crm-brand"><Logo href="/" showText={false} size={48} className="crm-brand-logo" /><span className="crm-brand-copy"><strong>Beltus</strong><span className="crm-brand-sub">{session?.role === 'admin' ? 'Admin Workspace' : 'Employee Workspace'}</span></span></div>
-        <div className="crm-workspace-label">WORKSPACE</div>
+        <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
         <nav className="crm-nav" aria-label="CRM sections">
-          {sections.filter(({ id }) => session?.role === 'admin' || ['overview', 'packages', 'leads', 'settings'].includes(id)).map(({ id, label, icon: Icon }) => <button key={id} type="button" className={`crm-nav-item ${section === id ? 'active' : ''}`} onClick={() => { setSection(id); setMobileNav(false); }}><Icon size={17} />{id === 'leads' && session?.role === 'employee' ? 'Projects' : label}{id === 'tasks' && <span className="crm-nav-count">{data.tasks.filter((task) => !task.done).length}</span>}</button>)}
+          {sections.filter(({ id }) => session?.role === 'admin' || ['overview', 'packages', 'leads', 'settings'].includes(id)).map(({ id, label, icon }) => (
+            <WorkspaceNavItem
+              key={id}
+              icon={icon}
+              label={id === 'leads' && session?.role === 'employee' ? 'Projects' : label}
+              active={section === id}
+              count={id === 'tasks' ? data.tasks.filter((task) => !task.done).length : undefined}
+              onSelect={() => { setSection(id); setMobileNav(false); }}
+            />
+          ))}
         </nav>
         <div className="crm-sidebar-bottom"><div className="crm-user"><ProfileAvatar settings={data.settings} fallback={session?.email} /><span className="crm-user-detail"><strong>{data.settings.displayName}</strong><small>{session?.email}</small></span><button className="crm-icon-button crm-logout" type="button" onClick={logout} aria-label="Log out"><LogOut size={16} /></button></div></div>
       </aside>
 
-      <main className="crm-main">
-        <header className="crm-topbar"><button className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open navigation"><Menu size={19} /></button><div className="crm-breadcrumb">Workspace <span>/</span> <strong>{section === 'leads' && session?.role === 'employee' ? 'Projects' : sections.find((item) => item.id === section)?.label}</strong></div><div className="crm-top-actions"><span className="crm-today"><CalendarDays size={15} />{todayLabel}</span><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => setSection('settings')}><ProfileAvatar settings={data.settings} fallback={session?.email} /></button></div></header>
+      <main className="crm-main" inert={mobileNav}>
+        <header className="crm-topbar"><button ref={drawerTriggerRef} className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open navigation" aria-controls="crm-navigation" aria-expanded={mobileNav}><Menu size={19} /></button><WorkspaceBreadcrumb workspace="Workspace" section={section === 'leads' && session?.role === 'employee' ? 'Projects' : sections.find((item) => item.id === section)?.label} /><div className="crm-top-actions"><span className="crm-today"><CalendarDays size={15} />{todayLabel}</span><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => setSection('settings')}><ProfileAvatar settings={data.settings} fallback={session?.email} /></button></div></header>
 
         <div className="crm-content" ref={contentRef}>
           {section === 'overview' && employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
           {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} onOpenSettings={() => setSection('settings')} />}
 
           {section === 'overview' && session?.role === 'admin' && <>
-            <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR BUSINESS AT A GLANCE</div><h1>Good day, {data.settings.displayName.split(/\s+/)[0]} <span>✦</span></h1><p>Here’s what’s happening with your customers and sales.</p></div><button className="crm-primary-button" onClick={() => setShowAdd(true)} type="button"><Plus size={17} /> Add contact</button></div>
+            <div className="crm-page-heading crm-overview-heading">
+              <div className="crm-eyebrow">YOUR BUSINESS AT A GLANCE</div>
+              <h1>Good day, {data.settings.displayName.split(/\s+/)[0]} <span>✦</span></h1>
+              <button className="crm-primary-button" onClick={() => setShowAdd(true)} type="button"><Plus size={17} /> Add contact</button>
+              <p>Here’s what’s happening with your customers and sales.</p>
+            </div>
             <div className="crm-stats-grid">
               <StatCard title="Total contacts" value={data.contacts.length} hint="People in your workspace" icon={Users} tone="peach" trend="Across all relationships" />
               <StatCard title="Open projects" value={openProjects.length} hint="Projects in active workflow" icon={BriefcaseBusiness} tone="lavender" trend={`${projects.filter((project) => project.status === 'Completed').length} completed`} />
@@ -380,7 +471,7 @@ export default function PortalDashboard() {
             <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR TEAM DIRECTORY</div><h1>Employees</h1><p>Create employee profiles and manage their details.</p></div><button className="crm-primary-button" onClick={() => { setEditingEmployee(null); setShowEmployeeForm(true); }} type="button"><Plus size={17} /> Add employee</button></div>
             {employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
             <section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>Team members <span className="crm-count-pill">{data.employees.length}</span></h2><p>Employee accounts and profile information.</p></div><label className="crm-search"><Search size={16} /><input value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /></label></div>
-              <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>EMPLOYEE</th><th>EMPLOYEE ID</th><th>DEPARTMENT</th><th>EMAIL</th><th>STATUS</th><th className="crm-actions-heading">ACTIONS</th></tr></thead>
+              <div className="crm-table-wrap crm-employee-table-wrap" role="region" tabIndex={0} aria-label="Employee table"><table className="crm-table"><thead><tr><th>EMPLOYEE</th><th>EMPLOYEE ID</th><th>DEPARTMENT</th><th>EMAIL</th><th>STATUS</th><th className="crm-actions-heading">ACTIONS</th></tr></thead>
                 <tbody>{filteredEmployees.length ? filteredEmployees.map((employee) => <tr key={employee.id}>
                   <td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{employee.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{employee.name}</strong><small>{employee.designation}</small></span></div></td>
                   <td>{employee.employeeId}</td><td>{employee.department}</td><td><a href={`mailto:${employee.email}`}>{employee.email}</a></td>
@@ -402,9 +493,11 @@ export default function PortalDashboard() {
             <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT ACCOUNTS</div><h1>Clients</h1><p>Create client login accounts and manage their access.</p></div><button className="crm-primary-button" onClick={() => { setEditingClient(null); setShowClientForm(true); }} type="button"><Plus size={17} /> Add client</button></div>
             {employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
             <section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>Client accounts <span className="crm-count-pill">{clients.length}</span></h2><p>Each client receives a unique ID and private login.</p></div></div>
-              <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>CLIENT</th><th>CLIENT ID</th><th>COMPANY</th><th>EMAIL</th><th>SERVICE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{clients.length ? clients.map((client) => <tr key={client.id}><td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{client.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{client.name}</strong><small>{client.phone || 'No phone added'}</small></span></div></td><td>{client.clientId}</td><td>{client.company}</td><td><a href={`mailto:${client.email}`}>{client.email}</a></td><td>{client.service || '—'}</td><td><span className={`crm-contact-status ${client.status === 'Active' ? 'customer' : 'inactive'}`}><i />{client.status}</span></td><td><div className="flex items-center gap-2"><button type="button" className="crm-secondary-button" onClick={() => { setEditingClient(client); setShowClientForm(true); }}>Edit</button><button type="button" className="crm-secondary-button" onClick={() => setClientStatus(client)}>{client.status === 'Active' ? 'Deactivate' : 'Activate'}</button><button type="button" className="crm-secondary-button" onClick={() => deleteClient(client)}>Delete</button></div></td></tr>) : <tr><td colSpan="7" className="crm-empty">No client accounts yet. Create the first client login to get started.</td></tr>}</tbody></table></div>
+              <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Client table"><table className="crm-table"><thead><tr><th>CLIENT</th><th>CLIENT ID</th><th>COMPANY</th><th>EMAIL</th><th>SERVICE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{clients.length ? clients.map((client) => <tr key={client.id}><td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{client.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{client.name}</strong><small>{client.phone || 'No phone added'}</small></span></div></td><td>{client.clientId}</td><td>{client.company}</td><td><a href={`mailto:${client.email}`}>{client.email}</a></td><td>{client.service || '—'}</td><td><span className={`crm-contact-status ${client.status === 'Active' ? 'customer' : 'inactive'}`}><i />{client.status}</span></td><td><div className="flex items-center gap-2"><button type="button" className="crm-secondary-button" onClick={() => { setEditingClient(client); setShowClientForm(true); }}>Edit</button><button type="button" className="crm-secondary-button" onClick={() => setClientStatus(client)}>{client.status === 'Active' ? 'Deactivate' : 'Activate'}</button><button type="button" className="crm-secondary-button" onClick={() => deleteClient(client)}>Delete</button></div></td></tr>) : <tr><td colSpan="7" className="crm-empty">No client accounts yet. Create the first client login to get started.</td></tr>}</tbody></table></div>
             </section>
           </>}
+
+          {section === 'analytics' && session?.role === 'admin' && <VisitorAnalytics />}
 
           {section === 'leads' && <ProjectManagement session={session} projects={projects} onProjectsChange={setProjects} />}
 
@@ -419,7 +512,7 @@ export default function PortalDashboard() {
           {section === 'settings' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the name, photo, and contact details shown in your workspace.</p></div></div>{employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}<section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2><p>These details appear in your CRM sidebar and dashboard greeting.</p></div></div><div className="crm-photo-editor"><ProfileAvatar settings={data.settings} fallback={session?.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your account.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={updateAvatar} /></label>{data.settings.avatar && <button className="crm-remove-photo" type="button" onClick={removeAvatar}>Remove photo</button>}</div></div><form className="crm-settings-form" onSubmit={updateSettings}><label>Profile name<input name="displayName" required defaultValue={data.settings.displayName} key={`${section}-${data.settings.displayName}`} placeholder="Your name" /></label><label>Job title<input name="jobTitle" defaultValue={data.settings.jobTitle} key={`title-${data.settings.jobTitle}`} placeholder="e.g. Workspace Admin" /></label><label>Account email<input value={session?.email || ''} readOnly /><small>This is the email on your employee account.</small></label><label>Phone number<input name="phone" type="tel" defaultValue={data.settings.phone} key={`phone-${data.settings.phone}`} placeholder="+91 …" /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit">Save profile</button></div></form></section><section className="crm-panel crm-settings-panel crm-preferences"><h2>Workspace preferences</h2><p>{session?.role === 'admin' ? 'Project records, assignments, and activity history are stored in MongoDB. Contacts, follow-ups, and workspace preferences are saved in this browser.' : 'Your profile photo is saved to your account. Display preferences are saved on this device.'}</p>{session?.role === 'admin' && <button className="crm-secondary-button" type="button" onClick={() => { setData(initialData); setEmployeeNotice('CRM sample data and profile settings have been restored.'); }}>Restore sample data</button>}</section></>}
         </div>
       </main>
-      {mobileNav && <button className="crm-mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+      {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       {showAdd && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee} onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
@@ -430,7 +523,7 @@ export default function PortalDashboard() {
 
 function StatCard({ title, value, hint, icon: Icon, tone, trend }) { return <article className="crm-stat-card"><div className="crm-stat-top"><span>{title}</span><span className={`crm-stat-icon tone-${tone}`}><Icon size={18} /></span></div><strong className="crm-stat-value">{value}</strong><span className="crm-stat-hint">{hint}</span><div className="crm-stat-trend"><ArrowUpRight size={14} />{trend}</div></article>; }
 function PanelHeading({ title, caption, action, onAction }) { return <div className="crm-panel-heading"><div><h2>{title}</h2><p>{caption}</p></div><button type="button" onClick={onAction}>{action}<ArrowUpRight size={14} /></button></div>; }
-function ContactTable({ contacts }) { return <div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>CONTACT</th><th>COMPANY</th><th>EMAIL</th><th>STATUS</th><th>SOURCE</th></tr></thead><tbody>{contacts.length ? contacts.map((person) => <tr key={person.id}><td><div className="crm-table-person"><span className={`crm-avatar crm-avatar-${person.color}`}>{person.initials}</span><span><strong>{person.name}</strong><small>{person.phone || 'Phone not added'}</small></span></div></td><td>{person.company}</td><td><a href={`mailto:${person.email}`}>{person.email}</a></td><td><span className={`crm-contact-status ${person.status === 'Customer' ? 'customer' : 'lead'}`}><i />{person.status}</span></td><td>{person.source}</td></tr>) : <tr><td colSpan="5" className="crm-empty">No matching contacts. Try another search.</td></tr>}</tbody></table></div>; }
+function ContactTable({ contacts }) { return <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Contact table"><table className="crm-table"><thead><tr><th>CONTACT</th><th>COMPANY</th><th>EMAIL</th><th>STATUS</th><th>SOURCE</th></tr></thead><tbody>{contacts.length ? contacts.map((person) => <tr key={person.id}><td><div className="crm-table-person"><span className={`crm-avatar crm-avatar-${person.color}`}>{person.initials}</span><span><strong>{person.name}</strong><small>{person.phone || 'Phone not added'}</small></span></div></td><td>{person.company}</td><td><a href={`mailto:${person.email}`}>{person.email}</a></td><td><span className={`crm-contact-status ${person.status === 'Customer' ? 'customer' : 'lead'}`}><i />{person.status}</span></td><td>{person.source}</td></tr>) : <tr><td colSpan="5" className="crm-empty">No matching contacts. Try another search.</td></tr>}</tbody></table></div>; }
 function TaskRow({ task, onToggle }) { return <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}><button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>{task.done && <Check size={13} />}</button><div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div><span className="crm-task-date"><CalendarDays size={14} />{task.date}</span><span className={`crm-priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></div>; }
 
 function ClientForm({ client, onClose, onSubmit }) {
@@ -554,7 +647,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
 
 function ClientPortal({ session, onLogout }) {
   const [section, setSection] = useState('overview');
-  const [mobileNav, setMobileNav] = useState(false);
+  const { mobileNav, setMobileNav, drawerRef, drawerTriggerRef } = useWorkspaceDrawer();
   const [account, setAccount] = useState(() => ({ ...(session.clientProfile || {}), name: session.name, email: session.email, clientId: session.clientId, profileImage: session.profileImage }));
   const [notice, setNotice] = useState('');
   const [noticeType, setNoticeType] = useState('success');
@@ -611,16 +704,18 @@ function ClientPortal({ session, onLogout }) {
   };
 
   return <div className="crm-shell">
-    <aside className={`crm-sidebar ${mobileNav ? 'crm-sidebar-open' : ''}`}>
+    <aside id="crm-navigation" ref={drawerRef} role={mobileNav ? 'dialog' : undefined} aria-modal={mobileNav || undefined} aria-label="Workspace navigation" className={`crm-sidebar ${mobileNav ? 'crm-sidebar-open' : ''}`}>
       <div className="crm-brand"><Logo href="/" showText={false} size={48} className="crm-brand-logo" /><span className="crm-brand-copy"><strong>Beltus</strong><span className="crm-brand-sub">Client workspace</span></span></div>
-      <div className="crm-workspace-label">WORKSPACE</div>
+      <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
       <nav className="crm-nav" aria-label="Client portal sections">
-        {[{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'services', label: 'Services', icon: FileText }, { id: 'settings', label: 'Settings', icon: Settings }].map(({ id, label, icon: Icon }) => <button key={id} type="button" className={`crm-nav-item ${section === id ? 'active' : ''}`} onClick={() => { setSection(id); setMobileNav(false); }}><Icon size={17} />{label}</button>)}
+        {[{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'services', label: 'Services', icon: FileText }, { id: 'settings', label: 'Settings', icon: Settings }].map(({ id, label, icon }) => (
+          <WorkspaceNavItem key={id} label={label} icon={icon} active={section === id} onSelect={() => { setSection(id); setMobileNav(false); }} />
+        ))}
       </nav>
       <div className="crm-sidebar-bottom"><div className="crm-help-card"><div className="crm-help-icon"><Building2 size={16} /></div><strong>Need help with your account?</strong><p>Contact your Beltus account manager for support with your project.</p></div><div className="crm-user"><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} /><span className="crm-user-detail"><strong>{account.name}</strong><small>{account.email}</small></span><button className="crm-icon-button crm-logout" type="button" onClick={onLogout} aria-label="Log out"><LogOut size={16} /></button></div></div>
     </aside>
-    <main className="crm-main">
-      <header className="crm-topbar"><button className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav((open) => !open)} aria-label="Open navigation"><Menu size={19} /></button><div className="crm-breadcrumb">Client workspace <span>/</span> <strong>{section === 'overview' ? 'Overview' : section === 'services' ? 'Services' : 'Settings'}</strong></div><div className="crm-top-actions"><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => setSection('settings')}><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} /></button><button className="crm-secondary-button" type="button" onClick={onLogout}><LogOut size={15} /> Log out</button></div></header>
+    <main className="crm-main" inert={mobileNav}>
+      <header className="crm-topbar"><button ref={drawerTriggerRef} className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav((open) => !open)} aria-label="Open navigation" aria-controls="crm-navigation" aria-expanded={mobileNav}><Menu size={19} /></button><WorkspaceBreadcrumb workspace="Client workspace" section={section === 'overview' ? 'Overview' : section === 'services' ? 'Services' : 'Settings'} /><div className="crm-top-actions"><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => setSection('settings')}><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} /></button><button className="crm-secondary-button" type="button" onClick={onLogout}><LogOut size={15} /> Log out</button></div></header>
       <div className="crm-content">
         {notice && <div className={`crm-employee-notice ${noticeType === 'error' ? 'crm-blog-error' : ''}`} role={noticeType === 'error' ? 'alert' : 'status'}>{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
         {section === 'services' ? <ClientServices /> : section === 'overview' ? <>
@@ -636,7 +731,7 @@ function ClientPortal({ session, onLogout }) {
         </>}
       </div>
     </main>
-    {mobileNav && <button className="crm-mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+    {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
   </div>;
 }
 
@@ -699,7 +794,7 @@ function ClientServices() {
   };
   const moneyLabel = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(amount) || 0);
   const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : '—';
-  const quoteDetails = (quote) => <div className="crm-service-quote-details"><p>{quote.description || 'No additional description.'}</p><div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>SERVICE</th><th>QTY</th><th>RATE</th><th>AMOUNT</th></tr></thead><tbody>{quote.items.map((item) => <tr key={item._id}><td><strong>{item.packageName || item.title}</strong><small>{item.description}</small></td><td data-label="Quantity">{item.quantity}</td><td data-label="Rate">{moneyLabel(item.rate)}</td><td data-label="Amount">{moneyLabel(item.amount)}</td></tr>)}</tbody></table></div><div className="crm-service-total"><span>Subtotal</span><strong>{moneyLabel(quote.subtotal)}</strong><span>Discount</span><strong>− {moneyLabel(quote.discountTotal)}</strong><span>Tax ({quote.taxRate}%)</span><strong>{moneyLabel(quote.taxTotal)}</strong><b>Total due</b><b>{moneyLabel(quote.total)}</b></div>{quote.terms && <div className="crm-service-terms"><strong>Payment terms & conditions</strong><p>{quote.terms}</p></div>}</div>;
+  const quoteDetails = (quote) => <div className="crm-service-quote-details"><p>{quote.description || 'No additional description.'}</p><div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Quote line items"><table className="crm-table"><thead><tr><th>SERVICE</th><th>QTY</th><th>RATE</th><th>AMOUNT</th></tr></thead><tbody>{quote.items.map((item) => <tr key={item._id}><td><strong>{item.packageName || item.title}</strong><small>{item.description}</small></td><td data-label="Quantity">{item.quantity}</td><td data-label="Rate">{moneyLabel(item.rate)}</td><td data-label="Amount">{moneyLabel(item.amount)}</td></tr>)}</tbody></table></div><div className="crm-service-total"><span>Subtotal</span><strong>{moneyLabel(quote.subtotal)}</strong><span>Discount</span><strong>− {moneyLabel(quote.discountTotal)}</strong><span>Tax ({quote.taxRate}%)</span><strong>{moneyLabel(quote.taxTotal)}</strong><b>Total due</b><b>{moneyLabel(quote.total)}</b></div>{quote.terms && <div className="crm-service-terms"><strong>Payment terms & conditions</strong><p>{quote.terms}</p></div>}</div>;
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR BELTUS SERVICES</div><h1>Services & quotes</h1><p>See your accepted services and the quotes shared with your account.</p></div></div>
     {error && <div className="crm-employee-notice crm-blog-error" role="alert">{error}</div>}

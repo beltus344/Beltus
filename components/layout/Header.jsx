@@ -19,6 +19,7 @@ export default function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [dropdown, setDropdown] = useState(false);
   const closeTimer = useRef(null);
+  const menuButton = useRef(null);
 
   // Hero sections on these routes paint a dark full-bleed backdrop, so the
   // header can start transparent and switch to solid on scroll.
@@ -38,11 +39,29 @@ export default function Header() {
   }, [pathname, dispatch]);
 
   useEffect(() => {
-    document.body.style.overflow = mobileMenuOpen ? 'hidden' : '';
-    return () => {
-      document.body.style.overflow = '';
+    if (!mobileMenuOpen) return;
+
+    const body = document.body;
+    const previousOverflow = body.style.overflow;
+    const closeOnDesktop = () => {
+      if (menuButton.current && getComputedStyle(menuButton.current).display === 'none') {
+        dispatch(closeMobileMenu());
+      }
     };
-  }, [mobileMenuOpen]);
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') dispatch(closeMobileMenu());
+    };
+
+    body.style.overflow = 'hidden';
+    window.addEventListener('resize', closeOnDesktop);
+    window.addEventListener('keydown', closeOnEscape);
+    closeOnDesktop();
+    return () => {
+      body.style.overflow = previousOverflow;
+      window.removeEventListener('resize', closeOnDesktop);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [dispatch, mobileMenuOpen]);
 
   const openDropdown = () => {
     clearTimeout(closeTimer.current);
@@ -67,12 +86,12 @@ export default function Header() {
             : 'border-b border-white/[0.06] bg-transparent'
         }`}
       >
-        <div className="container-x">
-          <div className={`flex items-center justify-between transition-all duration-500 ${solid ? 'h-[68px]' : 'h-[78px]'}`}>
-            <Logo variant={solid ? 'dark' : 'light'} tagline="Innovative Today, Transform Tomorrow. " />
+        <div className="container-x min-[1010px]:[--container-gutter:1rem] xl:[--container-gutter:2.5rem]">
+          <div className={`flex items-center justify-between gap-3 transition-all duration-500 min-[1010px]:gap-2 xl:gap-4 ${solid ? 'h-[68px]' : 'h-[78px]'}`}>
+            <Logo variant={solid ? 'dark' : 'light'} className="min-[1010px]:shrink-0 min-[1010px]:whitespace-nowrap" />
 
             {/* Desktop nav */}
-            <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
+            <nav aria-label="Primary" className="hidden shrink-0 items-center gap-0.5 whitespace-nowrap min-[1010px]:flex">
               {navLinks.map((link) => {
                 const active = isActive(link.href);
                 if (link.children) {
@@ -80,15 +99,15 @@ export default function Header() {
                     <div
                       key={link.label}
                       className="relative"
-                      onMouseEnter={openDropdown}
-                      onMouseLeave={scheduleClose}
+                      onPointerEnter={(event) => { if (event.pointerType === 'mouse') openDropdown(); }}
+                      onPointerLeave={(event) => { if (event.pointerType === 'mouse') scheduleClose(); }}
                     >
                       <button
                         type="button"
                         aria-expanded={dropdown}
                         aria-haspopup="true"
                         onClick={() => setDropdown((v) => !v)}
-                        className={`group relative inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-[13.5px] font-medium transition-all duration-300 ${
+                        className={`group relative inline-flex items-center gap-1 rounded-full px-1.5 py-2 text-[13px] font-medium xl:px-3 xl:text-[13.5px] transition-all duration-300 ${
                           solid
                             ? active
                               ? 'bg-ink-900/[0.06] text-ink-900'
@@ -114,7 +133,7 @@ export default function Header() {
                             transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                             className="absolute left-1/2 top-full z-50 w-[440px] -translate-x-1/2 pt-3"
                           >
-                            <div className="overflow-hidden rounded-3xl border border-ink-900/[0.08] bg-white p-2.5 shadow-[0_40px_90px_-40px_rgba(6,12,28,0.45)]">
+                            <div className="site-services-dropdown overflow-y-auto overscroll-contain rounded-3xl border border-ink-900/[0.08] bg-white p-2.5 shadow-[0_40px_90px_-40px_rgba(6,12,28,0.45)]">
                               {link.children.map((child) => (
                                 <Link
                                   key={child.href}
@@ -160,7 +179,7 @@ export default function Header() {
                   <Link
                     key={link.href}
                     href={link.href}
-                    className={`relative rounded-full px-3.5 py-2 text-[13.5px] font-medium transition-all duration-300 ${
+                    className={`relative rounded-full px-1.5 py-2 text-[13px] font-medium xl:px-3 xl:text-[13.5px] transition-all duration-300 ${
                       solid
                         ? active
                           ? 'bg-ink-900/[0.06] text-ink-900'
@@ -176,11 +195,11 @@ export default function Header() {
               })}
             </nav>
 
-            <div className="hidden items-center gap-2 lg:flex">
+            <div className="hidden shrink-0 items-center gap-2 whitespace-nowrap min-[1010px]:flex">
               <Link
                 href="/login"
                 aria-current={pathname === '/login' || pathname === '/portal' ? 'page' : undefined}
-                className={`group inline-flex items-center gap-2 rounded-full border px-4 py-3 text-[13px] font-semibold transition-all duration-300 ${
+                className={`group inline-flex h-11 items-center gap-2 rounded-full border px-2.5 text-[13px] font-semibold transition-all duration-300 xl:px-3 ${
                   solid
                     ? pathname === '/login' || pathname === '/portal'
                       ? 'border-electric-500 bg-electric-50 text-electric-800 shadow-[0_10px_25px_-18px_rgba(232,131,78,0.8)]'
@@ -188,21 +207,22 @@ export default function Header() {
                     : 'border-white/20 bg-white/[0.06] text-white backdrop-blur hover:border-white/35 hover:bg-white/[0.12]'
                 }`}
               >
-                <LockKeyhole size={15} className="text-electric-500 transition-transform group-hover:scale-105" />
+                <LockKeyhole size={15} className="shrink-0 text-electric-500 transition-transform group-hover:scale-105" />
                 Access Portal
               </Link>
-              <Button href="/contact" variant="primary" arrow>
+              <Button href="/contact" variant="primary" size="sm" className="h-11 [padding-inline:0.5rem] xl:[padding-inline:1rem]" arrow>
                 Get a Free Quote
               </Button>
             </div>
 
             {/* Mobile trigger */}
             <button
+              ref={menuButton}
               type="button"
               onClick={() => dispatch(toggleMobileMenu())}
               aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={mobileMenuOpen}
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition-colors lg:hidden ${
+              className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors min-[1010px]:hidden ${
                 solid
                   ? 'border-ink-900/10 text-ink-900 hover:bg-mist-50'
                   : 'border-white/20 text-white hover:bg-white/10'
@@ -221,7 +241,7 @@ export default function Header() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.25 }}
-            className="fixed inset-0 z-[80] lg:hidden"
+            className="fixed inset-0 z-[80] min-[1010px]:hidden"
           >
             <div
               className="absolute inset-0 bg-ink-950/60 backdrop-blur-sm"
@@ -233,7 +253,7 @@ export default function Header() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
-              className="absolute right-0 top-0 h-full w-[86%] max-w-[400px] overflow-y-auto border-l border-white/10 bg-ink-950 px-6 pb-10 pt-6 text-white"
+              className="site-drawer-panel absolute inset-y-0 right-0 w-[86%] max-w-[400px] overflow-y-auto overscroll-contain border-l border-white/10 bg-ink-950 text-white"
             >
               <div className="mb-8 flex items-center justify-between">
                 <Logo variant="light" />
@@ -241,7 +261,7 @@ export default function Header() {
                   type="button"
                   onClick={() => dispatch(closeMobileMenu())}
                   aria-label="Close menu"
-                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 text-white"
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 text-white"
                 >
                   <X size={17} />
                 </button>

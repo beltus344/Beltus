@@ -23,11 +23,15 @@ export async function authenticate(request, _response, next) {
   }
 }
 
-export function requirePermission(permissionCode) {
+export function requirePermission(permissionCode, { roleName } = {}) {
   return async function permissionGuard(request, _response, next) {
     try {
       if (!request.user) throw new HttpError(401, 'AUTH_REQUIRED', 'Please sign in to continue.');
-      const match = await Role.exists({ _id: { $in: request.user.roleIds }, permissions: permissionCode });
+      const match = await Role.exists({
+        _id: { $in: request.user.roleIds },
+        permissions: permissionCode,
+        ...(roleName && { name: roleName }),
+      });
       if (!match) throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to perform this action.');
       next();
     } catch (error) {

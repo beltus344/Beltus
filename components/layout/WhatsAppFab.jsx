@@ -24,7 +24,7 @@ export default function WhatsAppFab() {
   }, [pathname]);
 
   return (
-    <div className="fixed bottom-24 right-5 z-40 flex flex-col items-end gap-3 sm:bottom-24 sm:right-6">
+    <div className="site-whatsapp fixed z-40 flex flex-col items-end gap-3">
       <AnimatePresence>
         {open ? (
           <motion.div
@@ -32,7 +32,7 @@ export default function WhatsAppFab() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="w-[268px] overflow-hidden rounded-3xl border border-ink-900/10 bg-white shadow-[0_30px_70px_-30px_rgba(6,12,28,0.4)]"
+            className="site-whatsapp-panel overflow-y-auto overscroll-contain rounded-3xl border border-ink-900/10 bg-white shadow-[0_30px_70px_-30px_rgba(6,12,28,0.4)]"
           >
             <div className="bg-gradient-to-br from-electric-600 to-violet-600 px-4 py-3.5 text-white">
               <p className="text-[13.5px] font-semibold">Chat with Beltus</p>

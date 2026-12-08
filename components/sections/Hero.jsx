@@ -1,8 +1,9 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { ArrowRight, MapPin, PlayCircle, Sparkles } from 'lucide-react';
 import Link from 'next/link';
+import { useState } from 'react';
 import NetworkCanvas from '@/components/animations/NetworkCanvas';
 import WordReveal from '@/components/animations/WordReveal';
 import HeroVisual from '@/components/animations/HeroVisual';
@@ -17,10 +18,10 @@ const stats = [
 const chips = ['Next.js', 'React', 'Node.js', 'SEO', 'SaaS', 'Automation'];
 
 export default function Hero() {
-  const reduce = useReducedMotion();
+  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
 
   return (
-    <section className="relative -mt-[78px] overflow-hidden bg-ink-950 pb-20 pt-[calc(78px+56px)] text-white sm:pb-24 sm:pt-[calc(78px+72px)] lg:pb-28 lg:pt-[calc(78px+88px)]">
+    <section className="relative -mt-[78px] overflow-hidden bg-ink-950 pb-20 pt-[102px] text-white sm:pb-24 sm:pt-[110px] lg:pb-28 xl:pt-[118px]">
       {/* backdrop layers */}
       <div className="pointer-events-none absolute inset-0" aria-hidden="true">
         <div className="absolute inset-0 bg-[radial-gradient(120%_80%_at_50%_-10%,rgba(232,131,78,0.32),transparent_60%)]" />
@@ -32,18 +33,18 @@ export default function Hero() {
 
       <NetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.55]" />
 
-      <div className="container-x relative">
-        <div className="grid items-center gap-14 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10">
+      <div className="container-x relative min-[1010px]:[--container-gutter:1rem] xl:[--container-gutter:2.5rem]">
+        <div className="grid items-center gap-y-9 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-x-10 lg:gap-y-6 xl:gap-x-14">
           {/* copy */}
-          <div className="relative z-10">
+          <div className="relative z-10 min-w-0">
             <motion.div
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-              className="flex flex-wrap items-center gap-3"
+              className="flex flex-wrap items-center gap-x-3 gap-y-2"
             >
-              <span className="eyebrow eyebrow-dark">
-                <Sparkles size={12} strokeWidth={2.4} className="text-cyan-300" />
+              <span className="eyebrow eyebrow-dark max-w-full text-[10px] sm:text-[11px]">
+                <Sparkles size={12} strokeWidth={2.4} className="shrink-0 text-cyan-300" />
                 IT Solutions & Digital Transformation
               </span>
               <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-mist-400">
@@ -53,29 +54,44 @@ export default function Hero() {
 
             <WordReveal
               as="h1"
-              text="Transforming Ideas Into Powerful Digital Experiences."
-              className="mt-6 max-w-[16ch] text-[2.55rem] font-semibold leading-[1.04] tracking-[-0.035em] text-white sm:text-[3.4rem] lg:max-w-[15ch] lg:text-[4.05rem]"
-              highlight={['Powerful', 'Digital', 'Experiences.']}
+              text="Best IT Company in Kolkata Where IT Consulting Ends in Working Software."
+              className="mt-5 max-w-[18ch] text-[clamp(2rem,5vw,4.05rem)] font-semibold leading-[1.04] tracking-[-0.035em] text-white sm:mt-6"
+              highlight={['Working', 'Software.']}
               highlightClassName="text-gradient"
               delay={0.15}
               stagger={0.05}
             />
 
-            <motion.p
+            <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.8, delay: 0.75, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-6 max-w-[52ch] text-[15px] leading-relaxed text-mist-300 sm:text-[16.5px]"
+              className="mt-4 max-w-[52ch] text-[15px] leading-relaxed text-mist-300 sm:mt-5 sm:text-[16.5px]"
             >
-              From innovative web development and intelligent software solutions to SEO and digital
-              growth strategies, Beltus helps businesses build, scale and succeed in the digital world.
-            </motion.p>
+              <p id="hero-description" className={descriptionExpanded ? undefined : 'line-clamp-2 sm:line-clamp-3'}>
+                Beltus is a trusted IT company that plans, builds and grows digital products for startups,
+                schools, hospitals and businesses. If You Are Searching for IT companies near you? You&apos;re
+                in the right place, because Beltus is one of the best IT companies in Kolkata, capable of
+                meeting your business&apos;s IT consulting needs. We start with a clear written scope before any
+                work begins, then the same team delivers the website, software and search visibility to match.
+                Visit us at 26 Chittaranjan Avenue, or call Monday to Saturday, 10:30 AM to 7:00 PM.
+              </p>
+              <button
+                type="button"
+                aria-expanded={descriptionExpanded}
+                aria-controls="hero-description"
+                onClick={() => setDescriptionExpanded((expanded) => !expanded)}
+                className="inline-flex min-h-11 items-center rounded-sm text-sm font-semibold text-cyan-300 underline underline-offset-4 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cyan-300"
+              >
+                {descriptionExpanded ? 'See less' : 'See more'}
+              </button>
+            </motion.div>
 
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.8, delay: 0.9, ease: [0.22, 1, 0.36, 1] }}
-              className="mt-9 flex flex-wrap items-center gap-3"
+              className="mt-4 flex flex-wrap items-center gap-3 sm:mt-5"
             >
               <Magnetic>
                 <Link href="/contact" className="btn-primary group text-[14px]">
@@ -94,13 +110,19 @@ export default function Hero() {
                 Explore Our Services
               </Link>
             </motion.div>
+          </div>
 
+          <div className="relative mx-auto w-full min-w-0 max-w-[560px] lg:justify-self-end">
+            <HeroVisual />
+          </div>
+
+          <div className="min-w-0">
             {/* chips */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.9, delay: 1.15 }}
-              className="mt-10 flex flex-wrap items-center gap-2"
+              className="flex flex-wrap items-center gap-2"
             >
               {chips.map((chip, i) => (
                 <motion.span
@@ -120,7 +142,7 @@ export default function Hero() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.9, delay: 1.4 }}
-              className="mt-10 grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03] sm:grid-cols-3"
+              className="mt-6 grid gap-px overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03] sm:grid-cols-3"
             >
               {stats.map((s) => (
                 <div key={s.label} className="bg-ink-950/40 px-4 py-3.5">
@@ -133,11 +155,6 @@ export default function Hero() {
             </motion.dl>
           </div>
 
-          {/* visual */}
-
-          <div className="relative lg:pl-10 xl:pl-14">
-            <HeroVisual />
-          </div>
         </div>
       </div>
 

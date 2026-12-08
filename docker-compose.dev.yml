@@ -3,17 +3,21 @@ services:
     image: beltus/frontend:dev
     build:
       target: development
+    command: ["node", "node_modules/next/dist/bin/next", "dev", "--hostname", "0.0.0.0"]
     environment:
+      CRM_API_INTERNAL_URL: ${BELTUS_DEV_CRM_API_INTERNAL_URL:-http://host.docker.internal:4000}
       NEXT_PUBLIC_CRM_API_URL: ${NEXT_PUBLIC_CRM_API_URL:-/api/v1}
       NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://beltus.in}
       NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
       NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-development}
       NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE:-}
       NEXT_PUBLIC_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
-      WATCHPACK_POLLING: "true"
+    healthcheck:
+      start_period: 2m
     develop:
       watch:
         - action: sync
+          initial_sync: true
           path: .
           target: /app
           ignore:
@@ -25,11 +29,17 @@ services:
             - package.json
             - package-lock.json
         - action: sync
+          initial_sync: true
           path: backend/src/config/brevo.mjs
           target: /app/backend/src/config/brevo.mjs
         - action: sync
+          initial_sync: true
           path: backend/src/config/sentry-privacy.mjs
           target: /app/backend/src/config/sentry-privacy.mjs
+        - action: sync
+          initial_sync: true
+          path: backend/src/config/website-privacy.mjs
+          target: /app/backend/src/config/website-privacy.mjs
         - action: rebuild
           path: package.json
         - action: rebuild

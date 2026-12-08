@@ -1,4 +1,5 @@
 import { captureException } from '@sentry/nextjs';
+import { CONSENT_COOKIE, VISITOR_COOKIE, VISITOR_GEO_HEADERS } from '../../../../backend/src/config/website-privacy.mjs';
 
 const CRM_API_ORIGIN = (process.env.CRM_API_INTERNAL_URL || 'http://127.0.0.1:4000').replace(/\/$/, '');
 const FORWARDED_RESPONSE_HEADERS = [
@@ -12,13 +13,33 @@ const FORWARDED_RESPONSE_HEADERS = [
 
 async function proxyRequest(request, context) {
   const { segments } = await context.params;
+  const website = segments[0] === 'website';
+  if (website && segments[1] === 'internal') return new Response(null, { status: 404 });
+  const isPublicPrivacy = website && ['consent', 'events'].includes(segments[1]);
   const target = new URL(`${CRM_API_ORIGIN}/api/v1/${segments.map(encodeURIComponent).join('/')}`);
   target.search = new URL(request.url).search;
 
   const headers = new Headers();
   for (const name of ['accept', 'authorization', 'content-type', 'cookie', 'x-request-id']) {
-    const value = request.headers.get(name);
+    if (isPublicPrivacy && ['authorization', 'cookie', 'x-request-id'].includes(name)) continue;
+    const input = request.headers.get(name);
+    const value = name === 'cookie' ? input?.split(';').filter((item) => !item.trimStart().startsWith(`${VISITOR_COOKIE}=`)).join(';') : input;
     if (value) headers.set(name, value);
+  }
+
+  if (isPublicPrivacy) {
+    const visitorEvent = segments[1] === 'events' && segments[2] === 'visitor';
+    const allowedCookies = visitorEvent || segments[1] === 'consent' ? [CONSENT_COOKIE, VISITOR_COOKIE] : [CONSENT_COOKIE];
+    const cookies = allowedCookies.map((name) => request.cookies.get(name)).filter(Boolean);
+    if (cookies.length) headers.set('cookie', cookies.map(({ name, value }) => `${name}=${encodeURIComponent(value)}`).join('; '));
+    const origin = request.headers.get('origin');
+    if (origin) headers.set('origin', origin);
+    if (visitorEvent) {
+      for (const name of ['user-agent', ...VISITOR_GEO_HEADERS]) {
+        const value = request.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+    }
   }
 
   try {

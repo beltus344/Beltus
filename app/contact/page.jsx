@@ -1,3 +1,4 @@
+import OfficeMap from '@/components/privacy/OfficeMap';
 import Link from 'next/link';
 import { Clock, Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import PageHero from '@/components/sections/PageHero';
@@ -6,7 +7,7 @@ import Reveal from '@/components/animations/Reveal';
 import Faq from '@/components/sections/Faq';
 import JsonLd from '@/components/seo/JsonLd';
 import { buildMetadata, breadcrumbSchema, localBusinessSchema, faqSchema } from '@/lib/seo';
-import { mapEmbedSrc, site, whatsappHref } from '@/data/site';
+import { site, whatsappHref } from '@/data/site';
 import { faqs } from '@/data/content';
 
 export const metadata = buildMetadata({
@@ -142,16 +143,7 @@ export default function ContactPage() {
               {/* map */}
               <Reveal direction="left" delay={0.08}>
                 <div className="overflow-hidden rounded-3xl border border-ink-900/[0.08] bg-white">
-                  <iframe
-                    title="Beltus office location on Google Maps"
-                    src={mapEmbedSrc}
-                    width="100%"
-                    height="260"
-                    loading="lazy"
-                    referrerPolicy="no-referrer-when-downgrade"
-                    style={{ border: 0 }}
-                    allowFullScreen
-                  />
+                  <OfficeMap />
                   <div className="flex items-center justify-between gap-3 px-4 py-3">
                     <p className="text-[11.5px] text-mist-500">
                       {site.address.building}, {site.address.city} {site.address.postalCode}

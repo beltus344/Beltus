@@ -1,6 +1,7 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSelector } from 'react-redux';
 
 /**
  * Splits a headline into words and reveals them with a mask + stagger.
@@ -15,7 +16,7 @@ export default function WordReveal({
   as = 'h1',
   highlightClassName = 'text-gradient',
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useSelector((state) => state.ui.reducedMotion);
   const MotionTag = motion[as] || motion.h1;
   const words = text.split(' ');
 

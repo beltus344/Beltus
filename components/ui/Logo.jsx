@@ -12,7 +12,7 @@ export default function Logo({ variant = 'dark', href = '/', className = '', sho
     <Link
       href={href}
       aria-label="Beltus — home"
-      className={cn('group inline-flex items-center gap-2.5', className)}
+      className={cn('group inline-flex min-w-0 items-center gap-2.5', className)}
     >
       <span
         className="relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full transition-transform duration-500 ease-premium group-hover:scale-105"
@@ -21,7 +21,7 @@ export default function Logo({ variant = 'dark', href = '/', className = '', sho
         <Image src="/logo.png" width={size} height={size} alt="" aria-hidden="true" />
       </span>
       {showText ? (
-        <span className="flex flex-col leading-none">
+        <span className="flex min-w-0 flex-col leading-none">
           <span
             className={cn(
               'font-brand text-[21px] font-bold tracking-[-0.035em]',
@@ -30,12 +30,7 @@ export default function Logo({ variant = 'dark', href = '/', className = '', sho
           >
             Beltus
           </span>
-          <span
-            className={cn(
-              'mt-1 whitespace-nowrap text-[8px] font-semibold uppercase tracking-[0.08em]',
-              light ? 'text-mist-400' : 'text-mist-400'
-            )}
-          >
+          <span className="mt-1 break-words text-[8px] font-semibold uppercase leading-snug tracking-[0.08em] text-mist-400">
             {tagline}
           </span>
         </span>

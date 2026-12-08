@@ -1,5 +1,6 @@
 import './load-env.js';
 import { z } from 'zod';
+import { DEFAULT_POLICY_VERSION, DEFAULT_VISITOR_POLICY_VERSION } from './website-privacy.mjs';
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -20,6 +21,15 @@ const schema = z.object({
   JWT_REFRESH_TTL: z.string().default('7d'),
   COOKIE_SECURE: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   COOKIE_SAME_SITE: z.enum(['strict', 'lax', 'none']).default('lax'),
+  WEBSITE_CONSENT_POLICY_VERSION: z.preprocess((value) => value || DEFAULT_POLICY_VERSION, z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$/)),
+  WEBSITE_AGGREGATE_STATS_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  WEBSITE_AGGREGATE_NOTICE_VERSION: z.string().default(''),
+  WEBSITE_ANALYTICS_INTERNAL_KEY: z.string().min(32).or(z.literal('')).default(''),
+  WEBSITE_ANALYTICS_RETENTION_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  WEBSITE_CONSENT_RETENTION_DAYS: z.coerce.number().int().min(1).max(180).default(90),
+  WEBSITE_VISITOR_POLICY_VERSION: z.preprocess((value) => value || DEFAULT_VISITOR_POLICY_VERSION, z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,31}$/)),
+  WEBSITE_VISITOR_RETENTION_DAYS: z.coerce.number().int().min(1).max(90).default(30),
+  WEBSITE_VISITOR_GEO_KEY: z.string().min(32).or(z.literal('')).default(''),
   BREVO_API_KEY: z.string().trim().default(''),
   BREVO_SENDER_EMAIL: z.string().trim().email().or(z.literal('')).default(''),
   BREVO_SENDER_NAME: z.string().trim().default('Beltuz'),
@@ -56,6 +66,12 @@ if (!parsed.success) {
 }
 
 const configured = parsed.data;
+const frontendOrigin = new URL(configured.FRONTEND_ORIGIN).origin;
+export const frontendOrigins = [frontendOrigin];
+if (configured.NODE_ENV === 'development' && frontendOrigin === 'http://localhost:3000') {
+  frontendOrigins.push('http://localhost:3100');
+}
+
 export const env = {
   ...configured,
   CONTACT_TO_EMAIL: configured.CONTACT_TO_EMAIL || 'contact.beltuz@gmail.com',

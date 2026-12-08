@@ -55,7 +55,7 @@ router.post('/blog-image', authenticate, requirePermission('system.manage'), upl
   try {
     if (!request.file) throw new HttpError(400, 'FILE_REQUIRED', 'Choose a blog image to upload.');
     if (!request.file.mimetype.startsWith('image/')) throw new HttpError(415, 'UNSUPPORTED_FILE_TYPE', 'Upload a JPG, PNG, WebP, GIF, or AVIF image.');
-    const asset = await uploadBlogImage(request.file.buffer);
+    const asset = await uploadBlogImage(request.file.buffer, { requestId: request.id });
     response.status(201).json({ ok: true, data: { asset } });
   } catch (error) { next(error); }
 });

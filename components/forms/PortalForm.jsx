@@ -102,7 +102,7 @@ export default function PortalForm() {
               { id: 'admin', label: 'Admin', Icon: BriefcaseBusiness },
               { id: 'employee', label: 'Employee', Icon: UserRound },
               { id: 'client', label: 'Client', Icon: Building2 },
-            ].map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={loginType === id} onClick={() => { setLoginType(id); setNotice(''); }} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-[12px] font-semibold transition ${loginType === id ? 'bg-white text-ink-900 shadow-sm' : 'text-mist-500 hover:text-ink-800'}`}><Icon size={14} />{label}</button>)}
+            ].map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={loginType === id} onClick={() => { setLoginType(id); setNotice(''); }} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[12px] sm:flex-row sm:gap-1.5 sm:px-2 font-semibold transition ${loginType === id ? 'bg-white text-ink-900 shadow-sm' : 'text-mist-500 hover:text-ink-800'}`}><Icon size={14} />{label}</button>)}
           </div>}
           {recoveryStep === 'login' ? <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
             <label className="block text-[13px] font-semibold text-ink-800" htmlFor="portal-identifier">

@@ -88,15 +88,15 @@ export default function Chatbot() {
   }
 
   return (
-    <div className="fixed bottom-5 right-5 z-[70] sm:bottom-6 sm:right-6">
+    <div className="site-chat fixed z-[70]">
       {open ? (
         <section
           aria-label="Beltus AI chat"
-          className="mb-3 flex h-[min(620px,calc(100dvh-110px))] w-[min(390px,calc(100vw-32px))] flex-col overflow-hidden rounded-3xl border border-ink-900/10 bg-white shadow-[0_24px_90px_-28px_rgba(23,21,19,0.42)]"
+          className="site-chat-panel mb-3 flex min-h-0 flex-col overflow-hidden rounded-3xl border border-ink-900/10 bg-white shadow-[0_24px_90px_-28px_rgba(23,21,19,0.42)]"
         >
-          <header className="flex items-center justify-between bg-ink-950 px-5 py-4 text-white">
+          <header className="flex shrink-0 items-center justify-between gap-2 bg-ink-950 px-3 py-2 text-white sm:px-5 sm:py-4">
             <div className="flex items-center gap-3">
-              <span className="h-10 w-10 overflow-hidden rounded-full bg-electric-500 ring-2 ring-white/20">
+              <span className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-electric-500 ring-2 ring-white/20">
                 <img src="/chat-avatar.jpg" alt="Beltus AI assistant" className="h-full w-full object-cover" />
               </span>
               <div>
@@ -107,17 +107,17 @@ export default function Chatbot() {
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close chat"
-              className="rounded-full p-2 text-mist-300 transition-colors hover:bg-white/10 hover:text-white"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-mist-300 transition-colors hover:bg-white/10 hover:text-white"
             >
               <X size={18} />
             </button>
           </header>
 
-          <div className="flex-1 space-y-4 overflow-y-auto bg-mist-50/70 px-4 py-5" aria-live="polite">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain bg-mist-50/70 px-4 py-5" aria-live="polite">
             {messages.map((message, index) => (
               <div key={`${message.role}-${index}`} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <p
-                  className={`max-w-[86%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-[13px] leading-relaxed ${
+                  className={`max-w-[86%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl px-4 py-3 text-[13px] leading-relaxed ${
                     message.role === 'user'
                       ? 'rounded-br-md bg-electric-500 text-white'
                       : 'rounded-bl-md border border-ink-900/[0.07] bg-white text-ink-800 shadow-sm'
@@ -141,7 +141,7 @@ export default function Chatbot() {
             <div ref={bottomRef} />
           </div>
 
-          <form onSubmit={submit} className="border-t border-ink-900/[0.08] bg-white p-3">
+          <form onSubmit={submit} className="shrink-0 border-t border-ink-900/[0.08] bg-white p-2 sm:p-3">
             <label htmlFor="beltus-chat-message" className="sr-only">Message the AI assistant</label>
             <div className="flex items-end gap-2 rounded-2xl border border-ink-900/10 bg-mist-50 p-2 focus-within:border-electric-500/50 focus-within:ring-2 focus-within:ring-electric-500/10">
               <textarea
@@ -158,7 +158,7 @@ export default function Chatbot() {
                 maxLength={4000}
                 rows={1}
                 placeholder="Type your message…"
-                className="max-h-28 min-h-10 flex-1 resize-y bg-transparent px-2 py-2 text-[13px] text-ink-900 outline-none placeholder:text-mist-400"
+                className="max-h-28 min-h-10 min-w-0 flex-1 resize-y bg-transparent px-2 py-2 text-[13px] text-ink-900 outline-none placeholder:text-mist-400"
               />
               <button
                 type="submit"
@@ -173,7 +173,7 @@ export default function Chatbot() {
           </form>
         </section>
       ) : greetingVisible ? (
-        <aside className="absolute bottom-[calc(100%+12px)] right-0 w-[min(320px,calc(100vw-32px))] rounded-2xl border border-ink-900/10 bg-white p-4 shadow-[0_18px_60px_-20px_rgba(23,21,19,0.32)]">
+        <aside className="site-chat-greeting absolute bottom-[calc(100%+12px)] right-0 overflow-y-auto overscroll-contain rounded-2xl border border-ink-900/10 bg-white p-4 shadow-[0_18px_60px_-20px_rgba(23,21,19,0.32)]">
           <button
             type="button"
             onClick={dismissGreeting}

@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { useInView, useReducedMotion } from 'framer-motion';
+import { useInView } from 'framer-motion';
+import { useSelector } from 'react-redux';
 
 /**
  * Animated counter. Only use with values you can substantiate.
@@ -9,8 +10,8 @@ import { useInView, useReducedMotion } from 'framer-motion';
 export default function Counter({ value = 0, suffix = '', prefix = '', decimals = 0, duration = 1600, className = '' }) {
   const ref = useRef(null);
   const inView = useInView(ref, { once: true, amount: 0.6 });
-  const reduce = useReducedMotion();
-  const [display, setDisplay] = useState(reduce ? value : 0);
+  const reduce = useSelector((state) => state.ui.reducedMotion);
+  const [display, setDisplay] = useState(0);
 
   useEffect(() => {
     if (!inView || reduce) return;
@@ -29,7 +30,7 @@ export default function Counter({ value = 0, suffix = '', prefix = '', decimals 
   return (
     <span ref={ref} className={className}>
       {prefix}
-      {display.toFixed(decimals)}
+      {(reduce ? value : display).toFixed(decimals)}
       {suffix}
     </span>
   );

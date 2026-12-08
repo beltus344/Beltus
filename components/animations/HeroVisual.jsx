@@ -4,10 +4,10 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { Activity, Code2, Search, TrendingUp } from 'lucide-react';
 
 const floating = [
-  { label: 'Lighthouse', value: 'Performance', icon: Activity, pos: 'left-[-46px] top-[30%]', delay: 0.9 },
-  { label: 'Rankings', value: 'Search visibility', icon: Search, pos: 'right-[-52px] top-[13%]', delay: 1.1 },
-  { label: 'Build', value: 'Next.js + React', icon: Code2, pos: 'left-[-56px] bottom-[-14px]', delay: 1.3 },
-  { label: 'Pipeline', value: 'Qualified leads', icon: TrendingUp, pos: 'right-[-70px] bottom-[2%]', delay: 1.5 },
+  { label: 'Lighthouse', value: 'Performance', icon: Activity, pos: '-left-8 top-[30%]', delay: 0.9 },
+  { label: 'Rankings', value: 'Search visibility', icon: Search, pos: '-right-8 top-[13%]', delay: 1.1 },
+  { label: 'Build', value: 'Next.js + React', icon: Code2, pos: '-left-8 -bottom-3', delay: 1.3 },
+  { label: 'Pipeline', value: 'Qualified leads', icon: TrendingUp, pos: '-right-8 bottom-[2%]', delay: 1.5 },
 ];
 
 /**
@@ -46,7 +46,7 @@ export default function HeroVisual() {
         <motion.div
           animate={reduce ? {} : { y: [0, -12, 0] }}
           transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
-          className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#080C18]/90 p-3 shadow-[0_50px_120px_-45px_rgba(232,131,78,0.55)] backdrop-blur-xl"
+          className="relative overflow-hidden rounded-[26px] border border-white/[0.1] bg-[#080C18]/90 p-2 shadow-[0_50px_120px_-45px_rgba(232,131,78,0.55)] backdrop-blur-xl sm:p-3"
         >
           <div className="pointer-events-none absolute inset-0 rounded-[26px] bg-gradient-to-br from-electric-500/12 via-transparent to-violet-500/12" aria-hidden="true" />
 
@@ -55,7 +55,7 @@ export default function HeroVisual() {
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
             <span className="h-2.5 w-2.5 rounded-full bg-white/15" />
-            <div className="ml-3 flex h-6 flex-1 items-center rounded-md bg-white/[0.05] px-2.5 text-[10px] text-mist-400">
+            <div className="flex h-6 min-w-0 flex-1 items-center rounded-md bg-white/[0.05] px-2.5 text-[10px] text-mist-400 sm:ml-3">
               beltuz.com/dashboard
             </div>
             <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[9.5px] font-semibold text-emerald-300">
@@ -63,14 +63,14 @@ export default function HeroVisual() {
             </span>
           </div>
 
-          <div className="relative rounded-[18px] border border-white/[0.06] bg-[#060A14] p-4">
+          <div className="relative rounded-[18px] border border-white/[0.06] bg-[#060A14] p-3 sm:p-4">
             {/* top row */}
-            <div className="flex items-start justify-between">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mist-500">
                   Growth overview
                 </p>
-                <p className="mt-1 font-display text-[22px] font-semibold text-white">Digital performance</p>
+                <p className="mt-1 font-display text-lg font-semibold text-white sm:text-[22px]">Digital performance</p>
               </div>
               <div className="flex gap-1.5">
                 {['7d', '30d', '90d'].map((r, i) => (
@@ -149,7 +149,7 @@ export default function HeroVisual() {
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: 1.2 + i * 0.12, duration: 0.5 }}
-                  className="rounded-lg border border-white/[0.05] bg-white/[0.02] px-2.5 py-2"
+                  className="rounded-lg border border-white/[0.05] bg-white/[0.02] px-2 py-2 sm:px-2.5"
                 >
                   <p className="text-[9px] text-mist-500">{m.k}</p>
                   <p className={`mt-0.5 text-[11px] font-semibold ${m.tone}`}>{m.v}</p>
@@ -180,7 +180,7 @@ export default function HeroVisual() {
           initial={{ opacity: 0, scale: 0.9, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ delay: chip.delay, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-          className={`absolute hidden items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0A1020]/95 px-3 py-2.5 shadow-[0_20px_50px_-24px_rgba(0,0,0,0.9)] backdrop-blur-md lg:flex ${chip.pos}`}
+          className={`absolute hidden items-center gap-2.5 rounded-2xl border border-white/15 bg-[#0A1020]/95 px-3 py-2.5 shadow-[0_20px_50px_-24px_rgba(0,0,0,0.9)] backdrop-blur-md xl:flex ${chip.pos}`}
         >
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-electric-500/25 to-violet-500/25 text-cyan-300">
             <chip.icon size={15} strokeWidth={1.9} />

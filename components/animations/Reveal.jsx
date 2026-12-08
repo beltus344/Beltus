@@ -1,6 +1,7 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSelector } from 'react-redux';
 
 const directions = {
   up: { y: 28, x: 0 },
@@ -22,7 +23,7 @@ export default function Reveal({
   className = '',
   ...rest
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useSelector((state) => state.ui.reducedMotion);
   const MotionTag = motion[as] || motion.div;
   const offset = directions[direction] || directions.up;
   const d = distance ?? 1;

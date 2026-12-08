@@ -1,11 +1,20 @@
 .crm-client-services-panel{margin-top:24px}.crm-client-services-panel .crm-list-toolbar{margin-bottom:14px}.crm-purchased-services,.crm-service-quotes{display:grid;gap:12px}.crm-purchased-service{display:flex;align-items:center;gap:14px;padding:16px;border:1px solid #eee9e5;border-radius:12px;background:#fff}.crm-purchased-service>div{flex:1;min-width:0}.crm-purchased-service>strong:last-child{white-space:nowrap}.crm-purchased-service p,.crm-service-quote-head p{margin:5px 0 0;color:#8d8984;font-size:13px}.crm-service-icon{display:grid;place-items:center;width:38px;height:38px;flex:0 0 auto;color:#4f9d70;border-radius:12px;background:#eaf5ee}.crm-service-quote{padding:18px;border:1px solid #eee9e5;border-radius:12px;background:#fff}.crm-service-quote-head{display:flex;align-items:center;justify-content:space-between;gap:16px}.crm-service-quote-head h3{margin:8px 0 0;font-size:17px}.crm-service-quote-head>strong{white-space:nowrap;font-size:16px}.crm-service-status{display:inline-flex;padding:5px 9px;border-radius:999px;color:#6d6863;background:#f1efed;font-size:11px;font-weight:700}.crm-service-status.status-sent{color:#ab641e;background:#fff1df}.crm-service-status.status-accepted{color:#43855c;background:#e9f5ed}.crm-service-status.status-expired,.crm-service-status.status-declined,.crm-service-status.status-cancelled{color:#a74848;background:#f9eaea}.crm-service-quote-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.crm-service-quote-actions .crm-primary-button,.crm-service-quote-actions .crm-secondary-button{min-height:38px;padding:0 12px;font-size:13px}.crm-service-quote-details{margin-top:16px;padding-top:16px;border-top:1px solid #eee9e5}.crm-service-quote-details>p,.crm-service-terms p{color:#77736e;white-space:pre-line}.crm-service-total{display:grid;grid-template-columns:1fr auto;gap:9px 24px;width:min(100%,360px);margin:16px 0 0 auto;color:#77736e}.crm-service-total strong,.crm-service-total b{color:#292825;text-align:right}.crm-service-total b{padding-top:9px;border-top:1px solid #e8e4e0}.crm-service-terms{margin-top:18px;padding:14px;border-radius:10px;background:#faf8f6}.crm-service-terms p{margin:6px 0 0}.crm-empty-state{padding:24px 16px;text-align:center;color:#77736e}.crm-empty-state strong{color:#34322f}.crm-empty-state p{margin:6px 0 0}
-@media(max-width:640px){.crm-purchased-service{align-items:flex-start;flex-wrap:wrap}.crm-purchased-service>strong:last-child{margin-left:52px}.crm-service-quote-head{align-items:flex-start;flex-direction:column}.crm-service-quote-actions>button{flex:1 1 auto}}
 
 .crm-client-services-panel,.crm-client-services-panel>* ,.crm-service-quote,.crm-service-quote-details{min-width:0;max-width:100%}
 .crm-service-quote-details>p,.crm-service-terms p{overflow-wrap:anywhere;line-height:1.55}
 .crm-service-quote-details .crm-table-wrap{width:100%;max-width:100%;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.crm-service-quote-details .crm-table td:first-child :is(strong, small) {
+  display: block;
+}
+.crm-service-quote-details .crm-table td:first-child small {
+  margin-top: 0.25rem;
+  color: #77736e;
+}
 .crm-service-total{grid-template-columns:minmax(0,1fr) auto}
 @media(max-width:640px){
+  .crm-purchased-service{align-items:flex-start;flex-wrap:wrap}
+  .crm-purchased-service>strong:last-child{margin-left:52px}
+  .crm-service-quote-head{align-items:flex-start;flex-direction:column}
   .crm-client-services-panel{width:100%;padding:14px}
   .crm-service-quotes,.crm-purchased-services,.crm-service-quote{width:100%;min-width:0}
   .crm-service-quote{padding:14px}
@@ -13,7 +22,7 @@
   .crm-service-quote-head>div,.crm-service-quote-head h3,.crm-service-quote-head p{min-width:0;max-width:100%;overflow-wrap:anywhere}
   .crm-service-quote-head>strong{align-self:flex-start}
   .crm-service-quote-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  .crm-service-quote-actions>button{display:flex;min-width:0;min-height:42px;align-items:center;justify-content:center;gap:6px;padding:7px!important;white-space:normal;text-align:center;line-height:1.25;overflow-wrap:anywhere}
+  .crm-service-quote-actions>:is(.crm-primary-button,.crm-secondary-button){display:flex;min-width:0;min-height:44px;align-items:center;justify-content:center;gap:6px;padding:7px;white-space:normal;text-align:center;line-height:1.25;overflow-wrap:anywhere}
   .crm-service-quote-details>p{margin:0 0 12px;font-size:12px}
   .crm-service-quote-details .crm-table-wrap{overflow-x:visible}
   .crm-service-quote-details .crm-table,.crm-service-quote-details .crm-table tbody{display:block;width:100%;white-space:normal}
@@ -24,7 +33,7 @@
   .crm-service-quote-details .crm-table td:first-child{display:grid;grid-column:1/-1;gap:4px;justify-content:stretch}
   .crm-service-quote-details .crm-table td:first-child strong,.crm-service-quote-details .crm-table td:first-child small{min-width:0;overflow-wrap:anywhere;white-space:normal}
   .crm-service-quote-details .crm-table td:first-child strong{color:#45413d;font-size:12px}
-  .crm-service-quote-details .crm-table td:first-child small{color:#8d8984;font-size:10px;line-height:1.45}
+  .crm-service-quote-details .crm-table td:first-child small{margin:0;font-size:10px;line-height:1.45}
   .crm-service-quote-details .crm-table td:not(:first-child)::before{content:attr(data-label);color:#8d8984;font-size:9px}
   .crm-service-quote-details .crm-table td:last-child{grid-column:1/-1;font-weight:700}
   .crm-service-total{width:100%;gap:8px 12px;margin-top:14px}

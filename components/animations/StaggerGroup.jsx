@@ -1,9 +1,10 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { useSelector } from 'react-redux';
 
 export function StaggerGroup({ children, className = '', stagger = 0.09, delay = 0, once = true, amount = 0.2 }) {
-  const reduce = useReducedMotion();
+  const reduce = useSelector((state) => state.ui.reducedMotion);
   if (reduce) return <div className={className}>{children}</div>;
 
   return (
@@ -23,7 +24,7 @@ export function StaggerGroup({ children, className = '', stagger = 0.09, delay =
 }
 
 export function StaggerItem({ children, className = '', y = 26, as = 'div' }) {
-  const reduce = useReducedMotion();
+  const reduce = useSelector((state) => state.ui.reducedMotion);
   const MotionTag = motion[as] || motion.div;
 
   if (reduce) {

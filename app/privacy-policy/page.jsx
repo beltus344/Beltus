@@ -20,7 +20,8 @@ const sections = [
     h: 'What information we collect',
     p: [
       'We collect only the information you choose to provide through our contact and newsletter forms: your name, email address, phone number, company name (optional), service of interest, budget range (optional) and your message.',
-      'We may also collect anonymised technical information such as page views and referrers through privacy-respecting analytics, in order to understand which pages are useful.',
+      'With analytics consent, we count public page views by UTC day, page or page group, and broad source such as search or referral. We use these counts to understand which pages are useful. We do not store full referrers, query strings, IP addresses, account information, or visitor identifiers in this report.',
+      'Visitor Analytics uses a random ID for your browser to measure repeat visits. We record session starts, last activity, estimated session duration, public page paths or page groups, broad device type, browser, operating system, referrer category, choice and policy version, and approximate country where a trusted source supplies it. Authorized administrators can view these records. We exclude full referrers, query strings, raw IP addresses, location below country level, and CRM identity. We do not use device fingerprinting.',
     ],
   },
   {
@@ -33,13 +34,14 @@ const sections = [
   {
     h: 'Third-party processors',
     p: [
-      'Where configured, form submissions may be delivered through an email or webhook provider, and newsletter addresses may be stored with an email marketing platform. These providers process the data on our instructions. Mapping embeds and analytics may set their own cookies under their respective policies.',
+      'Where configured, form submissions may be delivered through an email or webhook provider, and newsletter addresses may be stored with an email marketing platform. These providers process the data on our instructions. The contact page connects to Google Maps only when you choose to load the map. Google processes that connection under its own policy. If you allow performance reporting, configured browser error and performance diagnostics are sent to Sentry. Server security and operational monitoring serve separate purposes.',
     ],
   },
   {
     h: 'Data retention',
     p: [
       'Enquiries are retained for as long as needed to serve the business relationship and for reasonable record-keeping. You may request deletion at any time by writing to us.',
+      'Aggregate traffic counts are retained for 30 days by default and anonymous consent-choice counts for 90 days by default. Single-use duplicate checks expire after 10 minutes. The random visitor ID and linked session records expire within 30 days by default. Turning off Visitor Analytics in Cookie settings revokes the ID and removes its linked sessions. The site retains aggregate counts under their separate retention period.',
     ],
   },
   {
@@ -51,7 +53,9 @@ const sections = [
   {
     h: 'Cookies',
     p: [
-      'This site uses minimal, functional storage (for example, remembering that you dismissed the hiring banner within a session). Embedded maps and any analytics tooling may set additional cookies.',
+      'Necessary storage supports sign-in, security, and your choices. The consent cookie remembers your choices and their policy version for up to 180 days. Optional categories begin off. Use Cookie settings in the footer to change or withdraw your consent. Beltus currently operates no advertising tracker.',
+      'Visitor Analytics starts after you click Accept All Cookies or enable Visitor Analytics in Customize Preferences and save. Each category can be controlled independently in Customize Preferences. The first-party visitor cookie contains a random token used for Visitor Analytics and expires with the associated visitor ID. Earlier standard-cookie choices do not grant Visitor Analytics consent.',
+      'Where reviewed and enabled, we separately count eligible public document requests to understand basic website usage, including requests from people who reject optional cookies. This uses day, page group and broad source counts only and sets no tracking cookie. These are requests, not unique visitors or proof that a page was read. The feature is disabled unless the applicable basis and notice have been reviewed.',
     ],
   },
   {
@@ -63,7 +67,7 @@ const sections = [
   {
     h: 'Changes to this policy',
     p: [
-      'If this policy changes materially, the updated version will be published on this page. This policy was last reviewed in November 2026.',
+      'If this policy changes materially, the updated version will be published on this page. Cookie information was updated in December 2026.',
     ],
   },
 ];

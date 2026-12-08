@@ -30,12 +30,7 @@ export default function ServicesOverview({ theme = 'light' }) {
         <div className="flex flex-col gap-8 md:flex-row md:items-end md:justify-between">
           <SectionHeading
             eyebrow="What we do"
-            title={
-              <>
-                Five connected practices,
-                <br className="hidden sm:block" /> one accountable team.
-              </>
-            }
+            title="IT Consulting and Digital Services Under One Roof"
             description="Most agencies sell a channel. Beltus builds the whole chain — the product, the platform it runs on, and the demand engine that fills it. Every engagement is scoped so you know exactly what ships and when."
             theme={theme}
             className="max-w-2xl"

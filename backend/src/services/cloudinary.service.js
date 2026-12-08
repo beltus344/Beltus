@@ -1,19 +1,39 @@
 import { cloudinary, cloudinaryConfigured } from '../config/cloudinary.js';
+import { logger } from '../config/logger.js';
 import { HttpError } from '../utils/http-error.js';
+
+const connectionErrorCodes = new Set(['EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'CERT_HAS_EXPIRED', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE']);
 
 function ensureConfigured() {
   if (!cloudinaryConfigured) throw new HttpError(503, 'FILE_STORAGE_UNAVAILABLE', 'File storage is not configured.');
 }
 
-function uploadStream(buffer, options) {
-  return new Promise((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(options, (error, result) => {
-      if (error) return reject(new HttpError(502, 'FILE_UPLOAD_FAILED', 'The file could not be uploaded.'));
-      if (!result) return reject(new HttpError(502, 'FILE_UPLOAD_FAILED', 'The file could not be uploaded.'));
-      resolve(result);
+async function uploadStream(buffer, options, requestId) {
+  try {
+    return await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream({ ...options, disable_promises: true }, (error, result) => {
+        if (error || !result) return reject(error);
+        resolve(result);
+      });
+      stream.once('error', reject);
+      stream.end(buffer);
     });
-    stream.end(buffer);
-  });
+  } catch (error) {
+    const providerStatus = Number.isInteger(error?.http_code) ? error.http_code : undefined;
+    const connectionCode = connectionErrorCodes.has(error?.code) ? error.code : undefined;
+    logger.warn('Cloudinary upload failed', { requestId, folder: options.folder, providerStatus, connectionCode });
+
+    if (providerStatus === 401) {
+      throw new HttpError(502, 'FILE_STORAGE_AUTH_FAILED', 'Cloudinary rejected the upload credentials.');
+    }
+    if (providerStatus === 403) {
+      throw new HttpError(502, 'FILE_STORAGE_UPLOAD_DENIED', 'Cloudinary denied permission to upload the file.');
+    }
+    if (connectionCode || providerStatus === 499) {
+      throw new HttpError(502, 'FILE_STORAGE_CONNECTION_FAILED', 'The server could not complete its connection to Cloudinary. Try again.');
+    }
+    throw new HttpError(502, 'FILE_UPLOAD_FAILED', 'The file could not be uploaded to Cloudinary.');
+  }
 }
 
 export async function uploadProfileImage(buffer, { folder = 'beltuz-crm/profile-images' } = {}) {
@@ -28,7 +48,7 @@ export async function uploadProfileImage(buffer, { folder = 'beltuz-crm/profile-
   return { publicId: result.public_id, secureUrl: result.secure_url, format: result.format, bytes: result.bytes };
 }
 
-export async function uploadBlogImage(buffer) {
+export async function uploadBlogImage(buffer, { requestId } = {}) {
   ensureConfigured();
   const result = await uploadStream(buffer, {
     folder: 'blogs',
@@ -36,7 +56,7 @@ export async function uploadBlogImage(buffer) {
     type: 'upload',
     unique_filename: true,
     overwrite: false,
-  });
+  }, requestId);
   return { url: result.secure_url, publicId: result.public_id, format: result.format, bytes: result.bytes };
 }
 

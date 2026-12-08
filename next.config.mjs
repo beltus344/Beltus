@@ -3,6 +3,7 @@ import { withSentryConfig } from '@sentry/nextjs/config';
 const nextConfig = {
   ...(process.env.NEXT_STANDALONE === '1' && { output: 'standalone' }),
   reactStrictMode: true,
+  devIndicators: false,
   poweredByHeader: false,
   compress: true,
   images: {
