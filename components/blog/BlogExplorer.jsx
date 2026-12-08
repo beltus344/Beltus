@@ -6,18 +6,10 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { useDispatch, useSelector } from 'react-redux';
 import { Search, X } from 'lucide-react';
 import { setCategory, setQuery, setSort, resetFilters } from '@/redux/slices/blogSlice';
-import { blogCategories, posts, formatDate } from '@/data/blog';
+import { blogCategories, formatDate } from '@/data/blog';
 import { apiRequest } from '@/lib/api';
 
 const PAGE_SIZE = 9;
-
-const accentRing = {
-  blue: 'from-electric-500/15 to-electric-500/0',
-  cyan: 'from-cyan-400/15 to-cyan-400/0',
-  violet: 'from-violet-500/15 to-violet-500/0',
-  orange: 'from-amber-400/15 to-amber-400/0',
-  teal: 'from-teal-400/15 to-teal-400/0',
-};
 
 export default function BlogExplorer() {
   const dispatch = useDispatch();
@@ -57,18 +49,15 @@ export default function BlogExplorer() {
 
   const allPosts = useMemo(() => {
     const categoryName = (id) => blogCategories.find((category) => category.id === id)?.label || id;
-    const dynamic = remotePosts.map((post) => ({
+    return remotePosts.map((post) => ({
       ...post,
       categoryLabel: categoryName(post.category),
       date: post.publishedAt ? new Date(post.publishedAt).toISOString().slice(0, 10) : '',
       readTime: `${Math.max(1, Math.ceil((post.content || '').trim().split(/\\s+/).filter(Boolean).length / 200))} min read`,
-      accent: 'orange',
       tags: post.tags || [],
       author: post.author || 'Beltus Team',
       featuredImage: post.featuredImage?.url ? post.featuredImage : null,
     }));
-    const dynamicSlugs = new Set(dynamic.map((post) => post.slug));
-    return [...dynamic, ...posts.filter((post) => !dynamicSlugs.has(post.slug))];
   }, [remotePosts]);
 
   const filtered = useMemo(() => {
@@ -153,11 +142,12 @@ export default function BlogExplorer() {
         </div>
 
         <p className="mt-5 text-[12px] text-mist-400" role="status" aria-live="polite">
-          {loading ? 'Loading published articles… · ' : ''}{filtered.length} {filtered.length === 1 ? 'article' : 'articles'}
-          {activeCategory !== 'all' ? ` in ${blogCategories.find((c) => c.id === activeCategory)?.label}` : ''}
-          {query ? ` matching “${query}”` : ''}
+          {loading ? 'Loading published articles…' : loadError ? 'Published articles are temporarily unavailable. Please try again later.' : <>
+            {filtered.length} {filtered.length === 1 ? 'article' : 'articles'}
+            {activeCategory !== 'all' ? ` in ${blogCategories.find((c) => c.id === activeCategory)?.label}` : ''}
+            {query ? ` matching “${query}”` : ''}
+          </>}
         </p>
-        {loadError ? <p className="mt-2 text-xs text-mist-400" role="status">Newly published posts are temporarily unavailable. Please try again later.</p> : null}
 
         <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           <AnimatePresence mode="popLayout">
@@ -174,7 +164,7 @@ export default function BlogExplorer() {
                   href={`/blog/${post.slug}`}
                   className="group flex h-full flex-col overflow-hidden rounded-3xl border border-ink-900/[0.07] bg-white transition-all duration-500 hover:-translate-y-1.5 hover:border-ink-900/[0.14] hover:shadow-lift"
                 >
-                  <div className={`relative h-[180px] overflow-hidden bg-gradient-to-br ${accentRing[post.accent] || accentRing.orange}`}>
+                  <div className="relative h-[180px] overflow-hidden bg-gradient-to-br from-amber-400/15 to-amber-400/0">
                     {post.featuredImage?.url ? <img src={post.featuredImage.url} alt={post.title} loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" /> : <div className="absolute inset-0 grid-lines-light opacity-70" aria-hidden="true" />}
                     <div className="absolute inset-0 flex items-center justify-center">
                       <span className="rounded-full border border-ink-900/10 bg-white/80 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-900 backdrop-blur">
@@ -216,7 +206,9 @@ export default function BlogExplorer() {
           <button type="button" disabled={page === pageCount} onClick={() => setPage((current) => current + 1)} className="rounded-full border border-ink-900/10 px-4 py-2 text-sm disabled:opacity-40">Next</button>
         </nav> : null}
 
-        {filtered.length === 0 ? (
+        {!loading && !loadError && allPosts.length === 0 ? (
+          <p className="mt-12 rounded-3xl border border-ink-900/[0.07] bg-mist-50 px-6 py-12 text-center font-display text-[17px] font-semibold text-ink-900">No articles have been published yet.</p>
+        ) : !loading && !loadError && filtered.length === 0 ? (
           <div className="mt-12 rounded-3xl border border-ink-900/[0.07] bg-mist-50 px-6 py-12 text-center">
             <p className="font-display text-[17px] font-semibold text-ink-900">No articles match that search.</p>
             <p className="mx-auto mt-2 max-w-sm text-[13px] text-mist-500">

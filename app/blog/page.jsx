@@ -3,7 +3,6 @@ import BlogExplorer from '@/components/blog/BlogExplorer';
 import CtaBand from '@/components/sections/CtaBand';
 import JsonLd from '@/components/seo/JsonLd';
 import { baseUrl, buildMetadata, breadcrumbSchema } from '@/lib/seo';
-import { posts } from '@/data/blog';
 
 export const metadata = buildMetadata({
   title: 'Insights — Web Development, SEO, Marketing & SaaS',
@@ -26,12 +25,6 @@ export default function BlogPage() {
             '@type': 'Blog',
             name: 'Beltus Insights',
             url: `${baseUrl}/blog`,
-            blogPost: posts.slice(0, 10).map((p) => ({
-              '@type': 'BlogPosting',
-              headline: p.title,
-              datePublished: p.date,
-              url: `${baseUrl}/blog/${p.slug}`,
-            })),
           },
         ]}
       />
