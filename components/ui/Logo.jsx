@@ -4,14 +4,16 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { cn } from '@/lib/utils';
 
-/** Beltus wordmark paired with the orange and white brand mark. */
+const wordmark = 'Beltus Software';
+
+/** Beltus Software wordmark paired with the orange and white brand mark. */
 export default function Logo({ variant = 'dark', href = '/', className = '', showText = true, size = 34, tagline = 'Innovative Today, Transform Tomorrow.' }) {
   const light = variant === 'light';
 
   return (
     <Link
       href={href}
-      aria-label="Beltus — home"
+      aria-label={`${wordmark} — home`}
       className={cn('group inline-flex min-w-0 items-center gap-2.5', className)}
     >
       <span
@@ -28,7 +30,7 @@ export default function Logo({ variant = 'dark', href = '/', className = '', sho
               light ? 'text-white' : 'text-ink-900'
             )}
           >
-            Beltus
+            {wordmark}
           </span>
           <span className="mt-1 break-words text-[8px] font-semibold uppercase leading-snug tracking-[0.08em] text-mist-400">
             {tagline}
