@@ -7,7 +7,7 @@ import JsonLd from '@/components/seo/JsonLd';
 import NewsletterForm from '@/components/forms/NewsletterForm';
 import { postBySlug, getRelatedPosts, formatDate } from '@/data/blog';
 import { blogCategories } from '@/data/blog';
-import MarkdownContent from '@/components/blog/MarkdownContent';
+import BlogArticleContent from '@/components/blog/BlogArticleContent';
 import { buildMetadata, breadcrumbSchema, articleSchema } from '@/lib/seo';
 import { CMS_BLOG_API } from '@/lib/cms-blog';
 
@@ -149,7 +149,7 @@ export default async function ArticlePage({ params }) {
         <div className="container-x">
           <div className="grid gap-10 py-14 lg:grid-cols-[1fr_300px] lg:gap-14">
             <div className="prose-beltus max-w-none">
-              {post.cms ? <MarkdownContent content={post.content} /> : post.body.map((block, i) => {
+              {post.cms ? <BlogArticleContent content={post.content} contentHtml={post.contentHtml} /> : post.body.map((block, i) => {
                 if (block.type === 'h2') return <h2 key={i}>{block.text}</h2>;
                 if (block.type === 'h3') return <h3 key={i}>{block.text}</h3>;
                 if (block.type === 'ul')

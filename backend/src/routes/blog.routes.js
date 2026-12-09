@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { Blog } from '../models/blog.model.js';
+import { sanitizeBlogHtml } from '../config/blog-content.mjs';
 import { deleteCloudinaryAsset } from '../services/cloudinary.service.js';
 import { HttpError } from '../utils/http-error.js';
 
@@ -13,9 +14,10 @@ const imageSchema = z.object({
 const blogSchema = z.object({
   title: z.string().trim().min(3).max(180),
   slug: z.string().trim().toLowerCase().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(180),
-  excerpt: z.string().trim().min(10).max(600),
+  excerpt: z.string().trim().max(600),
   featuredImage: imageSchema.nullable().optional().default(null),
-  content: z.string().trim().min(20).max(150000),
+  content: z.string().trim().max(150000),
+  contentHtml: z.string().max(150000).transform(sanitizeBlogHtml).pipe(z.string().max(150000)).nullable().optional(),
   contentImages: z.array(imageSchema).max(20).default([]),
   category: z.string().trim().min(1).max(80),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
@@ -27,6 +29,7 @@ const blogSchema = z.object({
 });
 const statusSchema = z.object({ status: z.enum(['draft', 'published']) });
 const adminOnly = [authenticate, requirePermission('system.manage')];
+const revisionLimit = 8;
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -34,6 +37,30 @@ function escapeRegex(value) {
 
 function getAssetIds(blog) {
   return [blog?.featuredImage?.publicId, ...(blog?.contentImages || []).map((image) => image.publicId)].filter(Boolean);
+}
+
+function retainedAssets(blog) {
+  return [...getAssetIds(blog), ...(blog.revisions || []).flatMap(({ snapshot }) => getAssetIds(snapshot))];
+}
+
+function requirePublishable(blog) {
+  if (blog.status !== 'published') return;
+  if (blog.excerpt.trim().length < 10) {
+    throw new HttpError(422, 'BLOG_EXCERPT_REQUIRED', 'Add an excerpt of at least 10 characters before publishing.');
+  }
+  const hasContent = blog.contentHtml != null
+    ? /<img\b/.test(blog.contentHtml) || Boolean(blog.contentHtml.replace(/<[^>]*>|&nbsp;|&#160;/g, '').trim())
+    : Boolean(blog.content.trim());
+  if (!hasContent) throw new HttpError(422, 'BLOG_CONTENT_REQUIRED', 'Write some article content before publishing.');
+}
+
+async function saveBlog(blog) {
+  try {
+    await blog.save();
+  } catch (error) {
+    if (error.name === 'VersionError') throw new HttpError(409, 'BLOG_CHANGED', 'This post was changed elsewhere. Reopen it and recover your unsaved edits.');
+    throw error;
+  }
 }
 
 async function removeUnusedAssets(previousIds, nextIds) {
@@ -68,9 +95,16 @@ router.get('/admin/:id', ...adminOnly, async (request, response) => {
   response.json({ ok: true, data: { blog } });
 });
 
+router.get('/admin/:id/revisions', ...adminOnly, async (request, response) => {
+  const blog = await Blog.findById(request.params.id).select('+revisions').lean();
+  if (!blog) throw new HttpError(404, 'BLOG_NOT_FOUND', 'Blog post was not found.');
+  response.json({ ok: true, data: { revisions: [...(blog.revisions || [])].reverse() } });
+});
+
 router.post('/', ...adminOnly, async (request, response, next) => {
   try {
     const input = blogSchema.parse(request.body);
+    requirePublishable(input);
     const publishedAt = withPublishedDate(input);
     const blog = await Blog.create({ ...input, publishedAt });
     response.status(201).json({ ok: true, data: { blog } });
@@ -83,14 +117,24 @@ router.post('/', ...adminOnly, async (request, response, next) => {
 router.put('/:id', ...adminOnly, async (request, response, next) => {
   try {
     const input = blogSchema.parse(request.body);
-    const blog = await Blog.findById(request.params.id);
+    const blog = await Blog.findById(request.params.id).select('+revisions');
     if (!blog) throw new HttpError(404, 'BLOG_NOT_FOUND', 'Blog post was not found.');
-    const previousAssetIds = getAssetIds(blog);
-    const values = input.toJSON ? input.toJSON() : input;
-    Object.assign(blog, values, { publishedAt: withPublishedDate(input, blog) });
-    await blog.save();
-    await removeUnusedAssets(previousAssetIds, getAssetIds(blog));
-    response.json({ ok: true, data: { blog } });
+    const baseUpdatedAt = z.iso.datetime().optional().parse(request.body?.baseUpdatedAt);
+    if (baseUpdatedAt && baseUpdatedAt !== blog.updatedAt?.toISOString()) {
+      throw new HttpError(409, 'BLOG_CHANGED', 'This post was changed elsewhere. Reopen it and recover your unsaved edits.');
+    }
+    const previousAssetIds = retainedAssets(blog);
+    const previous = blog.toObject();
+    const snapshot = Object.fromEntries(Object.keys(blogSchema.shape).map((key) => [key, previous[key]]));
+    Object.assign(blog, input, { publishedAt: withPublishedDate(input, blog) });
+    requirePublishable(blog);
+    if (blog.isModified()) {
+      blog.revisions = [...(blog.revisions || []), { savedAt: previous.updatedAt || new Date(), snapshot }].slice(-revisionLimit);
+      await saveBlog(blog);
+      await removeUnusedAssets(previousAssetIds, retainedAssets(blog));
+    }
+    const { revisions: _revisions, ...updated } = blog.toObject();
+    response.json({ ok: true, data: { blog: updated } });
   } catch (error) {
     if (error?.code === 11000) return next(new HttpError(409, 'BLOG_SLUG_EXISTS', 'That blog URL is already in use. Choose a different slug.'));
     next(error);
@@ -102,15 +146,16 @@ router.patch('/:id/status', ...adminOnly, async (request, response) => {
   const blog = await Blog.findById(request.params.id);
   if (!blog) throw new HttpError(404, 'BLOG_NOT_FOUND', 'Blog post was not found.');
   blog.status = status;
+  requirePublishable(blog);
   if (status === 'published' && !blog.publishedAt) blog.publishedAt = new Date();
-  await blog.save();
+  await saveBlog(blog);
   response.json({ ok: true, data: { blog } });
 });
 
 router.delete('/:id', ...adminOnly, async (request, response) => {
-  const blog = await Blog.findById(request.params.id);
+  const blog = await Blog.findById(request.params.id).select('+revisions');
   if (!blog) throw new HttpError(404, 'BLOG_NOT_FOUND', 'Blog post was not found.');
-  const assetIds = getAssetIds(blog);
+  const assetIds = retainedAssets(blog);
   await blog.deleteOne();
   await removeUnusedAssets(assetIds, []);
   response.json({ ok: true, data: { deleted: true } });

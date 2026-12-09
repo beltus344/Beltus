@@ -40,6 +40,10 @@ services:
           initial_sync: true
           path: backend/src/config/website-privacy.mjs
           target: /app/backend/src/config/website-privacy.mjs
+        - action: sync
+          initial_sync: true
+          path: backend/src/config/blog-content.mjs
+          target: /app/backend/src/config/blog-content.mjs
         - action: rebuild
           path: package.json
         - action: rebuild
@@ -64,6 +68,10 @@ services:
           action: sync
           path: public/Offerletter.jpeg
           target: /app/public/Offerletter.jpeg
+        - action: rebuild
+          path: backend/package.json
+        - action: rebuild
+          path: backend/package-lock.json
 
   worker:
     command: ["node", "--import", "./src/config/sentry-init.js", "--watch", "src/jobs/workers/index.js"]
