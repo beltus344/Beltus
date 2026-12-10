@@ -3,11 +3,13 @@
 import { useEffect } from 'react';
 import { captureException } from '@sentry/nextjs';
 import Link from 'next/link';
+import posthog from 'posthog-js';
 import { AlertTriangle, RotateCcw } from 'lucide-react';
 
 export default function GlobalError({ error, reset }) {
   useEffect(() => {
     if (!error?.digest) captureException(error);
+    posthog.captureException(error);
   }, [error]);
 
   return (

@@ -4,6 +4,7 @@ import { createBrevoMailer } from '@/backend/src/config/brevo.mjs';
 import { site } from '@/data/site';
 import { contactConfirmation } from '@/lib/contact-confirmation';
 import { validateContactForm } from '@/lib/validators';
+import { postHogLog } from '@/lib/posthog-logs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -95,6 +96,7 @@ export async function POST(request) {
   const error = `We could not deliver your message just now. Please email ${site.email} or WhatsApp ${site.phoneDisplay}.`;
   if (!mailer) {
     console.error('[contact] Brevo API key or sender email is missing.');
+    postHogLog('ERROR', 'contact mailer is not configured', { route: '/api/contact' });
     return NextResponse.json({ ok: false, error }, { status: 503 });
   }
 
@@ -103,6 +105,7 @@ export async function POST(request) {
   } catch (err) {
     captureException(err, { tags: { source: 'frontend-api', operation: 'contact-delivery' } });
     console.error('[contact] Delivery failed:', err.code || err.name, err.message);
+    postHogLog('ERROR', 'contact enquiry delivery failed', { route: '/api/contact', error_name: err.name });
     return NextResponse.json({ ok: false, error }, { status: 502 });
   }
 
@@ -113,6 +116,7 @@ export async function POST(request) {
     console.error('[contact] Confirmation email failed:', err.code || err.name, err.message);
   }
 
+  postHogLog('INFO', 'contact enquiry delivered', { route: '/api/contact', service: payload.service });
   return NextResponse.json({ ok: true, message: 'Enquiry delivered.' });
 }
 

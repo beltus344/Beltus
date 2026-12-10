@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import Link from 'next/link';
+import posthog from 'posthog-js';
 import { LoaderCircle, Send, X } from 'lucide-react';
 
 const welcome = {
@@ -71,6 +72,7 @@ export default function Chatbot() {
     try {
       const { data } = await axios.post('/api/chat', { messages: next.slice(1).slice(-12) }, { withCredentials: true });
       setMessages((current) => [...current, { role: 'assistant', content: data.reply }]);
+      posthog.capture('chatbot_message_sent', { message_number: next.filter((m) => m.role === 'user').length });
     } catch (requestError) {
       setError(requestError.response?.data?.error || requestError.message || 'The assistant is unavailable. Please try again.');
     } finally {
@@ -84,6 +86,7 @@ export default function Chatbot() {
 
   function openChat() {
     dismissGreeting();
+    if (!open) posthog.capture('chatbot_opened');
     setOpen(true);
   }
 

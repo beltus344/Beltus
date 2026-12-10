@@ -15,6 +15,10 @@
     "backend:db:seed": "npm --prefix backend run db:seed"
   },
   "dependencies": {
+    "@opentelemetry/api-logs": "^0.223.0",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.302.0",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-logs": "^3.1.2",
     "@react-email/components": "^1.0.12",
     "@reduxjs/toolkit": "^2.5.0",
     "@sentry/nextjs": "^11.23.0",
@@ -33,6 +37,8 @@
     "marked": "^18.4.1",
     "next": "^16.4.6",
     "pizzip": "^3.3.0",
+    "posthog-js": "^1.458.3",
+    "posthog-node": "^6.8.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-email": "^6.11.17",

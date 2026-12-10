@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
+import posthog from 'posthog-js';
 import { X } from 'lucide-react';
 import { site, whatsappHref } from '@/data/site';
 import WhatsAppIcon from '@/components/ui/WhatsAppIcon';
@@ -46,6 +47,7 @@ export default function WhatsAppFab() {
                 href={whatsappHref}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => posthog.capture('whatsapp_chat_clicked', { page_path: pathname })}
                 className="mt-3 flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-[13px] font-semibold text-white transition-transform duration-300 hover:-translate-y-0.5"
               >
                 <WhatsAppIcon size={15} /> Start a chat

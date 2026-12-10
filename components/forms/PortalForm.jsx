@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import posthog from 'posthog-js';
 import { ArrowLeft, ArrowRight, BriefcaseBusiness, Building2, LockKeyhole, UserRound } from 'lucide-react';
 import { createPortalSession } from '@/lib/portalAuth';
 import { apiRequest } from '@/lib/api';
@@ -29,11 +30,21 @@ export default function PortalForm() {
 
     setSubmitting(true);
     try {
-      await createPortalSession(identifier, password, loginType);
+      const user = await createPortalSession(identifier, password, loginType);
+      if (user?.id) {
+        posthog.identify(String(user.id), {
+          email: user.email,
+          name: user.name,
+          role: user.role,
+          employee_id: user.employeeId,
+        });
+      }
+      posthog.capture('portal_login_succeeded', { login_type: loginType, role: user?.role });
       setNoticeType('success');
       setNotice('Login successful. Opening your portal…');
       router.push('/portal');
     } catch (error) {
+      posthog.capture('portal_login_failed', { login_type: loginType });
       setNoticeType('error');
       setNotice(error.message || 'Employee ID or password is incorrect. Please try again.');
     } finally {
@@ -50,6 +61,7 @@ export default function PortalForm() {
       const result = await apiRequest('/auth/forgot-password', {
         method: 'POST', body: JSON.stringify({ email }),
       });
+      posthog.capture('password_reset_requested');
       setRecoveryEmail(email);
       setRecoveryStep('sent');
       setRecoveryNotice(result.message || 'If an active account uses that email, a password reset link has been sent.');
