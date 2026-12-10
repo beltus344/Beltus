@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import posthog from 'posthog-js';
 import { ArrowLeft, ArrowRight, LockKeyhole } from 'lucide-react';
 import PasswordInput from '@/components/ui/PasswordInput';
 import { apiRequest } from '@/lib/api';
@@ -31,6 +32,7 @@ export default function ResetPasswordForm({ token = '' }) {
         method: 'POST',
         body: JSON.stringify({ token, password }),
       });
+      posthog.capture('password_reset_completed');
       setComplete(true);
       setNoticeType('success');
       setNotice('Your password has been changed. You can now sign in.');

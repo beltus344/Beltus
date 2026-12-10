@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock3, ExternalLink, Eye, Plus, RefreshCw, RotateCcw, Search, Send, UserRound, X } from 'lucide-react';
+import posthog from 'posthog-js';
 import { apiRequest } from '@/lib/api/client';
 
 const STATUS_OPTIONS = ['Pending Review', 'Assigned', 'In Progress', 'Submitted', 'Revision Requested', 'Completed', 'Declined'];
@@ -115,6 +116,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
     try {
       const { project } = await apiRequest('/projects', { method: 'POST', body: JSON.stringify(payload) });
       savedProject = true;
+      posthog.capture('project_created', { service_type: payload.serviceType, assigned_on_create: Boolean(isAdmin && employeeId), has_client_account: Boolean(payload.clientId) });
       if (isAdmin && employeeId) {
         const assigned = await apiRequest(`/projects/${project._id}/assign`, { method: 'PATCH', body: JSON.stringify({ employeeId }) });
         project.assignedTo = assigned.project.assignedTo;

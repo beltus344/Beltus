@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import posthog from 'posthog-js';
 import Logo from '@/components/ui/Logo';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CalendarDays, GraduationCap, Landmark,
@@ -415,7 +416,7 @@ export default function PortalDashboard() {
     } catch (error) { setEmployeeNotice(error.message || 'Could not remove the profile photo. Try again.'); }
   };
 
-  const logout = async () => { await clearPortalSession().catch(() => {}); router.replace('/login'); };
+  const logout = async () => { await clearPortalSession().catch(() => {}); posthog.reset(); router.replace('/login'); };
   if (!ready) return <div className="crm-loading" role="status">Loading your CRM…</div>;
   if (session?.role === 'client') return <ClientPortal session={session} onLogout={logout} />;
 
@@ -778,6 +779,7 @@ function ClientServices() {
     try {
       const result = await apiRequest(`/quotes/portal/${quote._id}/decision`, { method: 'POST', body: JSON.stringify({ decision: status }) });
       setQuotes((current) => current.map((item) => item._id === quote._id ? result.quote : item));
+      posthog.capture('quote_decision_made', { decision: status.toLowerCase(), invoice_emailed: Boolean(result.invoiceEmailSent) });
       if (status === 'Accepted') {
         setNotice(`Quote accepted. Invoice ${result.quote.invoiceNumber} is ready${result.invoiceEmailSent ? ' and has been emailed to you.' : '.'}`);
         if (result.invoiceEmailMessage) setError(result.invoiceEmailMessage);

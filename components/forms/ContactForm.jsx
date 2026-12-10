@@ -3,6 +3,7 @@
 import { useDispatch, useSelector } from 'react-redux';
 import { useEffect, useRef } from 'react';
 import Link from 'next/link';
+import posthog from 'posthog-js';
 import { AlertCircle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
 import { submitEnquiry, updateField, setErrors } from '@/redux/slices/contactSlice';
 import { validateContactForm } from '@/lib/validators';
@@ -60,7 +61,10 @@ export default function ContactForm({ compact = false, defaultService = '' }) {
         phone: form.phone.trim(),
         message: form.message.trim(),
       })
-    );
+    )
+      .unwrap()
+      .then(() => posthog.capture('contact_enquiry_submitted', { service: form.service, budget: form.budget || null, compact }))
+      .catch(() => {});
   };
 
   if (status === 'succeeded') {

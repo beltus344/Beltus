@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
+import posthog from 'posthog-js';
 import { ArrowRight, Check, Loader2 } from 'lucide-react';
 import { setEmail, subscribeNewsletter } from '@/redux/slices/newsletterSlice';
 import { validateNewsletter } from '@/lib/validators';
@@ -19,7 +20,10 @@ export default function NewsletterForm({ variant = 'dark', compact = false }) {
       return;
     }
     setLocalError(null);
-    dispatch(subscribeNewsletter(email.trim()));
+    dispatch(subscribeNewsletter(email.trim()))
+      .unwrap()
+      .then(() => posthog.capture('newsletter_subscribed', { variant, compact }))
+      .catch(() => {});
   };
 
   const dark = variant === 'dark';

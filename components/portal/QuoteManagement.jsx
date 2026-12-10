@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, CalendarDays, Check, Eye, Mail, Pencil, Plus, Printer, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import posthog from 'posthog-js';
 import { apiRequest } from '@/lib/api/client';
 
 const statuses = ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'];
@@ -171,6 +172,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
         ? await apiRequest(`/quotes/${editingQuote._id}`, { method: 'PATCH', body: JSON.stringify(payload) })
         : await apiRequest('/quotes', { method: 'POST', body: JSON.stringify(payload) });
       setQuotes((current) => editingQuote ? current.map((quote) => quote._id === result.quote._id ? result.quote : quote) : [result.quote, ...current]);
+      if (!editingQuote) posthog.capture('quote_created', { item_count: payload.items.length, discount_value: payload.discountValue, tax_rate: payload.taxRate });
       setShowForm(false); setEditingQuote(null); setNotice(`Quote ${result.quote.quoteNumber} saved.`);
     } catch (saveError) { setError(saveError.message || 'Could not save this quote.'); }
     finally { setSaving(false); }
@@ -193,6 +195,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
     try {
       const result = await apiRequest(`/quotes/${quote._id}/send`, { method: 'POST' });
       setQuotes((current) => current.map((item) => item._id === quote._id ? result.quote : item));
+      posthog.capture('quote_sent', { previous_status: quote.status });
       setNotice(`Quote ${quote.quoteNumber} emailed to ${quote.clientEmail}.`);
     } catch (sendError) { setError(sendError.message || 'Could not send quote email.'); }
   };

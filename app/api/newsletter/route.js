@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { captureException } from '@sentry/nextjs';
 import { validateEmail } from '@/lib/validators';
+import { postHogLog } from '@/lib/posthog-logs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,10 +40,13 @@ export async function POST(request) {
     const result = await response.json();
     if (!response.ok || result?.data?.subscribed !== true) {
       console.error('[newsletter] CRM signup failed:', response.status);
+      postHogLog('WARN', 'newsletter signup rejected by CRM', { route: '/api/newsletter', upstream_status: response.status });
       return NextResponse.json({ ok: false, error: unavailable }, { status: 503 });
     }
+    postHogLog('INFO', 'newsletter signup succeeded', { route: '/api/newsletter' });
     return NextResponse.json({ ok: true, message: 'You are subscribed. Thank you!' });
   } catch (err) {
+    postHogLog('ERROR', 'newsletter signup request to CRM failed', { route: '/api/newsletter', error_name: err.name });
     captureException(err, { tags: { source: 'frontend-api', operation: 'newsletter' } });
     console.error('[newsletter] CRM request failed:', err.name);
     return NextResponse.json({ ok: false, error: unavailable }, { status: 503 });
