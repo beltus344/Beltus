@@ -7,6 +7,7 @@ import { PayrollAudit, PayrollEntry, PayrollItem, PayrollPeriodLock, PayrollSala
 import { HttpError } from '../utils/http-error.js';
 import { calculatePayroll } from './payroll-calculation.js';
 import { payslipPdf } from './payroll-pdf.service.js';
+import { renderPayslipTemplate } from './payslip-template.service.js';
 
 export const payrollRoles = [
   'Super Admin', 'HR', 'Senior Software Developer', 'Marketing', 'Digital Marketing Executive',
@@ -92,11 +93,13 @@ export async function salaryAt(employee, date, session) {
 }
 
 export async function issuePayslip(input, actor, session) {
-  const { employee, period, structure, bonus, payment } = input;
+  const { employee, period, structure, bonus, payment, payslip } = input;
   const id = payrollId(employee, period);
   await lockPayrollPeriod(employee, period, session);
 
-  const requestHash = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+  const mask = (value) => value && `•••• ${value.slice(-4)}`;
+  const template = payslip && { ...payslip, pan: mask(payslip.pan), bankAccount: mask(payslip.bankAccount) };
+  const requestHash = createHash('sha256').update(JSON.stringify(template ? { ...input, payslip: template } : input)).digest('hex');
   const existing = await PayrollItem.findById(id).session(session);
   if (existing) {
     if (existing.snapshot.issueRequestHash === requestHash) return existing;
@@ -107,20 +110,31 @@ export async function issuePayslip(input, actor, session) {
   if (!person) throw payrollError(404, 'Active employee not found.');
 
   const settings = await PayrollSettings.findById('payroll').session(session).lean();
-  const calculation = calculatePayroll(structure, bonus ? [{ kind: 'bonus', type: 'Bonus', amount: bonus }] : []);
+  const [year, month] = period.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const salary = template ? {
+    ...structure,
+    currency: 'INR',
+    allowances: [{ label: 'Special Allowance', amount: template.specialAllowance }],
+    deductions: [{ label: 'PF - Employee (Ceiling)', amount: template.employeePf }, { label: 'Professional Tax', amount: template.professionalTax }],
+  } : structure;
+  const calculation = calculatePayroll(salary, !template && bonus ? [{ kind: 'bonus', type: 'Bonus', amount: bonus }] : []);
   if (calculation.net < 0) throw payrollError(422, 'Deductions cannot exceed gross salary.');
   const status = payment ? 'Paid' : 'Approved';
   const snapshot = {
     ...person, ...calculation,
     companyDetails: settings?.companyDetails || 'Beltus India Private Limited\n26 Chittaranjan Avenue, Kolkata 700012\nbeltus.in',
     issueRequestHash: requestHash, issuedStatus: status, dueDate: payment?.date || null,
+    ...(template && { designation: template.designation, payslipTemplate: 'beltus-png-v1' }),
   };
   const item = new PayrollItem({
     _id: id, employee, period, status, snapshot, approvedBy: actor.id,
     ...(payment && { payment: { ...payment, method: structure.method, recordedBy: actor.id } }),
     delivery: { status: 'Pending', attempt: 1, updatedAt: new Date() },
   });
-  item.pdf = await payslipPdf(item, snapshot.companyDetails);
+  item.pdf = template ? await renderPayslipTemplate(item, {
+    ...template, daysInMonth, slipNumber: template.slipNumber || `PS-${year}${String(month).padStart(2, '0')}-${person.employeeId}`,
+  }) : await payslipPdf(item, snapshot.companyDetails);
   await item.save({ session });
   await audit(actor, 'payslip.issued', id, null, { period, status, snapshot, payment }, session);
   return item;

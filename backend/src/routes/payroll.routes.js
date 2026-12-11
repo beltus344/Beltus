@@ -31,12 +31,41 @@ router.use(authenticate, (request, _response, next) => {
 }, payrollAccess);
 router.get('/access', (request, response) => success(response, request.payroll));
 router.get('/employees', permit('read', 'salary', 'prepare', 'approve', 'pay', 'report', 'email'), async (_request, response) => success(response, await employeeDirectory()));
+const days = z.number().min(0).max(366).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, 'Enter up to two decimal places.');
+const leaveDays = z.object({ opening: days, availed: days, balance: days });
+const optionalText = (max) => z.string().trim().max(max).default('');
+const templatePayslip = z.object({
+  slipNumber: optionalText(48),
+  designation: z.string().trim().min(1).max(100),
+  pfNumber: optionalText(40),
+  uan: optionalText(20),
+  esicNumber: optionalText(24),
+  pan: z.string().trim().regex(/^(?:[A-Z]{5}[0-9]{4}[A-Z])?$/i, 'Enter a valid PAN.').transform((value) => value.toUpperCase()).default(''),
+  bankName: optionalText(60),
+  bankAccount: z.string().trim().regex(/^(?:[0-9]{4,30})?$/, 'Enter the account number using digits only.').default(''),
+  daysPaid: days,
+  arrearsDaysPaid: days,
+  leave: z.object({ sick: leaveDays, casual: leaveDays, lossOfPay: leaveDays }),
+  specialAllowance: money,
+  employeePf: money,
+  professionalTax: money,
+});
 const issueInput = z.object({
   employee: objectId,
   period,
   structure: salaryStructure,
   bonus: money.default(0),
+  payslip: templatePayslip.optional(),
   payment: z.object({ date, reference: z.string().trim().max(100).optional() }).optional(),
+}).superRefine(({ payslip, period, structure }, context) => {
+  if (!payslip) return;
+  const [year, month] = period.split('-').map(Number);
+  if (payslip.daysPaid > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
+    context.addIssue({ code: 'custom', path: ['payslip', 'daysPaid'], message: 'Days paid cannot exceed the days in the payroll month.' });
+  }
+  if (structure.currency !== 'INR') {
+    context.addIssue({ code: 'custom', path: ['structure', 'currency'], message: 'The Beltus payslip template uses Indian rupees.' });
+  }
 });
 const deliverySummary = (item) => ({
   id: item.id, period: item.period, status: item.status, name: item.snapshot.name,
@@ -161,7 +190,7 @@ router.post('/items/:id/retry-email', permit('email'), async (request, response)
 async function sendPayslip(request, response, employee) {
   const item = await PayrollItem.findOne({ _id: itemId.parse(request.params.id), status: { $in: finalized }, ...(employee && { employee }) }).select('+pdf');
   if (!item?.pdf) throw payrollError(404, 'Payslip not found.');
-  const pdf = item.status === 'Approved' || item.snapshot.issuedStatus === item.status
+  const pdf = item.snapshot.payslipTemplate || item.status === 'Approved' || item.snapshot.issuedStatus === item.status
     ? item.pdf : await payslipPdf(item, item.snapshot.companyDetails);
   response.type('pdf').set('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="Beltus-Payslip-${item.period}.pdf"`).send(pdf);
 }

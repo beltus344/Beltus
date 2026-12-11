@@ -243,6 +243,47 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     assert.equal((await expect(admin, `/payslips/${issued.id}`)).emailStatus, 'Sent');
     assert.equal(await PayrollAudit.countDocuments({ action: 'payslip.issued' }), 1);
 
+    const templateIssue = {
+      employee: employee.id, period: '2026-04',
+      structure: { basic: 100000, currency: 'INR', allowances: [], deductions: [], method: 'Bank transfer' },
+      payslip: {
+        designation: 'Software Developer', slipNumber: 'SLIP-TEST-001', pfNumber: 'PF-TEST', uan: '9876543210',
+        esicNumber: '123456', pan: 'ABCDE1234F', bankName: 'Example Bank', bankAccount: '100002000003',
+        daysPaid: 29.5, arrearsDaysPaid: 1,
+        leave: { sick: { opening: 6, availed: 0.5, balance: 5.5 }, casual: { opening: 6, availed: 0, balance: 6 },
+          lossOfPay: { opening: 0, availed: 0.5, balance: 0 } },
+        specialAllowance: 20000, employeePf: 10000, professionalTax: 2000,
+      },
+    };
+    await expect(admin, '/payslips', 'POST', { ...templateIssue, payslip: { ...templateIssue.payslip, daysPaid: 31 } }, 422);
+    const branded = await expect(admin, '/payslips', 'POST', templateIssue);
+    assert.equal(branded.status, 'Approved');
+    const issuedRecord = (await expect(employee, '/me')).items.find((record) => record._id === branded.id);
+    assert.equal(issuedRecord.snapshot.payslipTemplate, 'beltus-png-v1');
+    assert.equal(issuedRecord.snapshot.payable, 108000);
+    assert.equal(issuedRecord.snapshot.currency, 'INR');
+    assert.equal(issuedRecord.snapshot.designation, 'Software Developer');
+    assert.doesNotMatch(JSON.stringify(issuedRecord), /ABCDE1234F|100002000003/);
+    assert.equal((await request(other, `/me/${branded.id}/payslip`)).status, 404);
+    const brandedDownload = await request(employee, `/me/${branded.id}/payslip?download=1`);
+    assert.equal(brandedDownload.status, 200);
+    const brandedPdf = Buffer.from(await brandedDownload.arrayBuffer());
+    assert.match(brandedPdf.toString('latin1'), /\/Subtype \/Image/);
+    assert.equal([...brandedPdf.toString('latin1').matchAll(/\/Type \/Page\b/g)].length, 1);
+    const brandedEmail = createEmailProcessor({ sendEmail: async (message) => {
+      assert.equal(message.to, employee.email);
+      assert.deepEqual(message.attachments[0].content, brandedPdf);
+    } });
+    assert.deepEqual(await brandedEmail({ data: {
+      template: 'payroll-payslip', payrollId: branded.id, idempotencyKey: 'template-issue-1', attempt: 1,
+    } }), { delivered: true });
+    await expect(admin, `/items/${branded.id}/action`, 'POST', {
+      action: 'pay', date: '2026-04-30', method: 'Bank transfer', reference: 'TEST-COMPLETE',
+    });
+    const paidDownload = await request(employee, `/me/${branded.id}/payslip`);
+    assert.deepEqual(Buffer.from(await paidDownload.arrayBuffer()), brandedPdf);
+
+
 
   } finally {
     globalThis.fetch = networkFetch;

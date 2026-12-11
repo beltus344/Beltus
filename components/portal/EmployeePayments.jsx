@@ -1,15 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api/client';
 import styles from './EmployeePayments.module.css';
 
-const currencies = Intl.supportedValuesOf('currency');
-const allowances = [
-  ['housing', 'House rent allowance'], ['medical', 'Medical allowance'],
-  ['transport', 'Transport allowance'], ['otherAllowance', 'Other allowances'],
+const payslipCurrency = 'INR';
+const leaveTypes = [
+  ['sick', 'Sick leave (SL)'], ['casual', 'Casual leave (CL)'], ['lossOfPay', 'Loss of pay (LOP)'],
 ];
-const deductions = [['tax', 'Tax deduction'], ['otherDeduction', 'Other deductions']];
+const leaveFields = [['opening', 'Entitled / Opening'], ['availed', 'Availed'], ['balance', 'Balance']];
 const statusLabel = (status) => status === 'Approved' ? 'Pending payment' : status;
 const utcDate = () => new Date().toISOString().slice(0, 10);
 
@@ -102,64 +101,124 @@ function PdfLinks({ path, period, action }) {
   </div>;
 }
 
-function salaryInput(form) {
-  const currency = form.get('currency');
-  const amount = (name) => readAmount(form.get(name), currency);
-  const lines = (fields) => fields.map(([name, label]) => ({ label, amount: amount(name) })).filter((line) => line.amount > 0);
-  return { basic: amount('basic'), currency, allowances: lines(allowances), deductions: lines(deductions), method: form.get('method').trim() };
+function payslipAmounts(form) {
+  const amount = (name) => readAmount(form.get(name), payslipCurrency);
+  return {
+    basic: amount('basic'), specialAllowance: amount('specialAllowance'),
+    employeePf: amount('employeePf'), professionalTax: amount('professionalTax'),
+  };
+}
+
+function DayInput({ name, max = 366, required = false }) {
+  return <input name={name} type="number" step="0.01" min="0" max={max} inputMode="decimal" placeholder="0" required={required} />;
 }
 
 function SalaryForm({ people, action, onIssue }) {
+  const [employeeId, setEmployeeId] = useState('');
+  const [period, setPeriod] = useState(() => utcDate().slice(0, 7));
   const [paid, setPaid] = useState(false);
   const [totals, setTotals] = useState(null);
+  const person = people.find(({ id }) => id === employeeId);
+  const [year, month] = period.split('-').map(Number);
+  const daysInMonth = year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : null;
   const updatePreview = (event) => {
-    const form = new FormData(event.currentTarget);
-    if (!form.get('currency')) return setTotals(null);
     try {
-      const salary = salaryInput(form);
-      const gross = salary.basic + salary.allowances.reduce((sum, line) => sum + line.amount, 0) + readAmount(form.get('bonus'), salary.currency);
-      const deducted = salary.deductions.reduce((sum, line) => sum + line.amount, 0);
-      setTotals({ gross, deducted, net: gross - deducted, currency: salary.currency });
+      const amounts = payslipAmounts(new FormData(event.currentTarget));
+      const gross = amounts.basic + amounts.specialAllowance;
+      const deducted = amounts.employeePf + amounts.professionalTax;
+      setTotals({ gross, deducted, net: gross - deducted });
     } catch {
       setTotals(null);
     }
   };
   const submit = (event) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    action.run(() => api('/payslips', { method: 'POST', body: {
-      employee: form.get('employee'), period: form.get('period'), structure: salaryInput(form), bonus: readAmount(form.get('bonus'), form.get('currency')),
-      ...(paid && { payment: { date: form.get('paymentDate'), reference: form.get('reference') } }),
-    } }), onIssue);
+    const element = event.currentTarget;
+    const form = new FormData(element);
+    action.run(() => {
+      const get = (name) => String(form.get(name) || '').trim();
+      const { basic, ...components } = payslipAmounts(form);
+      const identity = Object.fromEntries(['slipNumber', 'designation', 'pfNumber', 'uan', 'esicNumber', 'pan', 'bankName', 'bankAccount'].map((field) => [field, get(field)]));
+      const leave = Object.fromEntries(leaveTypes.map(([key]) => [
+        key, Object.fromEntries(leaveFields.map(([field]) => [field, Number(get(`${key}-${field}`))])),
+      ]));
+      return api('/payslips', { method: 'POST', body: {
+        employee: employeeId, period,
+        structure: { basic, currency: payslipCurrency, allowances: [], deductions: [], method: get('method') },
+        payslip: { ...identity, ...components, leave, daysPaid: Number(get('daysPaid')), arrearsDaysPaid: Number(get('arrearsDaysPaid')) },
+        ...(paid && { payment: { date: get('paymentDate'), reference: get('reference') } }),
+      } });
+    }, (issued) => {
+      element.reset();
+      setEmployeeId('');
+      setPaid(false);
+      setTotals(null);
+      onIssue(issued);
+    });
   };
+
   return <form className={styles.form} onSubmit={submit} onChange={updatePreview}>
-    <Field label="Employee"><select name="employee" required>
+    <Field label="Employee"><select name="employee" value={employeeId} onChange={(event) => {
+      setEmployeeId(event.target.value);
+      setPaid(false);
+      setTotals(null);
+    }} required>
       <option value="">Select by employee name or ID</option>
       {people.map(({ id, name, employeeId }) => <option key={id} value={id}>{employeeId} · {name}</option>)}
     </select></Field>
-    <Field label="Salary month"><input type="month" name="period" defaultValue={utcDate().slice(0, 7)} pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" required /></Field>
-    <Field label="Currency"><select name="currency" defaultValue="" required>
-      <option value="">Select currency</option>
-      {currencies.map((currency) => <option key={currency}>{currency}</option>)}
-    </select></Field>
-    <Field name="basic" label="Basic salary" required />
-    <details className={styles.wide}>
-      <summary>Allowances, bonus and deductions</summary>
-      <div className={styles.form}>
-        {allowances.map(([name, label]) => <Field key={name} name={name} label={label} />)}
-        <Field name="bonus" label="Bonus" />
-        {deductions.map(([name, label]) => <Field key={name} name={name} label={label} />)}
-      </div>
-    </details>
-    <Field label="Payment method"><input name="method" placeholder="e.g. Bank transfer" maxLength={80} required /></Field>
-    <label className={styles.check}><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} /><span>Payment has already been made</span></label>
-    {paid && <>
-      <Field label="Actual payment date"><input name="paymentDate" type="date" max={utcDate()} defaultValue={utcDate()} required /></Field>
-      <Field label="Payment reference (optional)"><input name="reference" maxLength={100} /></Field>
-    </>}
+    <Field label="Salary month"><input type="month" name="period" value={period} onChange={(event) => setPeriod(event.target.value)}
+      pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" required /></Field>
+
+    <Fragment key={employeeId}>
+      <Field label="Pay slip number"><input name="slipNumber" maxLength={48} placeholder="Leave blank to generate automatically" /></Field>
+      <Field label="Designation"><input name="designation" defaultValue={person?.designation ?? ''} maxLength={100} required /></Field>
+
+      <fieldset className={`${styles.wide} ${styles.group}`}>
+        <legend>Employee and bank details</legend>
+        <p>PAN and bank account numbers appear with only their last four characters visible.</p>
+        <div className={styles.form}>
+          <Field label="PF number"><input name="pfNumber" maxLength={40} /></Field>
+          <Field label="UAN"><input name="uan" inputMode="numeric" maxLength={20} /></Field>
+          <Field label="ESIC number"><input name="esicNumber" inputMode="numeric" maxLength={24} /></Field>
+          <Field label="PAN"><input name="pan" maxLength={10} pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" autoCapitalize="characters" autoComplete="off" /></Field>
+          <Field label="Bank name"><input name="bankName" maxLength={60} /></Field>
+          <Field label="Bank account number"><input name="bankAccount" inputMode="numeric" pattern="[0-9]{4,30}" maxLength={30} autoComplete="off" /></Field>
+        </div>
+      </fieldset>
+
+      <fieldset className={`${styles.wide} ${styles.group}`}>
+        <legend>Attendance and leave</legend>
+        <div className={styles.form}>
+          <Field label="Total days in month"><input name="daysInMonth" value={daysInMonth || ''} readOnly /></Field>
+          <Field label="Days paid"><DayInput name="daysPaid" max={daysInMonth || 31} required /></Field>
+          <Field label="Arrears days paid"><DayInput name="arrearsDaysPaid" /></Field>
+        </div>
+        {leaveTypes.map(([key, label]) => <fieldset className={styles.leave} key={key}>
+          <legend>{label}</legend>
+          {leaveFields.map(([field, title]) => <Field key={field} label={title}><DayInput name={`${key}-${field}`} /></Field>)}
+        </fieldset>)}
+      </fieldset>
+
+      <fieldset className={`${styles.wide} ${styles.group}`}>
+        <legend>Earnings and deductions (INR)</legend>
+        <div className={styles.form}>
+          <Field name="basic" label="Basic salary" required />
+          <Field name="specialAllowance" label="Special allowance" />
+          <Field name="employeePf" label="PF – employee contribution" />
+          <Field name="professionalTax" label="Professional tax" />
+        </div>
+      </fieldset>
+
+      <Field label="Pay mode"><input name="method" placeholder="e.g. Bank transfer" maxLength={80} required /></Field>
+      <label className={styles.check}><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} /><span>Payment has already been made</span></label>
+      {paid && <>
+        <Field label="Actual payment date"><input name="paymentDate" type="date" max={utcDate()} defaultValue={utcDate()} required /></Field>
+        <Field label="Payment reference (optional)"><input name="reference" maxLength={100} /></Field>
+      </>}
+    </Fragment>
     {totals && <dl className={`${styles.totals} ${styles.wide}`}>
-      {[['Gross salary', totals.gross], ['Deductions', totals.deducted], ['Net payable', totals.net]].map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{formatMoney(value, totals.currency)}</dd></div>)}
+      {[['Gross earnings', totals.gross], ['Total deductions', totals.deducted], ['Net pay', totals.net]].map(([label, value]) =>
+        <div key={label}><dt>{label}</dt><dd>{formatMoney(value, payslipCurrency)}</dd></div>)}
     </dl>}
     {totals?.net < 0 && <p className={`${styles.error} ${styles.wide}`} role="alert">Deductions cannot exceed gross salary.</p>}
     <div className={styles.wide}><Button primary type="submit" disabled={action.busy || totals?.net < 0}>{action.busy ? 'Generating…' : 'Generate and send salary slip'}</Button></div>

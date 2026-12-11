@@ -10,7 +10,7 @@ ENV NODE_ENV=production PORT=4000
 COPY --from=dependencies --chown=node:node /app/backend/node_modules ./node_modules
 COPY --chown=node:node backend/package.json ./
 COPY --chown=node:node backend/src ./src
-COPY --chown=node:node public/logo.png public/Offerletter.jpeg /app/public/
+COPY --chown=node:node public/logo.png public/Offerletter.jpeg public/payslip.png /app/public/
 RUN chown node:node /app/backend /app/public
 USER node
 EXPOSE 4000

@@ -69,6 +69,9 @@ services:
           action: sync
           path: public/Offerletter.jpeg
           target: /app/public/Offerletter.jpeg
+        - action: sync
+          path: public/payslip.png
+          target: /app/public/payslip.png
         - action: rebuild
           path: backend/package.json
         - action: rebuild
