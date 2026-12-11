@@ -4,6 +4,8 @@ import { CONSENT_COOKIE, VISITOR_COOKIE, VISITOR_GEO_HEADERS } from '../../../..
 const CRM_API_ORIGIN = (process.env.CRM_API_INTERNAL_URL || 'http://127.0.0.1:4000').replace(/\/$/, '');
 const FORWARDED_RESPONSE_HEADERS = [
   'content-type',
+  'content-disposition',
+  'x-content-type-options',
   'cache-control',
   'x-request-id',
   'ratelimit',
@@ -25,6 +27,10 @@ async function proxyRequest(request, context) {
     const input = request.headers.get(name);
     const value = name === 'cookie' ? input?.split(';').filter((item) => !item.trimStart().startsWith(`${VISITOR_COOKIE}=`)).join(';') : input;
     if (value) headers.set(name, value);
+  }
+
+  if (segments[0] === 'payroll' && request.headers.get('x-beltus-payroll') === '1') {
+    headers.set('x-beltus-payroll', '1');
   }
 
   if (isPublicPrivacy) {
@@ -49,6 +55,7 @@ async function proxyRequest(request, context) {
       body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer(),
       cache: 'no-store',
       redirect: 'manual',
+      ...(website && segments[1] === 'consent' && request.method === 'GET' && { signal: AbortSignal.timeout(4000) }),
     });
     const responseHeaders = new Headers();
     for (const name of FORWARDED_RESPONSE_HEADERS) {

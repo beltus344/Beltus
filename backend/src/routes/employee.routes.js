@@ -2,13 +2,13 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
-import { Counter } from '../models/counter.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
 import { enqueueEmail } from '../jobs/queues/email.queue.js';
 import { logger } from '../config/logger.js';
+import { readEmployeeBirthdays } from '../services/employee-birthday.service.js';
 
 const router = Router();
 const detailsSchema = z.object({
@@ -18,7 +18,7 @@ const detailsSchema = z.object({
   phone: z.string().trim().max(40).optional().default(''),
   dob: z.string().max(20).optional().default(''),
   gender: z.string().max(40).optional().default(''),
-  department: z.string().trim().min(1).max(100),
+  department: z.string().trim().max(100).optional(),
   designation: z.string().trim().min(1).max(100),
   joiningDate: z.string().max(20).optional().default(''),
   employmentType: z.string().max(40).optional().default('Full-time'),
@@ -52,6 +52,10 @@ const detailsSchema = z.object({
   })).max(20).default([]),
   status: z.enum(['Active', 'Inactive']).optional(),
 });
+const createEmployeeSchema = detailsSchema.extend({
+  employeeId: z.string().trim().toUpperCase().min(3).max(32)
+    .refine((id) => !id.includes('@'), 'Employee ID cannot contain an @ sign.'),
+});
 
 function formatEmployee(user, detailsRecord = user.employeeProfile) {
   const details = detailsRecord?.details || detailsRecord;
@@ -65,6 +69,11 @@ function formatEmployee(user, detailsRecord = user.employeeProfile) {
     status: user.isActive ? 'Active' : 'Inactive',
   };
 }
+
+router.get('/birthdays', authenticate, async (request, response) => {
+  const data = await readEmployeeBirthdays(request.user);
+  response.set('Cache-Control', 'private, no-store').json({ ok: true, data });
+});
 
 router.use(authenticate, requirePermission('employees.manage'));
 
@@ -108,7 +117,7 @@ router.get('/:id', async (request, response, next) => {
 
 router.post('/', async (request, response, next) => {
   try {
-    const input = detailsSchema.parse(request.body);
+    const { employeeId, ...input } = createEmployeeSchema.parse(request.body);
     if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 12 characters.');
     const [firstName, ...lastParts] = input.name.split(/\s+/);
     const passwordHash = await bcrypt.hash(input.password, 12);
@@ -117,26 +126,14 @@ router.post('/', async (request, response, next) => {
       { $setOnInsert: { description: 'Standard employee account.', permissions: [], isSystem: true } },
       { upsert: true, new: true },
     ).select('_id').lean();
-    let user;
-    let employeeId;
-    for (let attempt = 0; attempt < 20 && !user; attempt += 1) {
-      const next = await Counter.findOneAndUpdate({ _id: 'employee' }, { $inc: { value: 1 } }, { upsert: true, new: true });
-      employeeId = `EMP-${String(next.value).padStart(4, '0')}`;
-      try {
-        user = await User.create({
-          employeeId,
-          email: input.email,
-          passwordHash,
-          firstName,
-          lastName: lastParts.join(' ') || firstName,
-          roles: [role._id],
-        });
-      } catch (error) {
-        if (error?.code === 11000 && error.keyPattern?.employeeId) continue;
-        throw error;
-      }
-    }
-    if (!user) throw new HttpError(503, 'EMPLOYEE_ID_UNAVAILABLE', 'Could not assign an employee ID. Please try again.');
+    const user = await User.create({
+      employeeId,
+      email: input.email,
+      passwordHash,
+      firstName,
+      lastName: lastParts.join(' ') || firstName,
+      roles: [role._id],
+    });
     const details = Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status'].includes(key)));
     let employeeDetails;
     try {
@@ -148,15 +145,26 @@ router.post('/', async (request, response, next) => {
       await User.deleteOne({ _id: user._id });
       throw error;
     }
+    const userId = String(user._id);
+    let accountEmailQueued = false;
     try {
-      await enqueueEmail({ template: 'employee-offer-letter', userId: String(user._id), idempotencyKey: `employee-offer-letter:${user._id}:1` });
+      await enqueueEmail({ template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
+      accountEmailQueued = true;
+    } catch (error) {
+      logger.warn('Employee account email was not queued', { code: error.code || 'UNKNOWN' });
+    }
+    try {
+      await enqueueEmail({ template: 'employee-offer-letter', userId, idempotencyKey: `employee-offer-letter:${userId}:1` });
     } catch (error) {
       employeeDetails.offerLetterEmail = { status: 'failed', attempt: 1, sentAt: null, lastError: 'Could not queue the offer letter email. Retry from the employee profile.' };
       await employeeDetails.save();
       logger.warn('Employee offer letter was not queued', { code: error.code || 'UNKNOWN' });
     }
-    response.status(201).json({ ok: true, data: { employee: formatEmployee(user, employeeDetails) } });
+    response.status(201).json({ ok: true, data: { employee: formatEmployee(user, employeeDetails), accountEmailQueued } });
   } catch (error) {
+    if (error?.code === 11000 && (error.keyPattern?.employeeId || error.keyValue?.employeeId)) {
+      return next(new HttpError(409, 'EMPLOYEE_ID_EXISTS', 'That employee ID is already in use. Enter a different ID.'));
+    }
     if (error?.code === 11000 && (error.keyPattern?.email || error.keyValue?.email)) {
       return next(new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address. Try signing in as an employee with that email and password, or use a different email address.'));
     }

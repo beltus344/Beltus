@@ -10,6 +10,7 @@ import { RefreshSession } from '../../models/refresh-session.model.js';
 import { User } from '../../models/user.model.js';
 import { publishUserSocketEvent } from '../../services/socket-events.service.js';
 import { closeQueues, getQueue, QUEUE_NAMES } from '../queues/registry.js';
+import { enqueuePendingPayslips } from '../../services/payroll-delivery.service.js';
 import { createEmailProcessor } from '../processors/email.processor.js';
 import { createNotificationProcessor } from '../processors/notification.processor.js';
 import { createReportProcessor } from '../processors/report.processor.js';
@@ -46,10 +47,21 @@ export async function startWorkers() {
   ];
 
   logger.info('BullMQ workers started', { queues: Object.values(QUEUE_NAMES) });
+  let payrollSweep;
+  const sweepPayslips = () => {
+    payrollSweep ??= enqueuePendingPayslips().catch(() => {
+      logger.error('Payroll email queue reconciliation failed.');
+    }).finally(() => { payrollSweep = undefined; });
+  };
+  const payrollTimer = setInterval(sweepPayslips, 30_000);
+  payrollTimer.unref();
+  sweepPayslips();
   let closing;
   async function close() {
     if (closing) return closing;
     closing = (async () => {
+      clearInterval(payrollTimer);
+      await payrollSweep;
       await Promise.allSettled(managed.map(async ({ worker, connection }) => {
         await worker.close();
         await connection.quit();

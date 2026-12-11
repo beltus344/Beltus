@@ -11,7 +11,7 @@ import ScrollProgress from '@/components/layout/ScrollProgress';
 
 export default function SiteChrome({ children }) {
   const pathname = usePathname();
-  const inWorkspace = pathname === '/portal' || pathname.startsWith('/portal/');
+  const inWorkspace = pathname === '/employee-payments' || pathname === '/portal' || pathname.startsWith('/portal/');
 
   useEffect(() => {
     const viewport = window.visualViewport;

@@ -21,6 +21,7 @@ import blogRoutes from './routes/blog.routes.js';
 import packageRoutes from './routes/package.routes.js';
 import quoteRoutes from './routes/quote.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
+import payrollRoutes from './routes/payroll.routes.js';
 import projectRoutes from './routes/project.routes.js';
 import websitePrivacyRoutes from './routes/website-privacy.routes.js';
 
@@ -60,6 +61,7 @@ app.use(`${API_PREFIX}/blogs`, blogRoutes);
 app.use(`${API_PREFIX}/packages`, packageRoutes);
 app.use(`${API_PREFIX}/quotes`, quoteRoutes);
 app.use(`${API_PREFIX}/uploads`, uploadRoutes);
+app.use(`${API_PREFIX}/payroll`, payrollRoutes);
 app.use(`${API_PREFIX}/projects`, projectRoutes);
 app.use(`${API_PREFIX}/website`, websitePrivacyRoutes);
 app.use(notFound);

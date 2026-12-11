@@ -104,6 +104,19 @@ test('email queue validates payloads and email worker sends a welcome message', 
   assert.match(sent.text, /Welcome to Beltuz/);
 });
 
+test('the employee account email is skipped if the account is unavailable', async () => {
+  const processor = createEmailProcessor({
+    findUser: async () => null,
+    sendEmail: async () => assert.fail('An unavailable employee should not receive email.'),
+  });
+  assert.deepEqual(await processor({
+    data: {
+      template: 'employee-account-created',
+      userId: '507f1f77bcf86cd799439011',
+      idempotencyKey: 'employee-account-created:507f1f77bcf86cd799439011',
+    },
+  }), { delivered: false });
+});
 
 test('employee offer-letter worker attaches the original-template PDF and records delivery status', async () => {
   const statuses = [];

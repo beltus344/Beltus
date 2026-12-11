@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { NO_OPTIONAL, OPTIONAL_CATEGORIES, pageBucket } from '@/backend/src/config/website-privacy.mjs';
 import { setPerformanceConsent } from '@/lib/browser-monitoring';
-import { allowedView, consentRequest, sendAllowedView, sendVisitorActivity, sendVisitorView } from '@/lib/website-consent-client.mjs';
+import { allowedView, consentRequest, loadConsent, sendAllowedView, sendVisitorActivity, sendVisitorView } from '@/lib/website-consent-client.mjs';
 
 const ConsentContext = createContext(null);
 const PENDING_CHOICE = 'beltus-cookie-choice-pending';
@@ -54,6 +54,7 @@ export default function CookieConsent({ children }) {
   const [visible, setVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const [preferences, setPreferences] = useState(NO_OPTIONAL);
   const [visitorChoice, setVisitorChoice] = useState(null);
@@ -80,8 +81,9 @@ export default function CookieConsent({ children }) {
     loadRequest.current?.abort();
     const controller = new AbortController();
     loadRequest.current = controller;
+    setLoadFailed(false);
     try {
-      const { data } = await consentRequest('/consent', { signal: controller.signal });
+      const data = await loadConsent({ signal: controller.signal });
       if (controller.signal.aborted) return;
       setConsent(data.consent);
       setVisitorPolicyVersion(data.visitorPolicyVersion || null);
@@ -93,7 +95,9 @@ export default function CookieConsent({ children }) {
     } catch {
       if (!controller.signal.aborted) {
         pause();
-        setError('Cookie settings could not be loaded. You can still choose your preferences.');
+        setVisitorPolicyVersion(null);
+        setLoadFailed(true);
+        setError('Cookie settings are temporarily unavailable. Optional tracking is paused.');
       }
     } finally {
       if (!controller.signal.aborted) setReady(true);
@@ -238,6 +242,7 @@ export default function CookieConsent({ children }) {
         pendingInMemory.current = false;
         if (!markPending(false)) channel.current?.postMessage('saved');
         setConsent(data.consent);
+        setLoadFailed(false);
         if (!data.consent?.analytics) view.current.pathname = null;
         if (!data.consent?.visitorAnalytics) visitorView.current.pathname = null;
         setPaused(false);
@@ -256,6 +261,7 @@ export default function CookieConsent({ children }) {
     }
   }
 
+  const retry = loadFailed && <button type="button" disabled={saving} className="ml-2 font-semibold underline" onClick={() => void load()}>Retry loading</button>;
   const showBanner = ready && !consent && !open && !pathname.startsWith('/portal');
   const hasOptional = consent?.visitorAnalytics || OPTIONAL_CATEGORIES.some((key) => consent?.[key]);
 
@@ -269,7 +275,7 @@ export default function CookieConsent({ children }) {
             Accept All Cookies enables aggregate analytics, performance reporting, marketing and Visitor Analytics. Visitor Analytics uses a random browser ID to measure public page paths, visit times, session length, device category, browser, operating system, referrer category and approximate country where a trusted source is available. Choose Customize Preferences to control each category.{' '}
             <Link href="/privacy-policy" className="font-semibold text-electric-800 underline">Privacy policy</Link>
           </p>
-          {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
+          {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}{retry}</p>}
           <div className="mt-4 grid gap-2 sm:flex sm:flex-wrap">
             <button className={actionClass} type="button" disabled={saving || !visitorPolicyVersion} onClick={() => void save('accepted')}>Accept All Cookies</button>
             <button className={actionClass} type="button" disabled={saving} onClick={() => void save('rejected')}>Reject Optional Cookies</button>
@@ -279,7 +285,7 @@ export default function CookieConsent({ children }) {
       )}
       {!showBanner && !open && error && !pathname.startsWith('/portal') && (
         <p role="alert" className="fixed inset-x-3 bottom-[max(0.75rem,var(--safe-bottom))] z-[90] mx-auto max-w-lg rounded-xl border border-rose-100 bg-white p-4 text-sm text-rose-700">
-          {error} <button type="button" className="font-semibold underline" onClick={openSettings}>Cookie settings</button>
+          {error}{retry} <button type="button" className="font-semibold underline" onClick={openSettings}>Cookie settings</button>
         </p>
       )}
       <dialog
@@ -313,7 +319,7 @@ export default function CookieConsent({ children }) {
             </li>
           ))}
         </ul>
-        {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
+        {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}{retry}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={actionClass} disabled={saving} onClick={() => void save('customized')}>{saving ? 'Saving…' : 'Save preferences'}</button>
           <button type="button" className={actionClass} disabled={saving || !visitorPolicyVersion} onClick={() => void save('accepted')}>Accept All Cookies</button>

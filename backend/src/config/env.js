@@ -68,8 +68,9 @@ if (!parsed.success) {
 const configured = parsed.data;
 const frontendOrigin = new URL(configured.FRONTEND_ORIGIN).origin;
 export const frontendOrigins = [frontendOrigin];
-if (configured.NODE_ENV === 'development' && frontendOrigin === 'http://localhost:3000') {
-  frontendOrigins.push('http://localhost:3100');
+const localFrontendOrigins = ['http://localhost:3000', 'http://localhost:3100', 'http://127.0.0.1:3000', 'http://127.0.0.1:3100'];
+if (configured.NODE_ENV === 'development' && localFrontendOrigins.includes(frontendOrigin)) {
+  frontendOrigins.push(...localFrontendOrigins.filter((origin) => origin !== frontendOrigin));
 }
 
 export const env = {

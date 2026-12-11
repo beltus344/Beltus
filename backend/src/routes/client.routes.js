@@ -72,23 +72,25 @@ router.patch('/me', authenticate, requireClientAccount, async (request, response
   } catch (error) { next(error); }
 });
 
-router.use(authenticate, requirePermission('clients.manage'));
+async function requireClientRegistrationAccess(request, _response, next) {
+  const allowed = await Role.exists({
+    _id: { $in: request.user.roleIds },
+    $or: [{ name: 'Employee' }, { permissions: 'clients.manage' }],
+  });
+  if (!allowed) throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to register client accounts.');
+  next();
+}
 
-router.get('/', async (_request, response) => {
-  const role = await Role.findOne({ name: 'Client' }).select('_id').lean();
-  const users = role ? await User.find({ roles: role._id, deletedAt: null }).sort({ createdAt: -1 }).lean() : [];
-  const clients = await Promise.all(users.map(async (user) => formatClient(user, await getOrCreateClientDetails(user))));
-  response.json({ ok: true, data: { clients } });
-});
+router.use(authenticate);
 
-router.post('/', async (request, response, next) => {
+router.post('/', requireClientRegistrationAccess, async (request, response, next) => {
   try {
     const input = clientSchema.parse(request.body);
     if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set a client password of at least 12 characters.');
     const role = await Role.findOne({ name: 'Client' }).select('_id').lean();
     if (!role) throw new HttpError(503, 'ROLES_NOT_READY', 'Run the database seed command before creating client accounts.');
-    const next = await Counter.findOneAndUpdate({ _id: 'client' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
-    const clientId = `CLI-${String(next.value).padStart(4, '0')}`;
+    const counter = await Counter.findOneAndUpdate({ _id: 'client' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
+    const clientId = `CLI-${String(counter.value).padStart(4, '0')}`;
     const [firstName, ...lastParts] = input.name.split(/\s+/);
     const user = await User.create({
       employeeId: clientId,
@@ -114,6 +116,15 @@ router.post('/', async (request, response, next) => {
     if (error?.code === 11000) return next(new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email or client ID.'));
     next(error);
   }
+});
+
+router.use(requirePermission('clients.manage'));
+
+router.get('/', async (_request, response) => {
+  const role = await Role.findOne({ name: 'Client' }).select('_id').lean();
+  const users = role ? await User.find({ roles: role._id, deletedAt: null }).sort({ createdAt: -1 }).lean() : [];
+  const clients = await Promise.all(users.map(async (user) => formatClient(user, await getOrCreateClientDetails(user))));
+  response.json({ ok: true, data: { clients } });
 });
 
 router.patch('/:id', async (request, response, next) => {

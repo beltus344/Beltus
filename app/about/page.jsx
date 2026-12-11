@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { ArrowRight, Compass, Flag, Rocket, Target } from 'lucide-react';
+import Image from 'next/image';
+import { ArrowRight, ArrowUpRight, Compass, Flag, Rocket, Target } from 'lucide-react';
 import PageHero from '@/components/sections/PageHero';
 import SectionHeading from '@/components/sections/SectionHeading';
 import Reveal from '@/components/animations/Reveal';
@@ -131,6 +132,30 @@ export default function AboutPage() {
                   work.
                 </p>
               </div>
+              <section
+                aria-labelledby="about-ccnp-title"
+                className="mt-8 flex flex-col items-start gap-4 rounded-[26px] border border-electric-500/20 bg-gradient-to-br from-ink-900 to-ink-950 p-5 text-white min-[400px]:flex-row sm:p-6"
+              >
+                <Image
+                  src="/ciscologo.jpg"
+                  alt="Cisco logo"
+                  width={88}
+                  height={88}
+                  className="h-[72px] w-[72px] shrink-0 rounded-2xl object-contain ring-1 ring-white/15 sm:h-[88px] sm:w-[88px]"
+                />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-electric-200">Team credential</p>
+                  <h3 id="about-ccnp-title" className="mt-2 font-display text-xl font-semibold leading-tight">
+                    Cisco Certified Network Professional (CCNP)
+                  </h3>
+                  <a
+                    href="https://www.cisco.com/site/us/en/learn/training-certifications/certifications/professional/index.html"
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-sm text-sm font-semibold text-mist-200 underline underline-offset-4 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-electric-300"
+                  >
+                    About the CCNP credential <ArrowUpRight size={14} aria-hidden="true" />
+                  </a>
+                </div>
+              </section>
             </div>
 
             <Reveal direction="left">

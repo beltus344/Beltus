@@ -5,6 +5,7 @@ import { User } from '../../models/user.model.js';
 import { PasswordResetToken } from '../../models/password-reset-token.model.js';
 import { EmployeeDetails } from '../../models/employee-details.model.js';
 import { generateOfferLetterPdf } from '../../services/offer-letter.service.js';
+import { deliverPayrollPayslip } from '../../services/payroll-delivery.service.js';
 import { emailJobSchema } from '../queues/email.queue.js';
 
 function requiredMailer() {
@@ -20,6 +21,25 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
 }, updateOfferLetterStatus = (userId, status) => EmployeeDetails.updateOne({ userId }, { $set: Object.fromEntries(Object.entries(status).map(([key, value]) => [`offerLetterEmail.${key}`, value])) }) } = {}) {
   return async function processEmail(job) {
     const data = emailJobSchema.parse(job.data);
+    if (data.template === 'payroll-payslip') return deliverPayrollPayslip(data, sendEmail);
+    if (data.template === 'employee-account-created') {
+      const user = await findUser(data.userId);
+      if (!user) return { delivered: false };
+
+      const loginUrl = new URL('/login', env.FRONTEND_ORIGIN);
+      await sendEmail({
+        to: user.email,
+        subject: 'Your Beltus Software employee account is ready',
+        text: [
+          `Hello ${user.firstName},`,
+          'Your Beltus Software employee account has been created successfully.',
+          `Employee ID: ${user.employeeId}`,
+          `To sign in, open ${loginUrl} and select Employee. Use your employee ID or work email and the initial password shared by your administrator.`,
+          'Beltus Software',
+        ].join('\n\n'),
+      });
+      return { delivered: true };
+    }
     if (data.template === 'employee-offer-letter') {
       const record = await findEmployee(data.userId);
       if (!record) {

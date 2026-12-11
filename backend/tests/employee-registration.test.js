@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import test from 'node:test';
+
+const mongoUri = process.env.EMPLOYEE_TEST_MONGO_URI;
+const redisUrl = process.env.EMPLOYEE_TEST_REDIS_URL;
+if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
+  throw new Error('Use a disposable loopback MongoDB server for this test.');
+}
+if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) {
+  throw new Error('Use a disposable loopback Redis server for this test.');
+}
+
+test('employee registration uses a unique manual ID for the profile and sign-in', { skip: !mongoUri }, async () => {
+  Object.assign(process.env, {
+    NODE_ENV: 'test',
+    MONGODB_URI: mongoUri,
+    JWT_ACCESS_SECRET: 'employee-test-access-secret-with-more-than-32-characters',
+    JWT_REFRESH_SECRET: 'employee-test-refresh-secret-with-more-than-32-characters',
+    FRONTEND_ORIGIN: 'https://beltus.in',
+    REDIS_URL: redisUrl || '',
+  });
+  const { default: mongoose } = await import('mongoose');
+  const { default: jwt } = await import('jsonwebtoken');
+  const { app } = await import('../src/app.js');
+  const { User } = await import('../src/models/user.model.js');
+  const { Role } = await import('../src/models/role.model.js');
+  const { EmployeeDetails } = await import('../src/models/employee-details.model.js');
+  const { Counter } = await import('../src/models/counter.model.js');
+  const { closeQueues, getQueue, QUEUE_NAMES } = await import('../src/jobs/queues/registry.js');
+  const { idempotentJobOptions } = await import('../src/jobs/queues/job-options.js');
+  const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
+  await mongoose.connect(mongoUri, { dbName: `employee_registration_test_${randomUUID().replaceAll('-', '')}` });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    await Promise.all([User.init(), Role.init(), EmployeeDetails.init()]);
+    const role = await Role.create({ name: 'Super Admin', permissions: ['employees.manage'] });
+    const admin = await User.create({
+      employeeId: 'ADMIN-TEST', email: 'admin@example.invalid', passwordHash: 'test',
+      firstName: 'Test', lastName: 'Admin', roles: [role._id],
+    });
+    const token = jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
+      subject: String(admin._id), issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
+    });
+    const root = `http://127.0.0.1:${server.address().port}/api/v1`;
+    const request = (path, method, body, authenticated = true) => fetch(root + path, {
+      method,
+      headers: {
+        'content-type': 'application/json',
+        ...(authenticated && { authorization: `Bearer ${token}` }),
+      },
+      body: JSON.stringify(body),
+    });
+    const input = {
+      name: 'Test Employee',
+      email: 'employee@example.invalid',
+      password: 'test-initial-password',
+      designation: 'Full Stack Web Developer',
+    };
+
+    assert.equal((await request('/employees', 'POST', { ...input, employeeId: 'EMP-2026' }, false)).status, 401);
+    assert.equal((await request('/employees', 'POST', input)).status, 422);
+    const created = await request('/employees', 'POST', { ...input, employeeId: '  emp-2026  ' });
+    assert.equal(created.status, 201);
+    const { employee, accountEmailQueued } = (await created.json()).data;
+    assert.equal(accountEmailQueued, Boolean(redisUrl));
+    assert.equal(employee.employeeId, 'EMP-2026');
+    assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'EMP-2026');
+    assert.equal(await Counter.countDocuments({ _id: 'employee' }), 0);
+
+    const duplicate = await request('/employees', 'POST', { ...input, employeeId: 'emp-2026', email: 'other@example.invalid' });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).error.code, 'EMPLOYEE_ID_EXISTS');
+
+    if (redisUrl) {
+      const queue = getQueue(QUEUE_NAMES.email);
+      const { jobId } = idempotentJobOptions('email', `employee-account-created:${employee.id}`);
+      const job = await queue.getJob(jobId);
+      assert.deepEqual(job.data, {
+        template: 'employee-account-created',
+        userId: employee.id,
+        idempotencyKey: `employee-account-created:${employee.id}`,
+      });
+      assert.deepEqual((await queue.getJobs(['waiting'])).map(({ name }) => name).sort(), [
+        'employee-account-created', 'employee-offer-letter',
+      ]);
+      const messages = [];
+      const processEmail = createEmailProcessor({ sendEmail: async (message) => { messages.push(message); } });
+      assert.deepEqual(await processEmail(job), { delivered: true });
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].to, input.email);
+      assert.match(messages[0].text, /Employee ID: EMP-2026/);
+      assert.match(messages[0].text, /https:\/\/beltus\.in\/login/);
+      assert.ok(!messages[0].text.includes(input.password));
+    }
+
+    const login = await request('/auth/login', 'POST', { identifier: 'emp-2026', password: input.password, loginType: 'employee' }, false);
+    assert.equal(login.status, 200);
+    assert.equal((await login.json()).data.user.employeeId, 'EMP-2026');
+
+    const path = `/employees/${employee.id}`;
+    assert.equal((await request(path, 'PATCH', { department: 'Information Technology' })).status, 200);
+    const unrelatedUpdate = await request(path, 'PATCH', { phone: '+91 00000 00000' });
+    assert.equal((await unrelatedUpdate.json()).data.employee.department, 'Information Technology');
+    const cleared = await request(path, 'PATCH', { department: '' });
+    assert.equal((await cleared.json()).data.employee.department, '');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await closeQueues();
+    await mongoose.disconnect();
+  }
+});

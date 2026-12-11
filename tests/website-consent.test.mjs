@@ -2,7 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { pageBucket, aggregateStatsEnabled, DEFAULT_POLICY_VERSION } from '../backend/src/config/website-privacy.mjs';
-import { allowedView, sendAllowedView, sendVisitorActivity, sendVisitorView } from '../lib/website-consent-client.mjs';
+import { allowedView, loadConsent, sendAllowedView, sendVisitorActivity, sendVisitorView } from '../lib/website-consent-client.mjs';
+
+test('cookie preferences recover from a transient API failure via a read-only retry', async (t) => {
+  const data = { consent: null, policyVersion: DEFAULT_POLICY_VERSION, visitorPolicyVersion: 'test-policy' };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true, data }));
+  fetch.mock.mockImplementationOnce(async () => Response.json({ ok: false }, { status: 503 }));
+  assert.deepEqual(await loadConsent(), data);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.ok(fetch.mock.calls.every(({ arguments: [, options] }) => options.method === 'GET' && options.cache === 'no-store'));
+});
+
+test('cookie preferences fail closed on an invalid response and preserve aborts', async (t) => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ ok: true, data: { consent: { analytics: true }, policyVersion: DEFAULT_POLICY_VERSION } }));
+  await assert.rejects(loadConsent(), /response was invalid/);
+  assert.equal(fetch.mock.callCount(), 2);
+  fetch.mock.mockImplementationOnce(async () => {
+    controller.abort();
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects(loadConsent({ signal: controller.signal }), /unavailable/);
+  assert.equal(fetch.mock.callCount(), 3);
+});
 
 test('no optional page view is built before consent, after rejection, or after withdrawal', () => {
   const view = (consent) => allowedView(consent, '/', '', 'https://beltus.invalid', randomUUID());
