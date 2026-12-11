@@ -551,7 +551,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           {section === 'overview' && session?.role === 'admin' && <>
             <div className="crm-page-heading crm-overview-heading">
               <div className="crm-eyebrow">YOUR BUSINESS AT A GLANCE</div>
-              <h1>Good day, {data.settings.displayName.split(/\s+/)[0]} <span>✦</span></h1>
+              <h1>Good day, {data.settings.displayName.split(/\s+/)[0]}</h1>
               <button className="crm-primary-button" onClick={() => setShowAdd(true)} type="button"><Plus size={17} /> Add contact</button>
               <p>Here’s what’s happening with your customers and sales.</p>
             </div>
