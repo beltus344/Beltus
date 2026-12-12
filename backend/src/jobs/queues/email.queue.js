@@ -9,6 +9,8 @@ const common = z.object({
 });
 
 export const emailJobSchema = z.discriminatedUnion('template', [
+  z.object({ template: z.literal('client-quote'), quoteId: z.string().regex(/^[a-f0-9]{24}$/), attempt: z.number().int().positive(), idempotencyKey: z.string().max(120) }),
+  z.object({ template: z.literal('client-invitation'), userId: z.string().regex(/^[a-f0-9]{24}$/), attempt: z.number().int().positive(), idempotencyKey: z.string().max(120) }),
   z.object({ template: z.literal('payroll-payslip'), payrollId: z.string().regex(/^[a-f0-9]{64}$/), attempt: z.number().int().positive(), idempotencyKey: z.string().max(120) }),
   common.extend({ template: z.literal('welcome'), organizationName: z.string().trim().max(120).optional() }),
   common.extend({ template: z.literal('employee-onboarding'), organizationName: z.string().trim().max(120).optional() }),

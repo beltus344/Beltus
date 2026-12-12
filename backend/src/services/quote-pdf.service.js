@@ -44,17 +44,19 @@ export function generateQuotePdf(quote) {
       y += 25;
 
       const detailWidth = (contentWidth - 16) / 2;
-      doc.roundedRect(left, y, detailWidth, 88, 6).fill('#faf7f4');
-      doc.roundedRect(left + detailWidth + 16, y, detailWidth, 88, 6).fill('#faf7f4');
+      const detailHeight = quote.clientCode ? 103 : 88;
+      doc.roundedRect(left, y, detailWidth, detailHeight, 6).fill('#faf7f4');
+      doc.roundedRect(left + detailWidth + 16, y, detailWidth, detailHeight, 6).fill('#faf7f4');
       doc.fillColor('#9a9189').font('Helvetica-Bold').fontSize(8).text('PREPARED FOR', left + 12, y + 11);
       doc.fillColor('#35322f').font('Helvetica-Bold').fontSize(11).text(quote.clientName, left + 12, y + 27, { width: detailWidth - 24 });
       if (quote.clientCompany) doc.fillColor('#5e5953').font('Helvetica').fontSize(9).text(quote.clientCompany, left + 12, y + 44, { width: detailWidth - 24 });
       doc.fillColor('#6f6a64').font('Helvetica').fontSize(9).text(quote.clientEmail, left + 12, y + (quote.clientCompany ? 60 : 46), { width: detailWidth - 24 });
+      if (quote.clientCode) doc.text(`Client ID: ${quote.clientCode}`, left + 12, Math.max(doc.y + 3, y + 74), { width: detailWidth - 24 });
       doc.fillColor('#9a9189').font('Helvetica-Bold').fontSize(8).text(isInvoice ? 'INVOICE DATES' : 'QUOTE DATES', left + detailWidth + 28, y + 11);
       doc.fillColor('#5c5751').font('Helvetica').fontSize(9).text(`${isInvoice ? 'Issued' : 'Created'}: ${dateLabel(isInvoice ? quote.issuedAt || quote.acceptedAt || quote.createdDate : quote.createdDate)}`, left + detailWidth + 28, y + 29);
       doc.text(isInvoice ? `Accepted: ${dateLabel(quote.acceptedAt || quote.issuedAt || quote.createdDate)}` : `Valid until: ${dateLabel(quote.validUntil)}`, left + detailWidth + 28, y + 46);
       doc.text(`Currency: Indian Rupee (INR)`, left + detailWidth + 28, y + 63);
-      y += 105;
+      y += detailHeight + 17;
 
       if (quote.description) {
         doc.fillColor('#373430').font('Helvetica').fontSize(9).text(quote.description, left, y, { width: contentWidth, lineGap: 2 });

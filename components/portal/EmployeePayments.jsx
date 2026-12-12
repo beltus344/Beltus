@@ -171,10 +171,10 @@ function SalaryForm({ people, action, onIssue }) {
 
     <Fragment key={employeeId}>
       <Field label="Pay slip number"><input name="slipNumber" maxLength={48} placeholder="Leave blank to generate automatically" /></Field>
-      <Field label="Designation"><input name="designation" defaultValue={person?.designation ?? ''} maxLength={100} required /></Field>
+      <Field label="Designation (optional)"><input name="designation" defaultValue={person?.designation ?? ''} maxLength={100} /></Field>
 
       <fieldset className={`${styles.wide} ${styles.group}`}>
-        <legend>Employee and bank details</legend>
+        <legend>Employee and bank details (optional)</legend>
         <p>PAN and bank account numbers appear with only their last four characters visible.</p>
         <div className={styles.form}>
           <Field label="PF number"><input name="pfNumber" maxLength={40} /></Field>

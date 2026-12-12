@@ -34,7 +34,7 @@ export function renderPayslipTemplate({ period, snapshot }, details) {
     text(`PAYSLIP FOR THE MONTH OF ${month}-${period.slice(0, 4)}`, 179, 226, { width: 506, size: 22, align: 'center', bold: true });
 
     const left = [details.slipNumber, snapshot.employeeId, details.pfNumber, details.uan, details.esicNumber, details.pan];
-    const right = [snapshot.name, details.designation, snapshot.method, details.bankName, details.bankAccount];
+    const right = [snapshot.name, snapshot.designation, snapshot.method, details.bankName, details.bankAccount];
     left.forEach((value, index) => text(value, 151, 293 + index * 19.2, { width: 268 }));
     right.forEach((value, index) => text(value, 583, 293 + index * 19.2, { width: 244 }));
     text(details.daysInMonth, 213, 451, { width: 49 });

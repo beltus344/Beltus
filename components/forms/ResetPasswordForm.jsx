@@ -14,6 +14,16 @@ export default function ResetPasswordForm({ token = '' }) {
   const [submitting, setSubmitting] = useState(false);
   const [complete, setComplete] = useState(false);
 
+  const generatePassword = (event) => {
+    const fields = event.currentTarget.form.elements;
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(24));
+    const password = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    fields.namedItem('password').value = password;
+    fields.namedItem('confirmPassword').value = password;
+    setNoticeType('success');
+    setNotice('Password generated. Use Show password to view it and save it in your password manager before continuing.');
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -49,7 +59,7 @@ export default function ResetPasswordForm({ token = '' }) {
         {complete ? 'Password updated' : 'Choose a new password'}
       </h1>
       <p className="mt-2 text-[14px] leading-relaxed text-mist-500">
-        {complete ? 'Your account is secured with your new password.' : 'Reset links expire after 15 minutes and can only be used once.'}
+        {complete ? 'Your account is secured with your new password.' : 'This link can be used once before it expires.'}
       </p>
 
       {!complete && token && <form className="mt-7 space-y-5" onSubmit={handleSubmit}>
@@ -65,6 +75,7 @@ export default function ResetPasswordForm({ token = '' }) {
             <PasswordInput id="reset-password-confirm" name="confirmPassword" autoComplete="new-password" required minLength={12} maxLength={128} placeholder="Enter the new password again" className={`${fieldClass} pl-10 pr-12`} />
           </span>
         </label>
+        <button type="button" onClick={generatePassword} disabled={submitting} className="text-[13px] font-semibold text-ink-800 underline underline-offset-4 hover:text-electric-700 disabled:opacity-60">Generate a strong password</button>
         {notice && <p role="status" className={`rounded-xl border px-4 py-3 text-[12.5px] leading-relaxed ${noticeType === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{notice}</p>}
         <button type="submit" disabled={submitting} className="group flex w-full items-center justify-center gap-2 rounded-full bg-electric-500 px-6 py-3.5 text-[14px] font-semibold text-white transition hover:bg-electric-600 disabled:cursor-not-allowed disabled:opacity-60">{submitting ? 'Updating password…' : 'Change password'}<ArrowRight size={16} /></button>
       </form>}

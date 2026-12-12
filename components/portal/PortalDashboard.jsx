@@ -14,12 +14,16 @@ import { apiRequest } from '@/lib/api/client';
 import PasswordInput from '@/components/ui/PasswordInput';
 import BlogManagement from '@/components/portal/BlogManagement';
 import PackageCatalog from '@/components/portal/PackageCatalog';
+import ClientForm, { clientFormPayload } from '@/components/portal/ClientForm';
 import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 
 const STORAGE_KEY = 'beltus-crm-data-v1';
+const starterContactIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5']);
+const workspaceStorageKey = (user) => user?.quoteClientAdmin ? `${STORAGE_KEY}:quote-admin:${user.id}`
+  : user?.role === 'employee' ? `${STORAGE_KEY}:employee:${user.id}` : STORAGE_KEY;
 const employeeDepartments = ['Information Technology', 'Sales and Marketing'];
 const employeeDesignations = [
   'Senior Software Developer',
@@ -52,13 +56,7 @@ const sections = [
 ];
 
 const initialData = {
-  contacts: [
-    { id: 'c1', name: 'Ananya Sen', company: 'Northstar Learning', email: 'ananya@northstar.in', phone: '+91 98300 11021', status: 'Customer', source: 'Website', initials: 'AS', color: 'orange' },
-    { id: 'c2', name: 'Rahul Mehta', company: 'Mehta & Co.', email: 'rahul@mehtaco.in', phone: '+91 98740 22418', status: 'Lead', source: 'Referral', initials: 'RM', color: 'blue' },
-    { id: 'c3', name: 'Priya Das', company: 'Greenfield Health', email: 'priya@greenfield.in', phone: '+91 98310 65102', status: 'Lead', source: 'Website', initials: 'PD', color: 'purple' },
-    { id: 'c4', name: 'Sourav Ghosh', company: 'UrbanStay Hotels', email: 'sourav@urbanstay.in', phone: '+91 99030 77214', status: 'Customer', source: 'Partner', initials: 'SG', color: 'green' },
-    { id: 'c5', name: 'Mira Kapoor', company: 'Kapoor Retail', email: 'mira@kapoorretail.in', phone: '+91 98302 90234', status: 'Lead', source: 'LinkedIn', initials: 'MK', color: 'pink' },
-  ],
+  contacts: [],
   leads: [],
   tasks: [
     { id: 't1', title: 'Follow up on proposal', related: 'Northstar Learning · Ananya Sen', date: 'Today', done: false, priority: 'High' },
@@ -268,6 +266,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [employeeProfile, setEmployeeProfile] = useState(null);
   const [data, setData] = useState(initialData);
   const [clients, setClients] = useState([]);
+  const [clientListLoading, setClientListLoading] = useState(false);
+  const [clientListError, setClientListError] = useState('');
+  const [clientListVersion, setClientListVersion] = useState(0);
   const [projects, setProjects] = useState([]);
   const [section, setSection] = useState(initialSection);
   const [payrollAccess, setPayrollAccess] = useState(null);
@@ -293,19 +294,22 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         const user = await getPortalSession();
         if (!active) return;
         setSession(user);
-        if (user.role === 'admin') {
+        if (user.quoteClientAdmin) setSection('quotes');
+        if (user.role === 'admin' && !user.quoteClientAdmin) {
           apiRequest('/payroll/access', { cache: 'no-store' }).then((access) => {
             if (active) setPayrollAccess(access);
           }).catch(() => { if (active) setPayrollAccess({ unavailable: true }); });
         }
         if (user.role === 'employee') setEmployeeProfile(user.employeeProfile || {});
         let saved = null;
-        const storageKey = user.role === 'employee' ? `${STORAGE_KEY}:employee:${user.id}` : STORAGE_KEY;
+        const storageKey = workspaceStorageKey(user);
         try { saved = JSON.parse(window.localStorage.getItem(storageKey) || 'null'); } catch { /* Keep the starter CRM data if local data is unreadable. */ }
         let employees = [];
         if (user.role === 'admin') {
-          const result = await apiRequest('/employees');
-          employees = result.employees;
+          if (!user.quoteClientAdmin) {
+            const result = await apiRequest('/employees');
+            employees = result.employees;
+          }
           const clientResult = await apiRequest('/clients');
           if (!active) return;
           setClients(clientResult.clients);
@@ -319,7 +323,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         }
         if (!active) return;
         setProjects(projectRecords);
-        if (user.role === 'employee') {
+        if (user.role === 'employee' || user.quoteClientAdmin) {
           setData({
             ...initialData,
             contacts: [],
@@ -330,14 +334,23 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
               ...initialData.settings,
               ...(saved?.settings || {}),
               displayName: saved?.settings?.displayName || user.name,
-              jobTitle: saved?.settings?.jobTitle || user.employeeProfile?.designation || 'Employee',
-              phone: saved?.settings?.phone || user.employeeProfile?.phone || '',
+              jobTitle: saved?.settings?.jobTitle ?? user.employeeProfile?.designation ?? (user.quoteClientAdmin ? 'Admin' : 'Employee'),
+              phone: saved?.settings?.phone ?? user.employeeProfile?.phone ?? '',
               avatar: user.profileImage || saved?.settings?.avatar || '',
             },
           });
-        } else if (saved?.contacts && saved?.leads && saved?.tasks) {
-          setData({ ...initialData, ...saved, employees, settings: { ...initialData.settings, ...(saved.settings || {}), avatar: user.profileImage || saved.settings?.avatar || '' } });
-        } else setData((current) => ({ ...current, employees, settings: { ...current.settings, avatar: user.profileImage || current.settings.avatar || '' } }));
+        } else {
+          const contacts = Array.isArray(saved?.contacts)
+            ? saved.contacts.filter(({ id }) => !starterContactIds.has(id))
+            : initialData.contacts;
+          setData({
+            ...initialData,
+            ...(saved?.leads && saved?.tasks ? saved : {}),
+            contacts,
+            employees,
+            settings: { ...initialData.settings, ...(saved?.settings || {}), avatar: user.profileImage || saved?.settings?.avatar || '' },
+          });
+        }
         setReady(true);
       } catch {
         if (active) router.replace('/login');
@@ -349,7 +362,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   useEffect(() => {
     if (ready) {
       const { employees: _employees, ...localData } = data;
-      const storageKey = session?.role === 'employee' ? `${STORAGE_KEY}:employee:${session.id}` : STORAGE_KEY;
+      const storageKey = workspaceStorageKey(session);
       window.localStorage.setItem(storageKey, JSON.stringify(localData));
     }
   }, [data, ready, session]);
@@ -357,6 +370,29 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [section]);
+
+  useEffect(() => {
+    if (!ready || section !== 'clients' || !['admin', 'employee'].includes(session?.role)) return;
+    const controller = new AbortController();
+    setClientListLoading(true);
+    setClientListError('');
+    apiRequest(session.role === 'admin' ? '/clients' : '/quotes/clients', { cache: 'no-store', signal: controller.signal })
+      .then((result) => {
+        if (!controller.signal.aborted) setClients(result.clients || []);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setClientListError(error.message || 'Could not load client accounts.');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setClientListLoading(false);
+      });
+    return () => controller.abort();
+  }, [ready, section, session?.role, clientListVersion]);
+
+  const rememberClient = (client) => {
+    setClients((current) => [client, ...current.filter(({ id }) => id !== client.id)]);
+    if (session?.role === 'employee') setClientListVersion((version) => version + 1);
+  };
 
   const filteredContacts = useMemo(() => data.contacts.filter((person) => `${person.name} ${person.company} ${person.email} ${person.status}`.toLowerCase().includes(query.toLowerCase())), [data.contacts, query]);
   const openProjects = projects.filter((project) => !['Completed', 'Declined'].includes(project.status));
@@ -401,21 +437,34 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   };
 
   const saveClient = async (form) => {
-    const payload = Object.fromEntries(['name', 'company', 'email', 'phone', 'service', 'notes'].map((key) => [key, String(form.get(key) || '').trim()]));
+    const payload = clientFormPayload(form);
     const password = String(form.get('password') || '');
-    if (password || !editingClient) payload.password = password;
+    if (editingClient && password) payload.password = password;
 
     if (editingClient) {
       const { client } = await apiRequest(`/clients/${editingClient.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
       setClients((current) => current.map((item) => item.id === client.id ? client : item));
       setClientNotice(`Updated client ${client.clientId}.`);
     } else {
-      const { client } = await apiRequest('/clients', { method: 'POST', body: JSON.stringify(payload) });
-      if (session.role === 'admin') setClients((current) => [client, ...current]);
-      setClientNotice(`Created client ${client.clientId}. Share the ID and initial password with the client securely.`);
+      const { client } = await apiRequest('/clients', { method: 'POST', body: { ...payload, sendInvitation: true } });
+      rememberClient(client);
+      setClientNotice(`Created client ${client.clientId}. The client sign-in email is queued.`);
     }
     setShowClientForm(false);
     setEditingClient(null);
+  };
+
+  const retryClientInvitation = async (client) => {
+    if (client.legacyInvitation && !window.confirm(`Send new sign-in details to ${client.email}? This will replace the account’s existing password.`)) return;
+    try {
+      const { invitationStatus, legacyInvitation } = await apiRequest(`/clients/${client.id}/retry-invitation`, {
+        method: 'POST', body: { replaceLegacyPassword: Boolean(client.legacyInvitation) },
+      });
+      setClients((current) => current.map((item) => item.id === client.id ? { ...item, invitationStatus, legacyInvitation } : item));
+      setClientNotice(`Client sign-in email queued for ${client.clientId}.`);
+    } catch (error) {
+      setClientNotice(error.message || 'Could not retry the client sign-in email.');
+    }
   };
 
   const setClientStatus = async (client) => {
@@ -427,7 +476,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   };
 
   const deleteClient = async (client) => {
-    if (!window.confirm(`Delete client account ${client.clientId} for ${client.name}?`)) return;
+    if (!window.confirm(`Permanently delete client account ${client.clientId} for ${client.name}? The account and sign-in data will be deleted. Quotes, invoices and projects will be kept.`)) return;
     try {
       await apiRequest(`/clients/${client.id}`, { method: 'DELETE' });
       setClients((current) => current.filter((item) => item.id !== client.id));
@@ -523,6 +572,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
         <nav className="crm-nav" aria-label="CRM sections">
           {sections.filter(({ id }) => {
+            if (session?.quoteClientAdmin) return ['quotes', 'clients', 'settings'].includes(id);
             if (id === 'payroll') return session?.role === 'admin';
             if (id === 'my-salary') return session?.role === 'employee';
             return session?.role === 'admin' || ['overview', 'packages', 'quotes', 'clients', 'leads', 'settings'].includes(id);
@@ -546,7 +596,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         <div className="crm-content" ref={contentRef}>
           {['admin', 'employee'].includes(session?.role) && <WorkspaceBirthdays key={session.id} />}
           {section === 'overview' && employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-          {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} onOpenSettings={() => setSection('settings')} />}
+          {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} settings={data.settings} onOpenSettings={() => setSection('settings')} />}
 
           {section === 'overview' && session?.role === 'admin' && <>
             <div className="crm-page-heading crm-overview-heading">
@@ -592,10 +642,32 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           </>}
 
           {section === 'clients' && <>
-            <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT ACCOUNTS</div><h1>Clients</h1><p>{session.role === 'admin' ? 'Create client login accounts and manage their access.' : 'Register a new login for the Client Portal.'}</p></div><button className="crm-primary-button" onClick={() => { setEditingClient(null); setShowClientForm(true); }} type="button"><Plus size={17} /> Add client</button></div>
+            <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT ACCOUNTS</div><h1>Clients</h1><p>{session.role === 'admin' ? 'Create client login accounts and manage their access.' : 'Register client accounts and view their Client IDs.'}</p></div><button className="crm-primary-button" onClick={() => { setEditingClient(null); setShowClientForm(true); }} type="button"><Plus size={17} /> Add client</button></div>
             {clientNotice && <div className="crm-employee-notice" role="status">{clientNotice}<button type="button" onClick={() => setClientNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-            {session.role === 'admin' && <section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>Client accounts <span className="crm-count-pill">{clients.length}</span></h2><p>Each client receives a unique ID and private login.</p></div></div>
-              <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Client table"><table className="crm-table"><thead><tr><th>CLIENT</th><th>CLIENT ID</th><th>COMPANY</th><th>EMAIL</th><th>SERVICE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{clients.length ? clients.map((client) => <tr key={client.id}><td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{client.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{client.name}</strong><small>{client.phone || 'No phone added'}</small></span></div></td><td>{client.clientId}</td><td>{client.company}</td><td><a href={`mailto:${client.email}`}>{client.email}</a></td><td>{client.service || '—'}</td><td><span className={`crm-contact-status ${client.status === 'Active' ? 'customer' : 'inactive'}`}><i />{client.status}</span></td><td><div className="flex items-center gap-2"><button type="button" className="crm-secondary-button" onClick={() => { setEditingClient(client); setShowClientForm(true); }}>Edit</button><button type="button" className="crm-secondary-button" onClick={() => setClientStatus(client)}>{client.status === 'Active' ? 'Deactivate' : 'Activate'}</button><button type="button" className="crm-secondary-button" onClick={() => deleteClient(client)}>Delete</button></div></td></tr>) : <tr><td colSpan="7" className="crm-empty">No client accounts yet. Create the first client login to get started.</td></tr>}</tbody></table></div>
+            {session.role === 'employee' && <section className="crm-panel crm-full-panel">
+              <div className="crm-list-toolbar">
+                <div><h2>Client accounts <span className="crm-count-pill">{clients.length}</span></h2></div>
+                <button className="crm-secondary-button" disabled={clientListLoading} type="button" onClick={() => setClientListVersion((version) => version + 1)}>Refresh</button>
+              </div>
+              {clientListLoading && <p role="status">Loading client accounts…</p>}
+              {clientListError && <p className="crm-package-error" role="alert">{clientListError}</p>}
+              <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Client table">
+                <table className="crm-table">
+                  <thead><tr><th>CLIENT</th><th>CLIENT ID</th><th>COMPANY</th><th>EMAIL</th></tr></thead>
+                  <tbody>
+                    {clients.map((client) => <tr key={client.id}>
+                      <td><strong>{client.name}</strong></td><td>{client.clientId}</td><td>{client.company || '—'}</td>
+                      <td><a href={`mailto:${client.email}`}>{client.email}</a></td>
+                    </tr>)}
+                    {!clients.length && !clientListLoading && !clientListError && <tr><td colSpan={4} className="crm-empty">No active client accounts yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </section>}
+            {session.role === 'admin' && <section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>Client accounts <span className="crm-count-pill">{clients.length}</span></h2><p>Each client receives a unique ID and private login.</p></div><button className="crm-secondary-button" disabled={clientListLoading} type="button" onClick={() => setClientListVersion((version) => version + 1)}>Refresh</button></div>
+              {clientListLoading && <p role="status">Loading client accounts…</p>}
+              {clientListError && <p className="crm-package-error" role="alert">{clientListError}</p>}
+              <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Client table"><table className="crm-table"><thead><tr><th>CLIENT</th><th>CLIENT ID</th><th>COMPANY</th><th>EMAIL</th><th>SERVICE</th><th>STATUS</th><th>ACTIONS</th></tr></thead><tbody>{clients.length ? clients.map((client) => <tr key={client.id}><td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{client.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{client.name}</strong><small>{client.phone || 'No phone added'}</small></span></div></td><td>{client.clientId}{client.invitationStatus && <small className="block">Sign-in email: {client.invitationStatus}</small>}</td><td>{client.company}</td><td><a href={`mailto:${client.email}`}>{client.email}</a></td><td>{client.service || '—'}</td><td><span className={`crm-contact-status ${client.status === 'Active' ? 'customer' : 'inactive'}`}><i />{client.status}</span></td><td><div className="flex items-center gap-2"><button type="button" className="crm-secondary-button" onClick={() => { setEditingClient(client); setShowClientForm(true); }}>Edit</button>{client.status === 'Active' && (client.invitationStatus === 'Failed' || (client.legacyInvitation && client.invitationStatus === 'Sent')) && <button type="button" className="crm-secondary-button" onClick={() => retryClientInvitation(client)}>{client.legacyInvitation ? 'Send new sign-in details' : 'Retry sign-in email'}</button>}<button type="button" className="crm-secondary-button" onClick={() => setClientStatus(client)}>{client.status === 'Active' ? 'Deactivate' : 'Activate'}</button><button type="button" className="crm-secondary-button" onClick={() => deleteClient(client)}>Delete</button></div></td></tr>) : <tr><td colSpan="7" className="crm-empty">No client accounts yet. Create the first client login to get started.</td></tr>}</tbody></table></div>
             </section>}
           </>}
 
@@ -610,7 +682,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} />}
 
           {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
-            <QuoteManagement role={session.role} clients={clients} onOpenClients={session.role === 'admin' ? () => setSection('clients') : undefined} />
+            <QuoteManagement role={session.role} clients={clients} onClientCreated={rememberClient} />
           )}
 
           {section === 'blog' && session?.role === 'admin' && <BlogManagement />}
@@ -621,7 +693,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       {showAdd && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee} onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
-      {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
+      {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
       {selectedEmployee && <EmployeeProfile employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} />}
     </div>
   );
@@ -631,53 +703,6 @@ function StatCard({ title, value, hint, icon: Icon, tone, trend }) { return <art
 function PanelHeading({ title, caption, action, onAction }) { return <div className="crm-panel-heading"><div><h2>{title}</h2><p>{caption}</p></div><button type="button" onClick={onAction}>{action}<ArrowUpRight size={14} /></button></div>; }
 function ContactTable({ contacts }) { return <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Contact table"><table className="crm-table"><thead><tr><th>CONTACT</th><th>COMPANY</th><th>EMAIL</th><th>STATUS</th><th>SOURCE</th></tr></thead><tbody>{contacts.length ? contacts.map((person) => <tr key={person.id}><td><div className="crm-table-person"><span className={`crm-avatar crm-avatar-${person.color}`}>{person.initials}</span><span><strong>{person.name}</strong><small>{person.phone || 'Phone not added'}</small></span></div></td><td>{person.company}</td><td><a href={`mailto:${person.email}`}>{person.email}</a></td><td><span className={`crm-contact-status ${person.status === 'Customer' ? 'customer' : 'lead'}`}><i />{person.status}</span></td><td>{person.source}</td></tr>) : <tr><td colSpan="5" className="crm-empty">No matching contacts. Try another search.</td></tr>}</tbody></table></div>; }
 function TaskRow({ task, onToggle }) { return <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}><button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>{task.done && <Check size={13} />}</button><div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div><span className="crm-task-date"><CalendarDays size={14} />{task.date}</span><span className={`crm-priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></div>; }
-
-function ClientForm({ client, onClose, onSubmit }) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  const submit = async (event) => {
-    event.preventDefault();
-    if (saving) return;
-    setError('');
-    setSaving(true);
-    try {
-      await onSubmit(new FormData(event.currentTarget));
-    } catch (error) {
-      const details = error.fields?.map(({ field, message }) => `${field}: ${message}`).join(' ');
-      setError(details || error.message || 'Could not save client account.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return <div className="crm-modal-backdrop" role="presentation">
-    <section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="client-account-title">
-      <div className="crm-modal-heading">
-        <div>
-          <div className="crm-eyebrow">CLIENT ACCESS</div>
-          <h2 id="client-account-title">{client ? `Edit ${client.clientId}` : 'Create client account'}</h2>
-          <p>{client ? 'Update the client profile or set a new password.' : 'A client ID is assigned automatically.'}</p>
-        </div>
-        <button className="crm-icon-button" type="button" onClick={onClose} disabled={saving} aria-label="Close"><X size={18} /></button>
-      </div>
-      {error && <p className="crm-employee-notice crm-package-error" role="alert">{error}</p>}
-      <form className="crm-contact-form" onSubmit={submit} aria-busy={saving}>
-        <label>Contact name<input name="name" required minLength="2" maxLength="160" defaultValue={client?.name || ''} placeholder="Client contact name" /></label>
-        <label>Company<input name="company" required maxLength="160" defaultValue={client?.company || ''} placeholder="Company name" /></label>
-        <label>Email address<input name="email" type="email" required maxLength="254" defaultValue={client?.email || ''} placeholder="client@company.com" /></label>
-        <label>Phone number<input name="phone" type="tel" maxLength="40" defaultValue={client?.phone || ''} placeholder="+91 …" /></label>
-        <label>Service or project<input name="service" maxLength="160" defaultValue={client?.service || ''} placeholder="Project or service" /></label>
-        <label>{client ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!client} minLength="12" maxLength="128" autoComplete="new-password" placeholder={client ? 'Leave blank to keep current password' : 'At least 12 characters'} className="crm-password-input" /></label>
-        <label className="crm-form-wide">Account notes<textarea name="notes" rows="3" maxLength="1000" defaultValue={client?.notes || ''} placeholder="Optional notes for your team" /></label>
-        <div className="crm-form-actions">
-          <button type="button" className="crm-secondary-button" onClick={onClose} disabled={saving}>Cancel</button>
-          <button type="submit" className="crm-primary-button" disabled={saving}><Building2 size={15} /> {saving ? 'Saving…' : client ? 'Save client' : 'Create client'}</button>
-        </div>
-      </form>
-    </section>
-  </div>;
-}
 
 function ProfileAvatar({ settings, fallback, large = false }) {
   const letter = settings?.displayName?.trim()?.slice(0, 1).toUpperCase() || fallback?.slice(0, 1).toUpperCase() || 'A';
@@ -985,13 +1010,16 @@ function ClientServices() {
   </>;
 }
 
-function EmployeeOverview({ employee, session, onOpenSettings }) {
+function EmployeeOverview({ employee, session, settings, onOpenSettings }) {
+  const profileName = settings.displayName || session.name;
   const qualifications = employee.qualifications || [];
   const displayValue = (value) => value !== undefined && value !== null && String(value).trim() ? String(value) : 'Not provided';
   const componentSummary = (items) => items?.length ? items.map((item) => `${item.label}: ${money(Number(item.amount) || 0)}`).join(', ') : 'None';
   const profileSections = [
     ['Personal details', 'Your personal and contact information', [
-      ['Full legal name', session.name], ['Work email', session.email], ['Phone number', employee.phone],
+      ['Full legal name', session.name],
+      ...(profileName !== session.name ? [['Profile name', profileName]] : []),
+      ['Work email', session.email], ['Phone number', settings.phone],
       ['Date of birth', employee.dob], ['Gender', employee.gender], ['Current address', employee.address],
       ['Nationality', employee.nationality], ['Religion', employee.religion], ['Category', employee.category], ['Marital status', employee.maritalStatus],
     ]],
@@ -1016,11 +1044,11 @@ function EmployeeOverview({ employee, session, onOpenSettings }) {
   ];
   const renderProfileSection = ([title, caption, rows]) => <section className="crm-panel crm-pipeline-panel" key={title}><PanelHeading title={title} caption={caption} /><div className="crm-profile-grid">{rows.map(([label, value]) => <div className="crm-profile-field" key={label}><span>{label}</span><strong>{displayValue(value)}</strong></div>)}</div></section>;
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">EMPLOYEE WORKSPACE · {session.employeeId}</div><h1>Welcome, {session.name.split(/\s+/)[0]}</h1><p>Your personal employee overview and account details.</p></div><button className="crm-primary-button" onClick={onOpenSettings} type="button"><Settings size={16} /> Profile settings</button></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">EMPLOYEE WORKSPACE · {session.employeeId}</div><h1>Welcome, {profileName.split(/\s+/)[0]}</h1><p>Your personal employee overview and account details.</p></div><button className="crm-primary-button" onClick={onOpenSettings} type="button"><Settings size={16} /> Profile settings</button></div>
     <div className="crm-stats-grid crm-employee-stats-grid">
       <StatCard title="Employee ID" value={session.employeeId} hint="Your sign-in ID" icon={UserRoundPlus} tone="peach" trend="Use your email or employee ID to sign in" />
       <StatCard title="Department" value={employee.department || 'Not assigned'} hint="Your team" icon={Building2} tone="lavender" trend="Your department" />
-      <StatCard title="Designation" value={employee.designation || 'Not assigned'} hint="Your role" icon={BriefcaseBusiness} tone="peach" trend="Your designation" />
+      <StatCard title="Job title" value={displayValue(settings.jobTitle)} hint="Your workspace profile" icon={BriefcaseBusiness} tone="peach" trend="Edit in profile settings" />
       <StatCard title="Start date" value={employee.joiningDate || '—'} hint="Joining date" icon={CalendarDays} tone="mint" trend={employee.employmentType || 'Employment type not set'} />
       <StatCard title="Monthly basic pay" value={employee.basicSalary !== undefined ? money(Number(employee.basicSalary) || 0) : '—'} hint="From your employee record" icon={CircleDollarSign} tone="sky" trend="Contact your admin about payroll details" />
     </div>

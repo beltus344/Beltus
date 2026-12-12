@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
@@ -39,6 +39,7 @@ async function issueSession(user, response) {
   const accessToken = makeAccessToken(user);
   const refreshToken = jwt.sign({ sub: String(user._id), tokenUse: 'refresh' }, env.JWT_REFRESH_SECRET, {
     expiresIn: env.JWT_REFRESH_TTL,
+    jwtid: randomUUID(),
     issuer: 'beltuz-crm-api',
     audience: 'beltuz-crm',
     algorithm: 'HS256',
@@ -55,8 +56,10 @@ async function issueSession(user, response) {
 }
 
 async function safeUser(user) {
-  const role = user.roles?.some((item) => item.name === 'Super Admin') ? 'admin'
-    : user.roles?.some((item) => item.name === 'Client') ? 'client' : 'employee';
+  const superAdmin = user.roles?.some((item) => item.name === 'Super Admin');
+  const client = user.roles?.some((item) => item.name === 'Client');
+  const quoteClientAdmin = !superAdmin && !client && user.roles?.some((item) => item.name === 'Admin' && item.permissions?.includes('clients.manage'));
+  const role = superAdmin || quoteClientAdmin ? 'admin' : client ? 'client' : 'employee';
   const clientDetails = role === 'client' ? await getOrCreateClientDetails(user) : null;
   return {
     id: String(user._id),
@@ -65,6 +68,7 @@ async function safeUser(user) {
     profileImage: user.profileImage || null,
     name: `${user.firstName} ${user.lastName}`.trim(),
     role,
+    ...(quoteClientAdmin && { quoteClientAdmin: true }),
     ...(role === 'client' ? {
       clientId: user.employeeId,
       company: clientDetails?.details?.company || user.clientProfile?.company || '',
@@ -89,10 +93,14 @@ router.post('/login', async (request, response, next) => {
       deletedAt: null,
     })
       .select('+passwordHash')
-      .populate('roles', 'name')
+      .populate('roles', 'name permissions')
       .exec();
     const passwordMatches = user ? await bcrypt.compare(password, user.passwordHash) : false;
-    if (!user || !passwordMatches) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Employee ID or password is incorrect.');
+    if (!user || !passwordMatches) {
+      throw new HttpError(401, 'INVALID_CREDENTIALS', loginType === 'client'
+        ? 'Client ID, email, or password is incorrect. If you received an older setup email, ask your admin to send new sign-in details.'
+        : 'Employee ID or password is incorrect.');
+    }
     const profile = await safeUser(user);
     if (profile.role !== loginType) throw new HttpError(401, 'INVALID_CREDENTIALS', 'Those credentials do not match the selected account type.');
 
@@ -150,8 +158,8 @@ router.post('/reset-password', async (request, response, next) => {
     });
     if (!reset) throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired. Request a new password reset link.');
     const updated = await User.updateOne(
-      { _id: reset.userId, isActive: true, deletedAt: null },
-      { $set: { passwordHash: await bcrypt.hash(password, 12) } },
+      { _id: reset.userId, isActive: true, deletedAt: null, ...(reset.email && { email: reset.email }) },
+      { $set: { passwordHash: await bcrypt.hash(password, 12) }, $unset: { clientInvitePasswordPending: '' } },
     );
     if (!updated.matchedCount) throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired. Request a new password reset link.');
     await Promise.all([
@@ -174,7 +182,7 @@ router.post('/refresh', async (request, response, next) => {
       { returnDocument: 'after' },
     );
     if (!session) throw new HttpError(401, 'INVALID_SESSION', 'Please sign in again.');
-    const user = await User.findOne({ _id: claims.sub, isActive: true, deletedAt: null }).populate('roles', 'name').exec();
+    const user = await User.findOne({ _id: claims.sub, isActive: true, deletedAt: null }).populate('roles', 'name permissions').exec();
     if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Please sign in again.');
     await issueSession(user, response);
     response.json({ ok: true, data: { user: await safeUser(user) } });
@@ -183,7 +191,7 @@ router.post('/refresh', async (request, response, next) => {
 
 router.get('/me', authenticate, async (request, response, next) => {
   try {
-    const user = await User.findById(request.user.id).populate('roles', 'name').exec();
+    const user = await User.findById(request.user.id).populate('roles', 'name permissions').exec();
     if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Please sign in again.');
     const profile = await safeUser(user);
     if (profile.role === 'employee') {

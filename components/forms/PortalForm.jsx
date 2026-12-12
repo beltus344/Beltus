@@ -10,12 +10,12 @@ import PasswordInput from '@/components/ui/PasswordInput';
 const fieldClass =
   'mt-2 w-full rounded-xl border border-ink-900/10 bg-white px-4 py-3.5 text-[14px] text-ink-900 outline-none transition placeholder:text-mist-400 focus:border-electric-500/60 focus:ring-4 focus:ring-electric-500/10';
 
-export default function PortalForm() {
+export default function PortalForm({ initialLoginType = 'admin' }) {
   const router = useRouter();
   const [notice, setNotice] = useState('');
   const [noticeType, setNoticeType] = useState('error');
   const [submitting, setSubmitting] = useState(false);
-  const [loginType, setLoginType] = useState('admin');
+  const [loginType, setLoginType] = useState(initialLoginType);
   const [recoveryStep, setRecoveryStep] = useState('login');
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState('');
@@ -29,7 +29,8 @@ export default function PortalForm() {
 
     setSubmitting(true);
     try {
-      await createPortalSession(identifier, password, loginType);
+      const { user } = await createPortalSession(identifier, password, loginType);
+      if (!user) throw new Error('Ask your admin to send new sign-in details for this client account.');
       setNoticeType('success');
       setNotice('Login successful. Opening your portal…');
       router.push('/portal');

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../middleware/authenticate.js';
@@ -11,6 +12,7 @@ import { getOrCreateClientDetails, clientName } from '../services/client-details
 import { mailer } from '../config/email.js';
 import { HttpError } from '../utils/http-error.js';
 import { generateQuotePdf } from '../services/quote-pdf.service.js';
+import { pendingQuoteDelivery, quoteDeliveryInProgress } from '../services/client-quote-delivery.service.js';
 
 const router = Router();
 const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
@@ -108,10 +110,10 @@ function calculateTotals(input) {
 
 async function findClient(clientId) {
   const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
-  const client = await User.findOne({ _id: clientId, isActive: true, deletedAt: null, ...(clientRole ? { roles: clientRole._id } : {}) }).lean();
+  const client = clientRole && await User.findOne({ _id: clientId, isActive: true, deletedAt: null, roles: clientRole._id }).lean();
   if (!client) throw new HttpError(404, 'QUOTE_CLIENT_NOT_FOUND', 'Choose an active client account for this quote.');
   const details = await getOrCreateClientDetails(client);
-  return { clientId: client._id, clientName: details?.name || clientName(client), clientCompany: details?.details?.company || client.clientProfile?.company || '', clientEmail: client.email };
+  return { clientId: client._id, clientCode: client.employeeId, clientName: details?.name || clientName(client), clientCompany: details?.details?.company || client.clientProfile?.company || '', clientEmail: client.email };
 }
 
 async function buildQuote(input) {
@@ -265,7 +267,7 @@ async function requireClientPortal(request, _response, next) {
 // Client routes must be registered before the Admin-only router guard below.
 router.get('/portal', authenticate, requireClientPortal, async (request, response) => {
   const quotes = await Quote.find({ clientId: request.user.id, status: { $ne: 'Draft' } })
-    .sort({ createdDate: -1, createdAt: -1 }).limit(200).lean();
+    .select('-quoteDelivery').sort({ createdDate: -1, createdAt: -1 }).limit(200).lean();
   response.json({ ok: true, data: { quotes } });
 });
 
@@ -327,7 +329,7 @@ router.get('/clients', async (_request, response) => {
   const users = clientRole ? await User.find({ roles: clientRole._id, isActive: true, deletedAt: null }).sort({ firstName: 1, lastName: 1 }).lean() : [];
   const clients = await Promise.all(users.map(async (user) => {
     const details = await getOrCreateClientDetails(user);
-    return { id: String(user._id), name: details?.name || clientName(user), email: user.email, company: details?.details?.company || user.clientProfile?.company || '' };
+    return { id: String(user._id), clientId: user.employeeId, name: details?.name || clientName(user), email: user.email, company: details?.details?.company || user.clientProfile?.company || '' };
   }));
   response.json({ ok: true, data: { clients } });
 });
@@ -335,7 +337,7 @@ router.get('/clients', async (_request, response) => {
 router.get('/', async (request, response) => {
   const today = new Date();
   today.setUTCHours(0, 0, 0, 0);
-  await Quote.updateMany({ status: { $in: ['Draft', 'Sent'] }, validUntil: { $lt: today } }, { $set: { status: 'Expired' } });
+  await Quote.updateMany({ status: 'Sent', validUntil: { $lt: today } }, { $set: { status: 'Expired' } });
   const query = String(request.query.q || '').trim().slice(0, 100);
   const status = ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'].includes(request.query.status) ? request.query.status : '';
   const clientId = request.query.clientId && idSchema.safeParse(request.query.clientId).success ? request.query.clientId : '';
@@ -365,19 +367,49 @@ router.get('/:id/pdf', async (request, response) => {
   sendQuotePdf(request, response, pdf, pdfQuote);
 });
 
+const quoteCreateSchema = quoteInputSchema.extend({ sendToClient: z.boolean().default(false), creationKey: z.uuid().optional() })
+  .refine(({ sendToClient, creationKey }) => !sendToClient || Boolean(creationKey), {
+    path: ['creationKey'], message: 'A submission key is required when creating and emailing a quote.',
+  });
+function quoteCreateResponse(response, status, quote, invoice) {
+  const { creationHash: _creationHash, ...result } = quote.toObject();
+  return response.status(status).json({ ok: true, data: { quote: result, invoice } });
+}
+
 router.post('/', async (request, response, next) => {
+  const { sendToClient, creationKey, ...input } = quoteCreateSchema.parse(request.body);
+  if (sendToClient) input.status = 'Sent';
+  assertEmployeeStatusAllowed(request, input.status);
+  const key = creationKey && createHash('sha256').update(JSON.stringify([request.user.id, creationKey])).digest('hex').slice(0, 24);
+  const hash = key && createHash('sha256').update(JSON.stringify({ ...input, createdDate: Object.hasOwn(request.body, 'createdDate') ? input.createdDate : null, sendToClient })).digest('hex');
+  const returnExisting = async (quote) => {
+    if (quote.creationHash !== hash) throw new HttpError(409, 'QUOTE_REQUEST_CHANGED', 'This submission already created a quote. Refresh the quote list to open it.');
+    const invoice = quote.status === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
+    return quoteCreateResponse(response, 200, quote, invoice);
+  };
   try {
-    const input = quoteInputSchema.parse(request.body);
-    assertEmployeeStatusAllowed(request, input.status);
+    const existing = key && await Quote.findOne(quoteOwnerQuery(request, key)).select('+creationHash');
+    if (existing) return await returnExisting(existing);
     await validateEmployeePackageDefaults(request, input);
     const data = await buildQuote(input);
-    const counter = await Counter.findOneAndUpdate({ _id: 'quote' }, { $inc: { value: 1 } }, { upsert: true, new: true });
+    const counter = await Counter.findOneAndUpdate({ _id: 'quote' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
     const quoteNumber = `QUO-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
     const sender = await senderDetails(request);
-    const quote = await Quote.create({ ...data, quoteNumber, acceptedAt: data.status === 'Accepted' ? new Date() : null, createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role });
+    const quote = await Quote.create({
+      ...data, quoteNumber, acceptedAt: data.status === 'Accepted' ? new Date() : null,
+      createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role,
+      ...(key && { _id: key, creationHash: hash }),
+      ...(sendToClient && { quoteDelivery: pendingQuoteDelivery(), sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role }),
+    });
     const invoice = quote.status === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
-    response.status(201).json({ ok: true, data: { quote, invoice } });
-  } catch (error) { next(error); }
+    return quoteCreateResponse(response, 201, quote, invoice);
+  } catch (error) {
+    if (key && error?.code === 11000) {
+      const existing = await Quote.findOne(quoteOwnerQuery(request, key)).select('+creationHash');
+      if (existing) return returnExisting(existing);
+    }
+    next(error);
+  }
 });
 
 router.patch('/:id', async (request, response, next) => {
@@ -389,12 +421,20 @@ router.patch('/:id', async (request, response, next) => {
     assertEmployeeStatusAllowed(request, input.status);
     await validateEmployeePackageDefaults(request, input, current);
     const data = await buildQuote(input);
-    Object.assign(current, data);
-    if (data.status === 'Accepted' && !current.acceptedAt) current.acceptedAt = new Date();
-    if (data.status !== 'Accepted' && current.status !== 'Accepted') current.declinedAt = data.status === 'Declined' ? current.declinedAt : null;
-    await current.save();
-    const invoice = current.status === 'Accepted' ? await ensureInvoiceForQuote(current) : null;
-    response.json({ ok: true, data: { quote: current, invoice } });
+    const acceptedAt = data.status === 'Accepted' ? current.acceptedAt || new Date() : current.acceptedAt;
+    if (quoteDeliveryInProgress(current)) throw new HttpError(409, 'QUOTE_EMAIL_IN_PROGRESS', 'Wait for quote email delivery to finish before editing.');
+    const updated = await Quote.findOneAndUpdate({ ...quoteOwnerQuery(request, id), updatedAt: current.updatedAt, 'quoteDelivery.status': { $nin: ['Pending', 'Sending'] } }, {
+      $set: {
+        ...data, acceptedAt, emailSentAt: null,
+        ...(current.quoteDelivery && current.quoteDelivery.status !== 'Needs review' && {
+          quoteDelivery: { ...pendingQuoteDelivery(current.quoteDelivery.attempt), status: 'Ready' },
+        }),
+        ...(data.status !== 'Accepted' && current.status !== 'Accepted' && data.status !== 'Declined' && { declinedAt: null }),
+      },
+    }, { returnDocument: 'after', runValidators: true });
+    if (!updated) throw new HttpError(409, 'QUOTE_UPDATED', 'This quote changed. Refresh the page before editing it.');
+    const invoice = updated.status === 'Accepted' ? await ensureInvoiceForQuote(updated) : null;
+    response.json({ ok: true, data: { quote: updated, invoice } });
   } catch (error) { next(error); }
 });
 
@@ -404,51 +444,54 @@ router.patch('/:id/status', async (request, response) => {
   const quote = await findAccessibleQuote(request, id);
   assertEmployeeQuoteEditable(request, quote);
   assertEmployeeStatusAllowed(request, status);
-  quote.status = status;
-  if (status === 'Accepted') quote.acceptedAt = quote.acceptedAt || new Date();
-  if (status === 'Declined') quote.declinedAt = quote.declinedAt || new Date();
-  await quote.save();
-  const invoice = status === 'Accepted' ? await ensureInvoiceForQuote(quote) : null;
-  response.json({ ok: true, data: { quote, invoice } });
+  const updated = await Quote.findOneAndUpdate({
+    ...quoteOwnerQuery(request, id), updatedAt: quote.updatedAt, 'quoteDelivery.status': { $ne: 'Sending' },
+  }, { $set: {
+    status,
+    ...(status === 'Accepted' && { acceptedAt: quote.acceptedAt || new Date() }),
+    ...(status === 'Declined' && { declinedAt: quote.declinedAt || new Date() }),
+  } }, { returnDocument: 'after', runValidators: true });
+  if (!updated) throw new HttpError(409, 'QUOTE_UPDATED', 'Wait for delivery to finish, then refresh this quote.');
+  const invoice = status === 'Accepted' ? await ensureInvoiceForQuote(updated) : null;
+  response.json({ ok: true, data: { quote: updated, invoice } });
 });
 
 router.delete('/:id', async (request, response) => {
   const id = idSchema.parse(request.params.id);
   const quote = await findAccessibleQuote(request, id);
   assertEmployeeQuoteEditable(request, quote);
-  await quote.deleteOne();
+  if (quote.status === 'Accepted' || await Invoice.exists({ quoteId: id })) {
+    throw new HttpError(409, 'QUOTE_HAS_INVOICE', 'This quote is linked to an invoice or an acceptance. Keep it as part of the billing record.');
+  }
+  const removed = await Quote.deleteOne({
+    ...quoteOwnerQuery(request, id), status: quote.status, updatedAt: quote.updatedAt, 'quoteDelivery.status': { $ne: 'Sending' },
+  });
+  if (!removed.deletedCount) throw new HttpError(409, 'QUOTE_UPDATED', 'Wait for delivery to finish, then refresh this quote.');
   response.json({ ok: true, data: { deleted: true } });
 });
 
 router.post('/:id/send', async (request, response) => {
-  if (!mailer) throw new HttpError(503, 'EMAIL_NOT_CONFIGURED', 'Quote email is temporarily unavailable.');
   const id = idSchema.parse(request.params.id);
   const quote = await findAccessibleQuote(request, id);
   assertEmployeeQuoteEditable(request, quote);
-  const fmt = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-  const lines = quote.items.map((item, index) => `${index + 1}. ${item.title} — ${item.quantity} × ${fmt.format(item.rate)} = ${fmt.format(item.amount)}${item.description ? `\n   ${item.description}` : ''}`).join('\n');
-  const text = [
-    `Dear ${quote.clientName},`, '', `Please find quote ${quote.quoteNumber}: ${quote.title}.`,
-    '', lines, '', `Subtotal: ${fmt.format(quote.subtotal)}`, `Discount: ${fmt.format(quote.discountTotal)}`,
-    `Tax (${quote.taxRate}%): ${fmt.format(quote.taxTotal)}`, `Total: ${fmt.format(quote.total)}`,
-    '', `Valid until: ${new Intl.DateTimeFormat('en-IN', { dateStyle: 'long' }).format(quote.validUntil)}`,
-    quote.terms ? `\nTerms & Conditions:\n${quote.terms}` : '', '', 'Regards,', 'Beltus',
-  ].filter(Boolean).join('\n');
+  if (!['Draft', 'Sent'].includes(quote.status)) {
+    throw new HttpError(409, 'QUOTE_SEND_CLOSED', 'Only Draft or Sent quotes can be emailed.');
+  }
+  const status = quote.quoteDelivery?.status;
+  if (status === 'Needs review') throw new HttpError(409, 'QUOTE_EMAIL_REVIEW', 'Check the email provider for this quote before sending again.');
+  if (quoteDeliveryInProgress(quote) || status === 'Sent' || quote.emailSentAt) {
+    return response.json({ ok: true, data: { quote } });
+  }
+  const client = await findClient(quote.clientId);
   const sender = await senderDetails(request);
-  const pdf = await generateQuotePdf({ ...quote.toObject(), sentByName: sender.name });
-  await mailer.sendMail({
-    to: quote.clientEmail,
-    subject: `Quote ${quote.quoteNumber}: ${quote.title}`,
-    text,
-    attachments: [{ filename: `Beltus-${quote.quoteNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
-  });
-  quote.status = 'Sent';
-  quote.emailSentAt = new Date();
-  quote.sentByName = sender.name;
-  quote.sentByEmail = sender.email;
-  quote.sentByRole = sender.role;
-  await quote.save();
-  response.json({ ok: true, data: { quote } });
+  const queued = await Quote.findOneAndUpdate({
+    ...quoteOwnerQuery(request, id), status: quote.status, updatedAt: quote.updatedAt,
+    'quoteDelivery.status': status || { $exists: false },
+  }, { $set: {
+    ...client, status: 'Sent', quoteDelivery: pendingQuoteDelivery((quote.quoteDelivery?.attempt || 0) + 1),
+    sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role,
+  } }, { returnDocument: 'after', runValidators: true });
+  response.json({ ok: true, data: { quote: queued || await findAccessibleQuote(request, id) } });
 });
 
 export default router;

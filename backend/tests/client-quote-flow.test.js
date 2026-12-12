@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import test from 'node:test';
+
+const mongoUri = process.env.CLIENT_TEST_MONGO_URI;
+const redisUrl = process.env.QUOTE_TEST_REDIS_URL;
+if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) throw new Error('Use a disposable loopback MongoDB server.');
+if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) throw new Error('Use a disposable loopback Redis server.');
+
+test('admin and employee can register clients, deliver quotes and grant single-use portal access', { skip: !mongoUri || !redisUrl }, async (t) => {
+  Object.assign(process.env, {
+    NODE_ENV: 'test', MONGODB_URI: mongoUri, REDIS_URL: redisUrl, FRONTEND_ORIGIN: 'http://localhost:3000',
+    JWT_ACCESS_SECRET: 'local-quote-client-test-access-secret-32',
+    JWT_REFRESH_SECRET: 'local-quote-client-test-refresh-secret-32',
+  });
+  const { default: mongoose } = await import('mongoose');
+  const { default: jwt } = await import('jsonwebtoken');
+  const { app } = await import('../src/app.js');
+  const { User } = await import('../src/models/user.model.js');
+  const { Role } = await import('../src/models/role.model.js');
+  const { Quote } = await import('../src/models/quote.model.js');
+  const { Package } = await import('../src/models/package.model.js');
+  const { closeQueues, getQueue, QUEUE_NAMES } = await import('../src/jobs/queues/registry.js');
+  const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
+  const { enqueuePendingClientEmails } = await import('../src/services/client-quote-delivery.service.js');
+
+  await mongoose.connect(mongoUri, { dbName: `quote_flow_${randomUUID().replaceAll('-', '')}` });
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    await Promise.all([User.init(), Role.init(), Quote.init()]);
+    const [adminRole, employeeRole, delegatedRole] = await Role.create([
+      { name: 'Super Admin', permissions: ['clients.manage'] }, { name: 'Employee' },
+      { name: 'Admin', permissions: ['clients.manage'] }, { name: 'Client' },
+    ]);
+    const [admin, employee, delegated] = await Promise.all([adminRole, employeeRole, delegatedRole].map((role, index) => User.create({
+      firstName: 'Fixture', lastName: role.name, employeeId: `STAFF-${index}`,
+      email: `staff-${index}@example.invalid`, passwordHash: 'test', roles: [role._id],
+    })));
+    const plan = await Package.create({ category: 'websites', name: 'Fixture package', price: '500', priceType: 'fixed', taxRate: 12, termsAndConditions: 'Test terms' });
+    const request = (path, method, user, body) => fetch(`http://127.0.0.1:${server.address().port}/api/v1${path}`, {
+      method, headers: {
+        'content-type': 'application/json',
+        ...(user && { authorization: `Bearer ${jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
+          subject: String(user.id), issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
+        })}` }),
+      }, body: JSON.stringify(body),
+    });
+    const expect = async (path, method, user, body, status = 200) => {
+      const response = await request(path, method, user, body);
+      const payload = await response.json();
+      assert.equal(response.status, status, JSON.stringify(payload));
+      return payload.data;
+    };
+    const delegatedSession = await expect('/auth/me', 'GET', delegated);
+    assert.equal(delegatedSession.user.role, 'admin');
+    assert.equal(delegatedSession.user.quoteClientAdmin, true);
+    await expect('/employees', 'GET', delegated, undefined, 403);
+    const primary = [];
+    for (const [index, staff] of [admin, employee].entries()) {
+      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, sendInvitation: true };
+      const { client } = await expect('/clients', 'POST', staff, input, 201);
+      assert.match(client.clientId, /^CLI-\d+$/);
+      assert.equal(client.invitationStatus, 'Pending');
+      await expect('/clients', 'POST', staff, input, 409);
+      assert.ok((await expect('/quotes/clients', 'GET', staff)).clients.some(({ id, clientId }) => id === client.id && clientId === client.clientId));
+      const quoteInput = {
+        clientId: client.id, clientEmail: 'override@example.invalid', title: 'Preserved proposal', description: 'Preserved scope',
+        items: [{ title: 'Package deliverable', packageId: String(plan._id), rate: 500, quantity: 2, taxable: true }],
+        taxRate: 12, terms: 'Test terms', createdDate: '2026-12-12', validUntil: '2090-01-01',
+        sendToClient: true, creationKey: randomUUID(),
+      };
+      await expect('/quotes', 'POST', staff, { ...quoteInput, clientId: staff.id }, 404);
+      const { quote } = await expect('/quotes', 'POST', staff, quoteInput, 201);
+      assert.equal(quote.status, 'Sent');
+      assert.equal(quote.total, 1120);
+      assert.equal(quote.clientEmail, client.email);
+      assert.equal(quote.clientCode, client.clientId);
+      assert.equal(quote.creationHash, undefined);
+      assert.equal((await expect('/quotes', 'POST', staff, quoteInput)).quote._id, quote._id);
+      await expect('/quotes', 'POST', staff, { ...quoteInput, title: 'Changed after save' }, 409);
+      assert.equal((await expect(`/quotes/${quote._id}/send`, 'POST', staff)).quote.quoteDelivery.attempt, 1);
+      primary.push({ client, quote, quoteInput });
+    }
+    assert.notEqual(primary[0].client.clientId, primary[1].client.clientId);
+    assert.equal((await expect('/clients', 'GET', admin)).clients.length, 2);
+    assert.equal(await Quote.countDocuments(), 2);
+    const draft = (await expect('/quotes', 'POST', admin, { ...primary[0].quoteInput, sendToClient: false, creationKey: randomUUID() }, 201)).quote;
+    await expect('/clients', 'POST', primary[0].client, { name: 'Forbidden' }, 403);
+    await expect('/quotes', 'POST', primary[0].client, primary[0].quoteInput, 403);
+
+    await enqueuePendingClientEmails();
+    await enqueuePendingClientEmails();
+    const queue = getQueue(QUEUE_NAMES.email);
+    const jobs = await queue.getJobs(['waiting']);
+    assert.equal(jobs.length, 4);
+    const messages = [];
+    const processEmail = createEmailProcessor({ sendEmail: async (message) => messages.push(message) });
+    const failedInvite = jobs.find(({ data }) => data.template === 'client-invitation' && data.userId === primary[0].client.id);
+    const rejectInvitation = createEmailProcessor({ sendEmail: async () => { throw new Error('Brevo rejected the email (HTTP 401).'); } });
+    assert.deepEqual(await rejectInvitation(failedInvite), { delivered: false });
+    const retryPath = `/clients/${primary[0].client.id}/retry-invitation`;
+    await expect(retryPath, 'POST', employee, undefined, 403);
+    await expect(retryPath, 'POST', primary[0].client, undefined, 403);
+    const retries = await Promise.all([request(retryPath, 'POST', admin), request(retryPath, 'POST', admin)]);
+    assert.ok(retries.some(({ status }) => status === 200));
+    assert.ok(retries.every(({ status }) => [200, 409].includes(status)));
+    const retried = await User.findById(primary[0].client.id).select('+clientInvite').lean();
+    assert.equal(retried.clientInvite.attempt, 2);
+    assert.deepEqual(await processEmail(failedInvite), { delivered: false });
+    await enqueuePendingClientEmails();
+    await enqueuePendingClientEmails();
+    const retryJobs = (await queue.getJobs(['waiting'])).filter(({ data }) => data.template === 'client-invitation' && data.userId === primary[0].client.id && data.attempt === 2);
+    assert.equal(retryJobs.length, 1);
+    for (const job of [...jobs.filter(({ id }) => id !== failedInvite.id), ...retryJobs]) {
+      assert.deepEqual(await processEmail(job), { delivered: true });
+      assert.deepEqual(await processEmail(job), { delivered: false });
+    }
+    assert.equal(messages.length, 4);
+    await expect(retryPath, 'POST', admin, undefined, 409);
+    for (const [index, { quote, client }] of primary.entries()) {
+      const email = messages.find(({ to, attachments }) => to === client.email && attachments?.length);
+      assert.equal(email.attachments[0].filename, `Beltus-${quote.quoteNumber}.pdf`);
+      assert.match(email.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
+      assert.ok(email.html.includes(client.clientId));
+      assert.ok(email.html.includes(quote.title));
+      const invitation = messages.find(({ to, subject }) => to === client.email && subject.includes('sign-in details'));
+      assert.ok(invitation.html.includes(client.email));
+      assert.ok(invitation.html.includes(client.clientId));
+      assert.ok(invitation.html.includes('/login?type=client'));
+      assert.equal(invitation.html.includes('/reset-password'), false);
+      const password = invitation.html.match(/Password<\/strong> <code>([A-Za-z0-9]{16})<\/code>/)[1];
+      assert.match(password, /[A-Za-z]/);
+      assert.match(password, /\d/);
+      const identifier = index === 0 ? client.clientId : client.email;
+      const loginDetails = { identifier, password, loginType: 'client' };
+      await expect('/auth/login', 'POST', null, { ...loginDetails, loginType: 'admin' }, 401);
+      const login = await request('/auth/login', 'POST', null, loginDetails);
+      assert.equal(login.status, 200);
+      assert.ok(login.headers.get('set-cookie').includes('beltuzAccessToken='));
+      const { data } = await login.json();
+      assert.equal(data.user.clientId, client.clientId);
+      assert.equal(data.passwordSetupToken, undefined);
+      assert.equal((await expect('/auth/login', 'POST', null, loginDetails)).user.clientId, client.clientId);
+      const { quotes } = await expect('/quotes/portal', 'GET', client);
+      assert.deepEqual(quotes.map(({ _id }) => _id), [quote._id]);
+      const download = await request(`/quotes/portal/${quote._id}/pdf?download=true`, 'GET', client);
+      assert.equal(download.status, 200);
+      assert.match(download.headers.get('content-disposition'), /^attachment;/);
+      assert.match(download.headers.get('cache-control'), /private, no-store/);
+      assert.equal((await Quote.findById(quote._id).lean()).quoteDelivery.status, 'Sent');
+    }
+    assert.equal((await request(`/quotes/portal/${draft._id}/pdf`, 'GET', primary[0].client)).status, 404);
+    assert.equal((await request(`/quotes/portal/${primary[0].quote._id}/pdf`, 'GET', primary[1].client)).status, 404);
+    assert.equal((await request(`/quotes/${primary[0].quote._id}/pdf`, 'GET', employee)).status, 404);
+
+    const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
+    const createClientInvitationCredentials = async (user) => {
+      const token = randomBytes(32).toString('hex');
+      const password = 'Legacy42';
+      await PasswordResetToken.create({
+        userId: user._id, email: user.email, expiresAt: new Date(Date.now() + 60_000),
+        tokenHash: createHash('sha256').update(token).digest('hex'),
+        temporaryPasswordHash: createHmac('sha256', process.env.JWT_REFRESH_SECRET)
+          .update(`beltus-client-invite:${user._id}:${password}`).digest('hex'),
+        temporaryPasswordAttempts: 0,
+      });
+      return { token, password };
+    };
+
+    const { client: legacy } = await expect('/clients', 'POST', admin, {
+      name: 'Legacy Client', company: 'Example Company', email: 'legacy-client@example.invalid', sendInvitation: true,
+    }, 201);
+    await User.updateOne({ _id: legacy.id }, {
+      $set: { clientInvite: { status: 'Sent', attempt: 1, updatedAt: new Date() } },
+      $unset: { clientInvitePasswordPending: '' },
+    });
+    const { token: legacyToken, password: legacyPassword } = await createClientInvitationCredentials(await User.findById(legacy.id).lean());
+    const legacyLogin = { identifier: legacy.clientId, password: legacyPassword, loginType: 'client' };
+    await expect('/auth/login', 'POST', null, legacyLogin, 401);
+    assert.equal((await expect('/clients', 'GET', admin)).clients.find(({ id }) => id === legacy.id).legacyInvitation, true);
+    const reissuePath = `/clients/${legacy.id}/retry-invitation`;
+    await expect(reissuePath, 'POST', admin, {}, 409);
+    await expect(reissuePath, 'POST', employee, { replaceLegacyPassword: true }, 403);
+    await expect(reissuePath, 'POST', admin, { replaceLegacyPassword: true });
+    const reissueJob = { data: { template: 'client-invitation', userId: legacy.id, attempt: 2, idempotencyKey: 'legacy-reissue' } };
+    assert.deepEqual(await processEmail(reissueJob), { delivered: true });
+    assert.deepEqual(await processEmail(reissueJob), { delivered: false });
+    const replacementPassword = messages.at(-1).html.match(/Password<\/strong> <code>([A-Za-z0-9]{16})<\/code>/)[1];
+    await expect('/auth/reset-password', 'POST', null, { token: legacyToken, password: 'replacement-password' }, 400);
+    for (const identifier of [legacy.clientId, legacy.email]) {
+      const session = await expect('/auth/login', 'POST', null, { identifier, password: replacementPassword, loginType: 'client' });
+      assert.equal(session.user.clientId, legacy.clientId);
+      assert.equal(session.passwordSetupToken, undefined);
+    }
+
+    const sendPath = `/quotes/${draft._id}/send`;
+    const queued = await expect(sendPath, 'POST', admin);
+    assert.equal(queued.quote.quoteDelivery.status, 'Pending');
+    const rejected = createEmailProcessor({ sendEmail: async () => { throw new Error('Brevo rejected the email (HTTP 401).'); } });
+    const draftJob = { data: { template: 'client-quote', quoteId: draft._id, attempt: 1, idempotencyKey: 'draft-1' } };
+    assert.deepEqual(await rejected(draftJob), { delivered: false });
+    assert.equal((await Quote.findById(draft._id).lean()).quoteDelivery.status, 'Failed');
+    assert.equal((await expect(sendPath, 'POST', admin)).quote.quoteDelivery.attempt, 2);
+    assert.deepEqual(await processEmail(draftJob), { delivered: false });
+    assert.deepEqual(await processEmail({ data: { ...draftJob.data, attempt: 2, idempotencyKey: 'draft-2' } }), { delivered: true });
+
+    await t.test('delete removes a quote from MongoDB and keeps quotes linked to invoices', async () => {
+      const quotePath = `/quotes/${draft._id}`;
+      await expect(quotePath, 'DELETE', employee, undefined, 404);
+      await expect(quotePath, 'DELETE', admin);
+      assert.equal(await Quote.exists({ _id: draft._id }), null);
+
+      const protectedQuote = primary[0].quote;
+      await expect(`/quotes/${protectedQuote._id}/status`, 'PATCH', admin, { status: 'Accepted' });
+      await expect(`/quotes/${protectedQuote._id}`, 'DELETE', admin, undefined, 409);
+      assert.ok(await Quote.exists({ _id: protectedQuote._id }));
+    });
+
+    const { setName } = await mongoose.connection.db.admin().command({ hello: 1 });
+    await t.test('delete removes a client and account data from MongoDB', { skip: !setName }, async () => {
+      const { ClientDetails } = await import('../src/models/client-details.model.js');
+      const { RefreshSession } = await import('../src/models/refresh-session.model.js');
+      const { client, quote } = primary[1];
+      const clientPath = `/clients/${client.id}`;
+      const related = { userId: client.id };
+      await createClientInvitationCredentials(await User.findById(client.id).lean());
+      assert.ok(await RefreshSession.exists(related));
+      assert.ok(await PasswordResetToken.exists(related));
+      assert.ok(await ClientDetails.exists(related));
+      await expect(clientPath, 'DELETE', employee, undefined, 403);
+      await expect(`/clients/${employee.id}`, 'DELETE', admin, undefined, 404);
+      await expect(clientPath, 'DELETE', admin);
+      assert.equal(await User.exists({ _id: client.id }), null);
+      assert.equal(await ClientDetails.exists(related), null);
+      assert.equal(await RefreshSession.exists(related), null);
+      assert.equal(await PasswordResetToken.exists(related), null);
+      assert.ok(await Quote.exists({ _id: quote._id }));
+      await expect('/auth/me', 'GET', client, undefined, 401);
+      await expect(clientPath, 'DELETE', admin, undefined, 404);
+      const replacement = await expect('/clients', 'POST', employee, {
+        name: 'Replacement Client', company: 'Example Company', email: client.email, sendInvitation: true,
+      }, 201);
+      assert.notEqual(replacement.client.clientId, client.clientId);
+      assert.equal(replacement.client.email, client.email);
+    });
+
+    await t.test('registration reclaims a previously soft-deleted client email and recovers a stale ID counter', { skip: !setName }, async () => {
+      const { ClientDetails } = await import('../src/models/client-details.model.js');
+      const { Counter } = await import('../src/models/counter.model.js');
+      const email = 'previously-deleted@example.invalid';
+      const payload = { name: 'Returning Client', company: 'Example Company', email, sendInvitation: true };
+      const { client: original } = await expect('/clients', 'POST', admin, payload, 201);
+      await User.updateOne({ _id: original.id }, { $set: { isActive: false, deletedAt: new Date() } });
+      await createClientInvitationCredentials(await User.findById(original.id).lean());
+      await Counter.updateOne({ _id: 'client' }, { $set: { value: 0 } });
+      const { client: allocated } = await expect('/clients', 'POST', admin, {
+        ...payload, email: 'stale-id-counter@example.invalid',
+      }, 201);
+      assert.ok(Number(allocated.clientId.slice(4)) > Number(original.clientId.slice(4)));
+      await Counter.updateOne({ _id: 'client' }, { $set: { value: 0 } });
+
+      const attempts = await Promise.all([
+        request('/clients', 'POST', admin, { ...payload, email: email.toUpperCase() }),
+        request('/clients', 'POST', employee, payload),
+      ]);
+      assert.deepEqual(attempts.map(({ status }) => status).sort(), [201, 409]);
+      const { data: { client: replacement } } = await attempts.find(({ status }) => status === 201).json();
+      assert.notEqual(replacement.clientId, original.clientId);
+      assert.equal(replacement.email, email);
+      assert.equal(replacement.invitationStatus, 'Pending');
+      assert.equal(await User.exists({ _id: original.id }), null);
+      assert.equal(await ClientDetails.exists({ userId: original.id }), null);
+      assert.equal(await PasswordResetToken.exists({ userId: original.id }), null);
+
+      await User.updateOne({ _id: replacement.id }, { $set: { isActive: false } });
+      await expect('/clients', 'POST', admin, payload, 409);
+      assert.ok(await User.exists({ _id: replacement.id }));
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await closeQueues();
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  }
+});

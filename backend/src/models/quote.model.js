@@ -34,6 +34,9 @@ const quoteSchema = new mongoose.Schema({
   createdDate: { type: Date, default: Date.now },
   validUntil: { type: Date, required: true },
   terms: { type: String, trim: true, maxlength: 5000, default: '' },
+  clientCode: { type: String, maxlength: 32, default: '' },
+  creationHash: { type: String, select: false },
+  quoteDelivery: { type: mongoose.Schema.Types.Mixed },
   emailSentAt: { type: Date, default: null },
   acceptedAt: { type: Date, default: null },
   declinedAt: { type: Date, default: null },
@@ -51,5 +54,7 @@ const quoteSchema = new mongoose.Schema({
 
 quoteSchema.index({ status: 1, createdDate: -1 });
 quoteSchema.index({ clientId: 1, createdDate: -1 });
+
+quoteSchema.index({ 'quoteDelivery.status': 1, 'quoteDelivery.updatedAt': 1 }, { sparse: true });
 
 export const Quote = mongoose.models.Quote || mongoose.model('Quote', quoteSchema);

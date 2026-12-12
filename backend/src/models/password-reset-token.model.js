@@ -3,6 +3,9 @@ import mongoose from 'mongoose';
 const passwordResetTokenSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   tokenHash: { type: String, required: true, unique: true, select: false },
+  email: { type: String, lowercase: true, trim: true, maxlength: 254 },
+  temporaryPasswordHash: { type: String, select: false },
+  temporaryPasswordAttempts: Number,
   expiresAt: { type: Date, required: true },
 }, { timestamps: true, collection: 'password_reset_tokens' });
 

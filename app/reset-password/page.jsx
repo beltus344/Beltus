@@ -1,12 +1,12 @@
 import ResetPasswordForm from '@/components/forms/ResetPasswordForm';
 import { buildMetadata } from '@/lib/seo';
 
-export const metadata = buildMetadata({
+export const metadata = { ...buildMetadata({
   title: 'Reset your Beltus password',
   description: 'Set a new password for your Beltus account.',
   path: '/reset-password',
   noIndex: true,
-});
+}), referrer: 'no-referrer' };
 
 export default async function ResetPasswordPage({ searchParams }) {
   const params = await searchParams;

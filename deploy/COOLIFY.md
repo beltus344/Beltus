@@ -39,3 +39,10 @@ Compose reads the optional service files configured by `BELTUS_BACKEND_ENV_FILE`
 6. On a separate staging resource, use a disposable replica set and production-equivalent API database privileges. Confirm the detailed collections' TTL indexes, test signed country headers if enabled, test consent and revocation across tabs, and verify the secured report on current iOS Safari and Android Chrome before approving production. Keep staging domain credentials, Redis queues, and analytics storage separate from production.
 
 The backend example uses placeholders. Credentials previously committed to Git require rotation through the provider and coordinated updates wherever they are used. Keep Redis snapshots outside source control. Removing the snapshot from current Git tracking preserves the local data file, and earlier Git revisions still contain the original snapshot.
+
+
+## Client setup and quote email
+
+The API saves client sign-in and quote emails as pending. The worker reads pending records on startup and every 30 seconds. If the dashboard shows Pending, check the worker readiness and logs before retrying. API, Redis and worker need to run together, with the API and worker pointed at the same MongoDB database. Set the worker's Brevo credentials and public frontend origin so the client receives a usable sign-in link.
+
+In Admin → Clients, use Refresh to check the sign-in email status. Use Retry sign-in email for a failed attempt. In Quotes, check the email status on the existing quote and use its send action to retry a failed attempt. For Needs review or Sent, check Brevo transactional logs for the recipient before attempting further delivery.

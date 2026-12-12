@@ -36,7 +36,7 @@ const leaveDays = z.object({ opening: days, availed: days, balance: days });
 const optionalText = (max) => z.string().trim().max(max).default('');
 const templatePayslip = z.object({
   slipNumber: optionalText(48),
-  designation: z.string().trim().min(1).max(100),
+  designation: optionalText(100),
   pfNumber: optionalText(40),
   uan: optionalText(20),
   esicNumber: optionalText(24),

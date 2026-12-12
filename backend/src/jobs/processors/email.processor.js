@@ -5,6 +5,7 @@ import { User } from '../../models/user.model.js';
 import { PasswordResetToken } from '../../models/password-reset-token.model.js';
 import { EmployeeDetails } from '../../models/employee-details.model.js';
 import { generateOfferLetterPdf } from '../../services/offer-letter.service.js';
+import { deliverClientEmail } from '../../services/client-quote-delivery.service.js';
 import { deliverPayrollPayslip } from '../../services/payroll-delivery.service.js';
 import { emailJobSchema } from '../queues/email.queue.js';
 
@@ -21,6 +22,7 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
 }, updateOfferLetterStatus = (userId, status) => EmployeeDetails.updateOne({ userId }, { $set: Object.fromEntries(Object.entries(status).map(([key, value]) => [`offerLetterEmail.${key}`, value])) }) } = {}) {
   return async function processEmail(job) {
     const data = emailJobSchema.parse(job.data);
+    if (data.template === 'client-quote' || data.template === 'client-invitation') return deliverClientEmail(data, sendEmail);
     if (data.template === 'payroll-payslip') return deliverPayrollPayslip(data, sendEmail);
     if (data.template === 'employee-account-created') {
       const user = await findUser(data.userId);

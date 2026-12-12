@@ -283,7 +283,18 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     const paidDownload = await request(employee, `/me/${branded.id}/payslip`);
     assert.deepEqual(Buffer.from(await paidDownload.arrayBuffer()), brandedPdf);
 
-
+    const { leave, daysPaid, arrearsDaysPaid, specialAllowance, employeePf, professionalTax } = templateIssue.payslip;
+    const withoutDetails = {
+      ...templateIssue, period: '2026-05',
+      payslip: { leave, daysPaid, arrearsDaysPaid, specialAllowance, employeePf, professionalTax },
+    };
+    const optionalDetailsSlip = await expect(admin, '/payslips', 'POST', withoutDetails);
+    const optionalDetailsRecord = await PayrollItem.findById(optionalDetailsSlip.id).lean();
+    assert.equal(optionalDetailsRecord.snapshot.designation, 'Software Developer');
+    assert.equal(optionalDetailsSlip.emailStatus, 'Pending');
+    const optionalDetailsPdf = await request(employee, `/me/${optionalDetailsSlip.id}/payslip`);
+    assert.equal(optionalDetailsPdf.status, 200);
+    assert.match(optionalDetailsPdf.headers.get('content-type'), /application\/pdf/);
 
   } finally {
     globalThis.fetch = networkFetch;

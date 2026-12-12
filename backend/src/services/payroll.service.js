@@ -125,7 +125,7 @@ export async function issuePayslip(input, actor, session) {
     ...person, ...calculation,
     companyDetails: settings?.companyDetails || 'Beltus India Private Limited\n26 Chittaranjan Avenue, Kolkata 700012\nbeltus.in',
     issueRequestHash: requestHash, issuedStatus: status, dueDate: payment?.date || null,
-    ...(template && { designation: template.designation, payslipTemplate: 'beltus-png-v1' }),
+    ...(template && { designation: template.designation || person.designation, payslipTemplate: 'beltus-png-v1' }),
   };
   const item = new PayrollItem({
     _id: id, employee, period, status, snapshot, approvedBy: actor.id,

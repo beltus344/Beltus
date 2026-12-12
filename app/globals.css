@@ -1241,3 +1241,17 @@
   .crm-visual-toolbar > button, .crm-visual-toolbar > select { min-height: 44px; }
   .crm-visual-content { padding: 10px; }
 }
+
+.crm-quote-heading-copy { flex: 1; min-width: 0; }
+.crm-quote-heading-actions { display: flex; flex: none; align-items: center; gap: .5rem; }
+.crm-client-layer {
+  margin: auto;
+  max-height: calc(100dvh - var(--keyboard-inset, 0px) - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.crm-client-layer::backdrop { background: #211a1466; }
+
+@media (max-width: 420px) {
+  .crm-quote-heading-actions { gap: .25rem; }
+}

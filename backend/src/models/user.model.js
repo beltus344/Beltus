@@ -16,6 +16,8 @@ const userSchema = new mongoose.Schema({
   firstName: { type: String, required: true, trim: true, maxlength: 80 },
   lastName: { type: String, required: true, trim: true, maxlength: 80 },
   employeeProfile: { type: mongoose.Schema.Types.Mixed, default: {} },
+  clientInvite: { type: mongoose.Schema.Types.Mixed, select: false },
+  clientInvitePasswordPending: { type: Boolean, select: false },
   clientProfile: { type: mongoose.Schema.Types.Mixed, default: {} },
   roles: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
   isActive: { type: Boolean, default: true },
@@ -23,5 +25,7 @@ const userSchema = new mongoose.Schema({
 }, { timestamps: true, collection: 'users' });
 
 userSchema.index({ isActive: 1, deletedAt: 1 });
+
+userSchema.index({ 'clientInvite.status': 1, 'clientInvite.updatedAt': 1 }, { sparse: true });
 
 export const User = mongoose.models.User || mongoose.model('User', userSchema);
