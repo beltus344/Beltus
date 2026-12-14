@@ -117,6 +117,7 @@
 .crm-avatar-orange { background:#ffeadc; color:#b55b2c; }.crm-avatar-blue {background:#e5effb;color:#4771a1}.crm-avatar-purple{background:#eee9fb;color:#7758a2}.crm-avatar-green{background:#e5f3e9;color:#4a8556}.crm-avatar-pink{background:#fbe8ee;color:#a65570}
 .crm-icon-button { display:grid; width:32px; height:32px; flex:0 0 32px; place-items:center; border:0; border-radius:9px; background:transparent; color:#88847e; cursor:pointer; }
 .crm-icon-button:hover { background:#f5f2ef; color:#514b45; }
+.crm-task-delete:hover,.crm-task-delete:focus-visible { background:#fff0ee; color:#a83a34; }
 .crm-main { display:flex; min-width:0; height:100vh; height:100dvh; min-height:0; flex:1; flex-direction:column; overflow:hidden; }
 .crm-topbar { position:relative; z-index:5; display:flex; height:62px; flex:0 0 62px; align-items:center; gap:0.5rem; padding:0 38px; border-bottom:1px solid var(--crm-line); background:rgba(255,255,255,.92); backdrop-filter:blur(12px); }
 .crm-breadcrumb { display:flex; align-items:center; min-width:0; margin-inline-end:auto; gap:0.5rem; color:#918d87; font-size:0.8125rem; line-height:1.35; }

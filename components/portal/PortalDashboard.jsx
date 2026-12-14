@@ -426,6 +426,10 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const openProjects = projects.filter((project) => !['Completed', 'Declined'].includes(project.status));
   const pipelineValue = openProjects.reduce((sum, project) => sum + (Number(project.estimatedValue) || 0), 0);
   const completeTask = (id) => setData((current) => ({ ...current, tasks: current.tasks.map((task) => task.id === id ? { ...task, done: !task.done } : task) }));
+  const deleteTask = (task) => {
+    if (!window.confirm(`Delete “${task.title}”?`)) return;
+    setData((current) => ({ ...current, tasks: current.tasks.filter(({ id }) => id !== task.id) }));
+  };
   const addContact = (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -705,7 +709,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
 
           {section === 'leads' && <ProjectManagement session={session} projects={projects} onProjectsChange={setProjects} />}
 
-          {section === 'tasks' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{data.tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div><button className="crm-primary-button" onClick={() => setData((current) => ({ ...current, tasks: [{ id: `t${Date.now()}`, title: 'New follow-up', related: 'Add contact details', date: 'Today', done: false, priority: 'Normal' }, ...current.tasks] }))} type="button"><Plus size={17} /> Add task</button></div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{data.tasks.filter((task) => task.done).length} of {data.tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">{data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} />)}</div></section></>}
+          {section === 'tasks' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{data.tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div><button className="crm-primary-button" onClick={() => setData((current) => ({ ...current, tasks: [{ id: `t${Date.now()}`, title: 'New follow-up', related: 'Add contact details', date: 'Today', done: false, priority: 'Normal' }, ...current.tasks] }))} type="button"><Plus size={17} /> Add task</button></div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{data.tasks.filter((task) => task.done).length} of {data.tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">
+            {data.tasks.length ? data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} onDelete={deleteTask} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
+          </div></section></>}
 
           {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} />}
 
@@ -730,7 +736,23 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
 function StatCard({ title, value, hint, icon: Icon, tone, trend }) { return <article className="crm-stat-card"><div className="crm-stat-top"><span>{title}</span><span className={`crm-stat-icon tone-${tone}`}><Icon size={18} /></span></div><strong className="crm-stat-value">{value}</strong><span className="crm-stat-hint">{hint}</span><div className="crm-stat-trend"><ArrowUpRight size={14} />{trend}</div></article>; }
 function PanelHeading({ title, caption, action, onAction }) { return <div className="crm-panel-heading"><div><h2>{title}</h2><p>{caption}</p></div><button type="button" onClick={onAction}>{action}<ArrowUpRight size={14} /></button></div>; }
 function ContactTable({ contacts }) { return <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Contact table"><table className="crm-table"><thead><tr><th>CONTACT</th><th>COMPANY</th><th>EMAIL</th><th>STATUS</th><th>SOURCE</th></tr></thead><tbody>{contacts.length ? contacts.map((person) => <tr key={person.id}><td><div className="crm-table-person"><span className={`crm-avatar crm-avatar-${person.color}`}>{person.initials}</span><span><strong>{person.name}</strong><small>{person.phone || 'Phone not added'}</small></span></div></td><td>{person.company}</td><td><a href={`mailto:${person.email}`}>{person.email}</a></td><td><span className={`crm-contact-status ${person.status === 'Customer' ? 'customer' : 'lead'}`}><i />{person.status}</span></td><td>{person.source}</td></tr>) : <tr><td colSpan="5" className="crm-empty">No matching contacts. Try another search.</td></tr>}</tbody></table></div>; }
-function TaskRow({ task, onToggle }) { return <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}><button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>{task.done && <Check size={13} />}</button><div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div><span className="crm-task-date"><CalendarDays size={14} />{task.date}</span><span className={`crm-priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span></div>; }
+function TaskRow({ task, onToggle, onDelete }) {
+  return (
+    <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}>
+      <button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>
+        {task.done && <Check size={13} />}
+      </button>
+      <div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div>
+      <span className="crm-task-date"><CalendarDays size={14} />{task.date}</span>
+      <span className={`crm-priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span>
+      {onDelete && (
+        <button type="button" className="crm-icon-button crm-task-delete" onClick={() => onDelete(task)} title="Delete task" aria-label={`Delete task: ${task.title}`}>
+          <Trash2 size={16} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 function ProfileAvatar({ settings, fallback, large = false }) {
   const letter = settings?.displayName?.trim()?.slice(0, 1).toUpperCase() || fallback?.slice(0, 1).toUpperCase() || 'A';
