@@ -12,6 +12,7 @@ import ScrollProgress from '@/components/layout/ScrollProgress';
 export default function SiteChrome({ children }) {
   const pathname = usePathname();
   const inWorkspace = pathname === '/employee-payments' || pathname === '/portal' || pathname.startsWith('/portal/');
+  const inAccessFlow = pathname === '/login' || pathname === '/reset-password';
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -48,7 +49,7 @@ export default function SiteChrome({ children }) {
       {!inWorkspace && <>
         <Footer />
         <WhatsAppFab />
-        <Chatbot />
+        {!inAccessFlow && <Chatbot />}
       </>}
     </>
   );

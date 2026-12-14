@@ -3,7 +3,7 @@ import styles from './BeltusLoading.module.css';
 
 export default function HomeLoadingIntro() {
   return (
-    <div className={`${styles.screen} ${styles.homeIntro}`} role="status">
+    <div className={`${styles.screen} ${styles.homeIntro}`} role="status" data-home-loading-intro>
       <div className={styles.content}>
         <div className={styles.emblem} aria-hidden="true">
           <span className={styles.orbit} />

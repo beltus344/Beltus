@@ -41,13 +41,31 @@ export default function Chatbot() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [greetingVisible, setGreetingVisible] = useState(false);
+  const greetingDismissed = useRef(false);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setGreetingVisible(true), 1400);
-    return () => window.clearTimeout(timer);
+    let active = true;
+    const showGreeting = () => {
+      if (active && !greetingDismissed.current) setGreetingVisible(true);
+    };
+    const intro = document.querySelector('[data-home-loading-intro]');
+    const animation = intro?.getAnimations?.()[0];
+    const waitingForIntro = animation && animation.playState !== 'finished';
+    if (waitingForIntro) animation.finished.then(showGreeting, showGreeting);
+    const timer = waitingForIntro ? null : window.setTimeout(showGreeting, 1400);
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!greetingVisible) return;
+    const timer = window.setTimeout(() => setGreetingVisible(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [greetingVisible]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -79,6 +97,7 @@ export default function Chatbot() {
   }
 
   function dismissGreeting() {
+    greetingDismissed.current = true;
     setGreetingVisible(false);
   }
 
