@@ -67,7 +67,7 @@
   z-index: 100;
   inset: 0;
   background: radial-gradient(ellipse 22rem 19rem at center, #fff1e8, transparent), #fffdfb;
-  animation: introExit 180ms ease 2820ms forwards;
+  animation: introExit 180ms ease 820ms forwards;
 }
 
 .homeIntro .content {
@@ -111,7 +111,8 @@
 }
 
 .homeIntro .orbit {
-  animation-iteration-count: 2;
+  animation-duration: 1s;
+  animation-iteration-count: 1;
 }
 
 @keyframes wordmarkReveal {
@@ -135,6 +136,6 @@
   }
 
   .homeIntro {
-    animation: introExit 1ms step-end 2999ms forwards;
+    animation: introExit 1ms step-end 999ms forwards;
   }
 }
