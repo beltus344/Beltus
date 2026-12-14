@@ -53,7 +53,7 @@ export const services = [
     eyebrow: 'Organic Growth',
     tagline: 'SEO Company in Kolkata That Turns Searches Into Leads',
     summary:
-      'Keyword research, technical clean-up, on-page structure and authority building — a single search strategy that connects what your buyers type to the pages that answer them.',
+      'Looking for an SEO company in Kolkata? Beltus delivers SEO services that bring traffic and leads. Get a free SEO audit from our team today.',
     intro:
       'SEO is not a switch you flip. It is a compounding system of research, structure, content and technical hygiene. We build that system around your commercial priorities, then measure it against qualified traffic and enquiries.',
     highlights: [
