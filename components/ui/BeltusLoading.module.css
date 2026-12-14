@@ -1,0 +1,63 @@
+.screen {
+  display: grid;
+  min-block-size: 70vh;
+  place-items: center;
+  padding: 1.5rem;
+  background: radial-gradient(ellipse 22rem 16rem at center, #fff1e8 0%, transparent 100%), #fbfaf8;
+}
+
+.workspace {
+  min-block-size: 100vh;
+  min-block-size: 100svh;
+}
+
+.content {
+  display: grid;
+  justify-items: center;
+  gap: 1.375rem;
+  text-align: center;
+}
+
+.emblem {
+  position: relative;
+  display: grid;
+  inline-size: clamp(5.5rem, 22vw, 6.75rem);
+  aspect-ratio: 1;
+  place-items: center;
+}
+
+.orbit {
+  position: absolute;
+  inset: 0;
+  border: 2px solid #eedbd0;
+  border-block-start-color: #c85c32;
+  border-inline-end-color: #df7847;
+  border-radius: 50%;
+  animation: rotate 1.5s linear infinite;
+}
+
+.logo {
+  display: block;
+  inline-size: 63%;
+  block-size: auto;
+  border-radius: 50%;
+  box-shadow: 0 8px 20px #9d492536;
+}
+
+.label {
+  margin: 0;
+  color: #62564d;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+@keyframes rotate {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orbit {
+    animation: none;
+  }
+}

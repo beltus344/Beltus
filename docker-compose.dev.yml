@@ -19,16 +19,68 @@ services:
       watch:
         - action: sync
           initial_sync: true
-          path: .
-          target: /app
-          ignore:
-            - backend/
-            - deploy/
-            - .env*
-            - docker-compose*
-            - Dockerfile
-            - package.json
-            - package-lock.json
+          path: app
+          target: /app/app
+        - action: sync
+          initial_sync: true
+          path: components
+          target: /app/components
+        - action: sync
+          initial_sync: true
+          path: data
+          target: /app/data
+        - action: sync
+          initial_sync: true
+          path: lib
+          target: /app/lib
+        - action: sync
+          initial_sync: true
+          path: public
+          target: /app/public
+        - action: sync
+          initial_sync: true
+          path: redux
+          target: /app/redux
+        - action: sync
+          initial_sync: true
+          path: services
+          target: /app/services
+        - action: sync
+          initial_sync: true
+          path: next.config.mjs
+          target: /app/next.config.mjs
+        - action: sync
+          initial_sync: true
+          path: postcss.config.js
+          target: /app/postcss.config.js
+        - action: sync
+          initial_sync: true
+          path: tailwind.config.js
+          target: /app/tailwind.config.js
+        - action: sync
+          initial_sync: true
+          path: jsconfig.json
+          target: /app/jsconfig.json
+        - action: sync
+          initial_sync: true
+          path: proxy.js
+          target: /app/proxy.js
+        - action: sync
+          initial_sync: true
+          path: instrumentation.js
+          target: /app/instrumentation.js
+        - action: sync
+          initial_sync: true
+          path: instrumentation-client.js
+          target: /app/instrumentation-client.js
+        - action: sync
+          initial_sync: true
+          path: sentry.edge.config.js
+          target: /app/sentry.edge.config.js
+        - action: sync
+          initial_sync: true
+          path: sentry.server.config.js
+          target: /app/sentry.server.config.js
         - action: sync
           initial_sync: true
           path: backend/src/config/brevo.mjs

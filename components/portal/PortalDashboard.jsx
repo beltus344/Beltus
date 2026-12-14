@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Logo from '@/components/ui/Logo';
+import BeltusLoading from '@/components/ui/BeltusLoading';
 import {
   Activity, ArrowUpRight, BriefcaseBusiness, Building2, CalendarDays, GraduationCap, Landmark,
   Cake, Check, ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard,
   ArrowDownToLine, Eye, FileText, LogOut, Mail, Menu, MoreHorizontal, Pencil, Plus, Search, Settings, Settings2, Trash2, Users, UserRoundPlus, UserX, WalletCards, X,
 } from 'lucide-react';
+import { connectLocalWorkspace, workspaceStorageKey } from '@/lib/local-workspace';
 import { clearPortalSession, getPortalSession } from '@/lib/portalAuth';
 import { apiRequest } from '@/lib/api/client';
 import PasswordInput from '@/components/ui/PasswordInput';
@@ -20,10 +22,7 @@ import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 
-const STORAGE_KEY = 'beltus-crm-data-v1';
 const starterContactIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5']);
-const workspaceStorageKey = (user) => user?.quoteClientAdmin ? `${STORAGE_KEY}:quote-admin:${user.id}`
-  : user?.role === 'employee' ? `${STORAGE_KEY}:employee:${user.id}` : STORAGE_KEY;
 const employeeDepartments = ['Information Technology', 'Sales and Marketing'];
 const employeeDesignations = [
   'Senior Software Developer',
@@ -286,9 +285,23 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const { mobileNav, setMobileNav, drawerRef, drawerTriggerRef } = useWorkspaceDrawer();
   const [ready, setReady] = useState(false);
   const contentRef = useRef(null);
+  const workspaceConnection = useRef(null);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
+    let onStorage;
+    const applySavedWorkspace = (raw) => {
+      if (!active || !raw) return;
+      try {
+        const { contacts, leads, tasks, settings } = JSON.parse(raw);
+        if (![contacts, leads, tasks].every(Array.isArray) || !settings || typeof settings !== 'object') return;
+        setData((current) => {
+          if (JSON.stringify({ contacts: current.contacts, leads: current.leads, tasks: current.tasks, settings: current.settings }) === raw) return current;
+          return { ...current, contacts, leads, tasks, settings };
+        });
+      } catch { /* Ignore malformed browser storage. */ }
+    };
     (async () => {
       try {
         const user = await getPortalSession();
@@ -303,7 +316,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         if (user.role === 'employee') setEmployeeProfile(user.employeeProfile || {});
         let saved = null;
         const storageKey = workspaceStorageKey(user);
-        try { saved = JSON.parse(window.localStorage.getItem(storageKey) || 'null'); } catch { /* Keep the starter CRM data if local data is unreadable. */ }
+        workspaceConnection.current = await connectLocalWorkspace(user, applySavedWorkspace, controller.signal);
+        if (!active) return;
+        try {
+          const raw = workspaceConnection.current ? workspaceConnection.current.initialValue : window.localStorage.getItem(storageKey);
+          saved = JSON.parse(raw || 'null');
+        } catch { /* Keep the starter CRM data if local data is unreadable. */ }
         let employees = [];
         if (user.role === 'admin') {
           if (!user.quoteClientAdmin) {
@@ -351,19 +369,29 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
             settings: { ...initialData.settings, ...(saved?.settings || {}), avatar: user.profileImage || saved?.settings?.avatar || '' },
           });
         }
+        onStorage = (event) => {
+          if (event.storageArea === window.localStorage && event.key === storageKey && !workspaceConnection.current) applySavedWorkspace(event.newValue);
+        };
+        window.addEventListener('storage', onStorage);
         setReady(true);
       } catch {
         if (active) router.replace('/login');
       }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+      if (onStorage) window.removeEventListener('storage', onStorage);
+    };
   }, [router]);
 
   useEffect(() => {
     if (ready) {
       const { employees: _employees, ...localData } = data;
       const storageKey = workspaceStorageKey(session);
-      window.localStorage.setItem(storageKey, JSON.stringify(localData));
+      const snapshot = JSON.stringify(localData);
+      if (workspaceConnection.current) workspaceConnection.current.save(snapshot);
+      else window.localStorage.setItem(storageKey, snapshot);
     }
   }, [data, ready, session]);
 
@@ -562,7 +590,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (id === 'payroll' && window.location.pathname !== '/employee-payments') router.push('/employee-payments');
     if (id !== 'payroll' && window.location.pathname === '/employee-payments') window.history.replaceState(null, '', '/portal');
   };
-  if (!ready) return <div className="crm-loading" role="status">Loading your CRM…</div>;
+  if (!ready) return <BeltusLoading workspace />;
   if (session?.role === 'client') return <ClientPortal session={session} onLogout={logout} />;
 
   return (

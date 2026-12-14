@@ -74,14 +74,15 @@ To pause services, use `docker compose -p beltus --env-file .env.docker stop`. T
 
 The development override points the Docker frontend on `http://localhost:3100` to the same host API on port 4000 as the host frontend on `http://localhost:3000`. Start the host API with `npm run backend:dev` using `FRONTEND_ORIGIN=http://localhost:3000`. Both frontends use that API's database and credentials. For standalone Docker development, set `BELTUS_DEV_CRM_API_INTERNAL_URL=http://backend:4000` on the Compose command to use the container API and its configured database.
 
-To hot-reload the frontend on port 3100 while keeping the current API, worker, and Redis containers running, run these commands from the project directory.
+To run the Docker frontend on port 3100 with the same data as the host frontend on port 3000, keep the host frontend and API running and start the frontend watcher from the project directory.
 
 ```sh
-docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml up -d --build --no-deps --wait --wait-timeout 180 frontend
-docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml watch --no-up --prune=false frontend
+npm run docker:dev
 ```
 
-Leave the watch command running while you edit. A save updates the host development server on port 3000 and syncs eligible frontend files into the Docker development server on port 3100. Compose Watch rebuilds the frontend image when the dependency manifests change. Host environment files, dependencies, and Next.js build output stay outside the sync.
+This command starts only the Docker frontend. Both portals use the host API for server-backed records. When both development frontends are open at the `localhost` addresses with the same user, the portal on port 3100 also reads and updates the browser workspace on port 3000 for contacts, follow-ups, and profile settings stored on this device. Open both ports in the same browser profile.
+
+Leave the watch command running while you edit. A save updates the host development server on port 3000 and syncs eligible frontend files to port 3100. Watch rebuilds the frontend image when dependency manifests change. Host environment files, dependencies, and Next.js build output stay outside the sync.
 
 Use a separate Atlas database for a full development stack. For backend and worker source sync, start the override with Compose Watch from the same project directory.
 
