@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, MapPin, PlayCircle, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import NetworkCanvas from '@/components/animations/NetworkCanvas';
+import LazyNetworkCanvas from '@/components/animations/LazyNetworkCanvas';
 import WordReveal from '@/components/animations/WordReveal';
 import HeroVisual from '@/components/animations/HeroVisual';
 import Magnetic from '@/components/animations/MagneticButton';
@@ -31,7 +31,7 @@ export default function Hero() {
         <div className="noise" />
       </div>
 
-      <NetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.55]" />
+      <LazyNetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.55]" />
 
       <div className="container-x relative min-[1010px]:[--container-gutter:1rem] xl:[--container-gutter:2.5rem]">
         <div className="grid items-center gap-y-9 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:gap-x-10 lg:gap-y-6 xl:gap-x-14">

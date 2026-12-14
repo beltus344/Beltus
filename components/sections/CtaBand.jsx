@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, Mail, MessageCircle, Phone } from 'lucide-react';
 import Reveal from '@/components/animations/Reveal';
-import NetworkCanvas from '@/components/animations/NetworkCanvas';
+import LazyNetworkCanvas from '@/components/animations/LazyNetworkCanvas';
 import { site, whatsappHref } from '@/data/site';
 
 export default function CtaBand({
@@ -22,7 +22,7 @@ export default function CtaBand({
         <div className="absolute inset-0 grid-lines opacity-[0.15]" />
         <div className="noise" />
       </div>
-      <NetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-40" maxNodes={44} />
+      <LazyNetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-40" maxNodes={44} />
 
       <div className="container-x relative">
         <div className="mx-auto max-w-3xl text-center">

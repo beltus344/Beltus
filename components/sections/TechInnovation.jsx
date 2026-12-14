@@ -5,7 +5,7 @@ import { Cpu, GitBranch, Lock, Rocket, Server, Workflow } from 'lucide-react';
 import SectionHeading from '@/components/sections/SectionHeading';
 import Reveal from '@/components/animations/Reveal';
 import { StaggerGroup, StaggerItem } from '@/components/animations/StaggerGroup';
-import NetworkCanvas from '@/components/animations/NetworkCanvas';
+import LazyNetworkCanvas from '@/components/animations/LazyNetworkCanvas';
 import { techStack } from '@/data/content';
 
 const principles = [
@@ -43,7 +43,7 @@ export default function TechInnovation() {
                 <div className="absolute inset-0 grid-lines opacity-20" />
                 <div className="glow-blob left-1/2 top-1/2 h-[320px] w-[320px] -translate-x-1/2 -translate-y-1/2 bg-electric-600/30" />
               </div>
-              <NetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-40" maxNodes={36} />
+              <LazyNetworkCanvas className="pointer-events-none absolute inset-0 h-full w-full opacity-40" maxNodes={36} />
 
               <div className="relative">
                 <p className="text-[10.5px] font-semibold uppercase tracking-[0.2em] text-cyan-300">

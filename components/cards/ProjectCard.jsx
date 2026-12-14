@@ -24,6 +24,7 @@ export default function ProjectCard({ project, index = 0 }) {
             <Image
               src={project.image}
               alt={project.imageAlt || project.title}
+              loading="lazy"
               width={1672}
               height={941}
               sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
