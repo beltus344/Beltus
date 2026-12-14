@@ -67,7 +67,6 @@
   z-index: 100;
   inset: 0;
   background: radial-gradient(ellipse 22rem 19rem at center, #fff1e8, transparent), #fffdfb;
-  animation: introExit 180ms ease 820ms forwards;
 }
 
 .homeIntro .content {
@@ -110,11 +109,6 @@
   animation: labelReveal 220ms ease-out 70ms both;
 }
 
-.homeIntro .orbit {
-  animation-duration: 1s;
-  animation-iteration-count: 1;
-}
-
 @keyframes wordmarkReveal {
   from { opacity: 0; transform: translateY(0.22em) scale(0.94); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -125,17 +119,9 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes introExit {
-  to { opacity: 0; visibility: hidden; pointer-events: none; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .wordmark,
   .homeLabel {
     animation: none;
-  }
-
-  .homeIntro {
-    animation: introExit 1ms step-end 999ms forwards;
   }
 }

@@ -46,19 +46,22 @@ export default function Chatbot() {
   const inputRef = useRef(null);
 
   useEffect(() => {
-    let active = true;
     const showGreeting = () => {
-      if (active && !greetingDismissed.current) setGreetingVisible(true);
+      if (!greetingDismissed.current) setGreetingVisible(true);
     };
     const intro = document.querySelector('[data-home-loading-intro]');
-    const animation = intro?.getAnimations?.()[0];
-    const waitingForIntro = animation && animation.playState !== 'finished';
-    if (waitingForIntro) animation.finished.then(showGreeting, showGreeting);
-    const timer = waitingForIntro ? null : window.setTimeout(showGreeting, 1400);
-    return () => {
-      active = false;
-      if (timer !== null) window.clearTimeout(timer);
-    };
+    if (!intro) {
+      const timer = window.setTimeout(showGreeting, 1400);
+      return () => window.clearTimeout(timer);
+    }
+
+    const observer = new MutationObserver(() => {
+      if (intro.isConnected) return;
+      observer.disconnect();
+      showGreeting();
+    });
+    observer.observe(document.getElementById('main') || document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {

@@ -1,5 +1,4 @@
 import Hero from '@/components/sections/Hero';
-import HomeLoadingIntro from '@/components/ui/HomeLoadingIntro';
 import Marquee from '@/components/sections/Marquee';
 import BrandIntro from '@/components/sections/BrandIntro';
 import ServicesOverview from '@/components/sections/ServicesOverview';
@@ -39,7 +38,6 @@ export default function HomePage() {
           breadcrumbSchema([{ name: 'Home', path: '/' }]),
         ]}
       />
-      <HomeLoadingIntro />
       <Hero />
       <Marquee />
       <BrandIntro />
