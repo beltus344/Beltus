@@ -39,12 +39,12 @@ export const services = [
   {
     slug: 'seo',
     key: 'seo',
-    title: 'SEO, Keywords & Search Optimization',
+    title: 'SEO & Keywords Optimization',
     overviewHeading: 'SEO & Keywords Optimization',
     capabilitiesHeading: 'SEO Services We Offer',
     processHeading: 'Our SEO Process',
     benefitsHeading: 'Why Choose Beltus as Your SEO Agency',
-    metaTitle: 'SEO Company in Kolkata | SEO Services & Agency - Beltus',
+    metaTitle: 'SEO Company in Kolkata | Beltus',
     metaDescription:
       'Looking for an SEO company in Kolkata? Beltus delivers SEO services that bring traffic and leads. Get a free SEO audit from our team today.',
     shortTitle: 'SEO',
