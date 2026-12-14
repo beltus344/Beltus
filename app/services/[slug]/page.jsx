@@ -33,8 +33,8 @@ export async function generateMetadata({ params }) {
     });
   }
   return buildMetadata({
-    title: `${service.title} in Kolkata`,
-    description: service.summary,
+    title: service.metaTitle ?? `${service.title} in Kolkata`,
+    description: service.metaDescription ?? service.summary,
     path: `/services/${service.slug}`,
     keywords: service.highlights.map((h) => h.label),
   });
@@ -114,7 +114,9 @@ export default async function ServicePage({ params }) {
           <div className="grid gap-10 lg:grid-cols-[1fr_0.75fr] lg:gap-16">
             <div>
               <span className="eyebrow eyebrow-light">Overview</span>
-              <h2 className="h2 mt-5 max-w-2xl text-ink-900">{service.title}</h2>
+              <h2 className="h2 mt-5 max-w-2xl text-ink-900">
+                {service.overviewHeading ?? service.title}
+              </h2>
               <p className="lead mt-4">{service.intro}</p>
             </div>
             <Reveal direction="left">

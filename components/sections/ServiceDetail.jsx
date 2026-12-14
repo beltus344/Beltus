@@ -24,7 +24,7 @@ export default function ServiceDetail({ service, related = [], children }) {
           <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
             <SectionHeading
               eyebrow="What we deliver"
-              title="Capabilities inside this service"
+              title={service.capabilitiesHeading ?? 'Capabilities inside this service'}
               description="Each capability below is scoped independently, so you can start with what matters most."
               className="max-w-2xl"
             />
@@ -69,7 +69,7 @@ export default function ServiceDetail({ service, related = [], children }) {
             <div>
               <SectionHeading
                 eyebrow="Our process"
-                title="How this engagement runs"
+                title={service.processHeading ?? 'How this engagement runs'}
                 description="Five stages with review points. You always know what is being worked on and what comes next."
               />
               <div className="mt-8 space-y-3">
@@ -93,7 +93,7 @@ export default function ServiceDetail({ service, related = [], children }) {
               <Reveal>
                 <div className="overflow-hidden rounded-3xl border border-ink-900/[0.08] bg-white p-6">
                   <p className="text-[10.5px] font-semibold uppercase tracking-[0.18em] text-electric-600">
-                    Why this works
+                    {service.benefitsHeading ?? 'Why this works'}
                   </p>
                   <ul className="mt-4 space-y-3">
                     {service.benefits.map((b) => (
