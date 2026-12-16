@@ -10,7 +10,9 @@ import {
 } from '../data/pricing.js';
 
 const router = Router();
-const categorySchema = z.enum(['websites', 'ecommerce', 'seo', 'marketing', 'leads', 'school', 'software', 'amc']);
+const categorySchema = z.string()
+  .transform((value) => value.normalize('NFC').trim().replace(/\s+/g, ' '))
+  .pipe(z.string().min(1, 'Enter a category name.').max(80).regex(/^[^\p{Cc}]+$/u, 'Enter a valid category name.'));
 const packageSchema = z.object({
   category: categorySchema,
   name: z.string().trim().min(2).max(120),
@@ -46,7 +48,7 @@ const packageDefaults = (input) => {
   return {
     ...packageData,
     taxRate: input.taxRate ?? 18,
-    termsAndConditions: input.termsAndConditions ?? legacyTerms ?? defaultTermsByCategory[input.category] ?? '',
+    termsAndConditions: input.termsAndConditions ?? legacyTerms ?? (Object.hasOwn(defaultTermsByCategory, input.category) ? defaultTermsByCategory[input.category] : ''),
   };
 };
 

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight, BadgeCheck, Building2, Check, CreditCard, Gift, Globe2, Megaphone, Plus, Search, ShoppingBag, Sparkles, Target, Trash2, X, Pencil } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
 
-const groups = [
+const builtInGroups = [
   { id: 'websites', categories: ['websites'], label: 'Websites', title: 'Website development', icon: Globe2, description: 'Responsive business websites with delivery and support clearly scoped.' },
   { id: 'ecommerce', categories: ['ecommerce'], label: 'E-Commerce', title: 'E-commerce stores', icon: ShoppingBag, description: 'Online stores with payment, catalogue and order management tools.' },
   { id: 'seo', categories: ['seo'], label: 'SEO', title: 'Search engine optimization', icon: Search, description: 'Monthly search programmes with a minimum engagement period.' },
@@ -14,14 +14,27 @@ const groups = [
   { id: 'software', categories: ['school', 'software'], label: 'Software', title: 'Business software', icon: Building2, description: 'School management software and custom ERP or CRM projects.' },
   { id: 'amc', categories: ['amc'], label: 'AMC & support', title: 'Annual maintenance', icon: BadgeCheck, description: 'Ongoing technical care, security updates and support.' },
 ];
-const categoryOptions = [
+const builtInCategoryOptions = [
   ['websites', 'Website development'], ['ecommerce', 'E-Commerce'], ['seo', 'SEO'], ['marketing', 'Digital marketing'],
   ['leads', 'Lead generation'], ['school', 'School software'], ['software', 'Custom software'], ['amc', 'AMC & support'],
 ];
+const categoryKey = (value) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+const builtInCategoryKeys = new Set(builtInCategoryOptions.map(([value]) => value));
 const defaultTermsForCategory = (category) => ['websites', 'ecommerce'].includes(category) ? '50% Advance + 50% Before Delivery'
   : ['seo', 'marketing', 'leads'].includes(category) ? 'Monthly Advance Payment'
-    : ['school', 'software'].includes(category) ? '40% Advance + 40% Midway + 20% Final' : 'Annual Advance Payment';
-const emptyForm = { category: 'websites', name: '', price: '', priceType: 'One-time', taxRate: '18', termsAndConditions: defaultTermsForCategory('websites'), delivery: '', minimumDuration: '', completionTime: '', support: '', suitableFor: '', badge: '', reporting: '', note: '', features: '', benefits: '' };
+    : ['school', 'software'].includes(category) ? '40% Advance + 40% Midway + 20% Final' : category === 'amc' ? 'Annual Advance Payment' : '';
+const priceTypeField = {
+  name: 'priceType',
+  label: 'Price type',
+  options: ['One-time', 'Monthly', 'Quarterly', 'Annual', 'Custom project'],
+};
+const scheduleFields = [
+  { name: 'delivery', label: 'Delivery time', options: ['1-3 Days', '3-5 Days', '7-10 Days', '15-20 Days', '20-30 Days', '30-45 Days'] },
+  { name: 'minimumDuration', label: 'Minimum duration', options: ['1 Month', '3 Months', '6 Months', '12 Months'] },
+  { name: 'completionTime', label: 'Project timeline', options: ['1-2 Weeks', '2-4 Weeks', '30-45 Days', '45-60 Days', '60-90 Days', '60-120 Days'] },
+  { name: 'support', label: 'Included support', options: ['30 Days Free Support', '3 Months', '3 Months Free Support', '6 Months', '6 Months Free Support', '1 Year'] },
+];
+const emptyForm = { category: 'websites', customCategory: '', name: '', price: '', priceType: 'One-time', taxRate: '18', termsAndConditions: defaultTermsForCategory('websites'), delivery: '', minimumDuration: '', completionTime: '', support: '', suitableFor: '', badge: '', reporting: '', note: '', features: '', benefits: '' };
 const paymentTerms = [
   { project: 'Website Projects', terms: '50% Advance + 50% Before Delivery' },
   { project: 'SEO/Digital Marketing', terms: 'Monthly Advance Payment' },
@@ -58,17 +71,37 @@ export default function PackageCatalog({ isAdmin = false }) {
 
   useEffect(() => { void loadPackages(); }, [loadPackages]);
 
+  const customCategories = useMemo(() => {
+    const labels = new Map();
+    for (const plan of packages) {
+      const key = categoryKey(plan.category);
+      if (!builtInCategoryKeys.has(key) && !labels.has(key)) labels.set(key, plan.category);
+    }
+    return [...labels].sort(([, first], [, second]) => first.localeCompare(second));
+  }, [packages]);
+
+  const categoryOptions = [...builtInCategoryOptions, ...customCategories.map(([, label]) => [label, label])];
+  const groups = useMemo(() => [
+    ...builtInGroups,
+    ...customCategories.map(([key, label]) => ({ id: `custom:${key}`, categories: [key], label, title: label, icon: Building2 })),
+  ], [customCategories]);
+
   const visibleGroups = useMemo(() => groups
     .filter((group) => category === 'all' || group.id === category)
-    .map((group) => ({ ...group, plans: packages.filter((plan) => group.categories.includes(plan.category) && `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(query.trim().toLowerCase())) }))
-    .filter((group) => group.plans.length), [category, packages, query]);
+    .map((group) => ({ ...group, plans: packages.filter((plan) => group.categories.includes(categoryKey(plan.category)) && `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(query.trim().toLowerCase())) }))
+    .filter((group) => group.plans.length), [category, groups, packages, query]);
 
   const savePackage = async (event) => {
     event.preventDefault();
     setSaving(true);
     setError('');
     setNotice('');
-    const payload = { ...form, features: form.features.split('\n').map((item) => item.trim()).filter(Boolean), benefits: form.benefits.split('\n').map((item) => item.trim()).filter(Boolean) };
+    const { category: selectedCategory, customCategory, ...fields } = form;
+    const typedCategory = customCategory.normalize('NFC').trim().replace(/\s+/g, ' ');
+    const matchingCategory = categoryOptions.find(([value, label]) =>
+      [value, label].some((option) => categoryKey(option) === categoryKey(typedCategory)));
+    const savedCategory = selectedCategory || matchingCategory?.[0] || typedCategory;
+    const payload = { ...fields, category: savedCategory, features: form.features.split('\n').map((item) => item.trim()).filter(Boolean), benefits: form.benefits.split('\n').map((item) => item.trim()).filter(Boolean) };
     try {
       const result = editingPlan
         ? await apiRequest(`/packages/${editingPlan._id}`, { method: 'PATCH', body: JSON.stringify(payload) })
@@ -81,7 +114,7 @@ export default function PackageCatalog({ isAdmin = false }) {
       setEditingPlan(null);
       setForm(emptyForm);
       setNotice(`${result.package.name} was ${editingPlan ? 'updated' : 'saved'} in MongoDB.`);
-    } catch (saveError) { setError(saveError.message || `Could not ${editingPlan ? 'update' : 'create'} this package.`); }
+    } catch (saveError) { setError(saveError.fields?.[0]?.message || saveError.message || `Could not ${editingPlan ? 'update' : 'create'} this package.`); }
     finally { setSaving(false); }
   };
 
@@ -100,10 +133,23 @@ export default function PackageCatalog({ isAdmin = false }) {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: value, ...(name === 'category' && !editingPlan ? { termsAndConditions: defaultTermsForCategory(value) } : {}) }));
   };
+  const renderPackageSelect = ({ name, label, options }) => {
+    const required = name === priceTypeField.name;
+    const values = new Set([...options, ...packages.map((plan) => plan[name]).filter(Boolean)]);
+    if (form[name]) values.add(form[name]);
+
+    return <label key={name}>{label}
+      <select name={name} value={form[name]} onChange={updateForm} required={required}>
+        {!required && <option value="">Not specified</option>}
+        {[...values].map((value) => <option key={value} value={value}>{value}</option>)}
+      </select>
+    </label>;
+  };
   const openCreate = () => { setError(''); setEditingPlan(null); setForm(emptyForm); setShowForm(true); };
   const openEdit = (plan) => {
     setError(''); setNotice(''); setEditingPlan(plan);
-    setForm({ ...emptyForm, ...plan, taxRate: String(plan.taxRate ?? 18), termsAndConditions: plan.termsAndConditions ?? plan.terms ?? defaultTermsForCategory(plan.category), features: (plan.features || []).join('\n'), benefits: (plan.benefits || []).join('\n') });
+    const selectedCategory = categoryOptions.find(([value]) => categoryKey(value) === categoryKey(plan.category))?.[0];
+    setForm({ ...emptyForm, ...plan, category: selectedCategory ?? '', customCategory: selectedCategory ? '' : plan.category, taxRate: String(plan.taxRate ?? 18), termsAndConditions: plan.termsAndConditions ?? plan.terms ?? defaultTermsForCategory(plan.category), features: (plan.features || []).join('\n'), benefits: (plan.benefits || []).join('\n') });
     setShowForm(true);
   };
   const packageCount = packages.length;
@@ -111,7 +157,7 @@ export default function PackageCatalog({ isAdmin = false }) {
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div><div className="crm-package-heading-actions">{isAdmin && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}<Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link></div></div>
     {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-    {error && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => void loadPackages()}>Retry</button></div>}
+    {error && !showForm && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => void loadPackages()}>Retry</button></div>}
     <section className="crm-panel crm-full-panel">
       <div className="crm-package-toolbar"><div><h2>Package catalogue <span className="crm-count-pill">{packageCount}</span></h2><p>{loading ? 'Loading saved packages…' : 'Packages are saved in MongoDB and shared with the team.'}</p></div><label className="crm-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search packages…" aria-label="Search packages" /></label></div>
       <div className="crm-package-filters" role="tablist" aria-label="Package categories">
@@ -122,7 +168,7 @@ export default function PackageCatalog({ isAdmin = false }) {
     {loading ? <section className="crm-panel crm-package-no-results">Loading package catalogue…</section> : visibleGroups.length ? visibleGroups.map((group) => {
       const Icon = group.icon;
       return <section className="crm-package-section" key={group.id}>
-        <div className="crm-package-section-heading"><span className="crm-package-icon"><Icon size={18} /></span><div><h2>{group.title}</h2><p>{group.description}</p></div></div>
+        <div className="crm-package-section-heading"><span className="crm-package-icon"><Icon size={18} /></span><div><h2>{group.title}</h2>{group.description && <p>{group.description}</p>}</div></div>
         <div className="crm-package-grid">{group.plans.map((plan) => <article className="crm-panel crm-package-card" key={plan._id}>
           <div className="crm-package-card-top"><span className="crm-package-type">{plan.priceType}</span><span className="crm-package-card-actions">{plan.isCustom && <span className="crm-package-badge"><Sparkles size={12} />New</span>}{plan.badge && <span className="crm-package-badge">{plan.badge}</span>}{isAdmin && <><button className="crm-package-edit" type="button" onClick={() => openEdit(plan)} aria-label={`Edit ${plan.name}`} title="Edit package"><Pencil size={14} /></button><button className="crm-package-delete" type="button" onClick={() => void deletePackage(plan)} aria-label={`Delete ${plan.name}`} title="Delete package"><Trash2 size={14} /></button></>}</span></div>
           <h3>{plan.name}</h3><strong className="crm-package-price">{plan.price}</strong>
@@ -144,22 +190,26 @@ export default function PackageCatalog({ isAdmin = false }) {
 
     {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-package-modal" role="dialog" aria-modal="true" aria-labelledby="package-form-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">PACKAGE CATALOGUE</div><h2 id="package-form-title">{editingPlan ? `Edit ${editingPlan.name}` : 'Add a package'}</h2><p>{editingPlan ? 'Update the package details saved in MongoDB.' : 'Enter the package details. It will be saved to MongoDB.'}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button></div>
       <form className="crm-contact-form" onSubmit={savePackage}>
-        <label>Category<select name="category" value={form.category} onChange={updateForm}>{categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        {error && <p className="crm-package-error crm-form-wide" role="alert">{error}</p>}
+        <div className="crm-package-category-field">
+          <label>Category<select name="category" value={form.category} onChange={updateForm}>
+            {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+            <option value="">Other (add a category)</option>
+          </select></label>
+          {!form.category && <label>New category name<input name="customCategory" required maxLength="80" value={form.customCategory} onChange={updateForm} placeholder="e.g. Cloud services" /></label>}
+        </div>
         <label>Package name<input name="name" required minLength="2" maxLength="120" value={form.name} onChange={updateForm} placeholder="e.g. Business Growth Package" /></label>
         <label>Price<input name="price" required maxLength="100" value={form.price} onChange={updateForm} placeholder="e.g. ₹29,999 or ₹9,999/month" /></label>
-        <label>Price type<input name="priceType" required maxLength="50" value={form.priceType} onChange={updateForm} placeholder="One-time, Monthly, Annual…" /></label>
+        {renderPackageSelect(priceTypeField)}
         <label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required value={form.taxRate} onChange={updateForm} /></label>
-        <label className="crm-form-wide">Terms & Conditions<textarea name="termsAndConditions" rows="4" maxLength="5000" value={form.termsAndConditions} onChange={updateForm} placeholder="Payment terms, delivery requirements, and other conditions" /></label>
-        <label>Delivery time<input name="delivery" maxLength="80" value={form.delivery} onChange={updateForm} placeholder="e.g. 15-20 Days" /></label>
-        <label>Minimum duration<input name="minimumDuration" maxLength="80" value={form.minimumDuration} onChange={updateForm} placeholder="e.g. 6 Months" /></label>
-        <label>Project timeline<input name="completionTime" maxLength="80" value={form.completionTime} onChange={updateForm} placeholder="e.g. 45-60 Days" /></label>
-        <label>Included support<input name="support" maxLength="100" value={form.support} onChange={updateForm} placeholder="e.g. 3 Months Free Support" /></label>
+        {scheduleFields.map(renderPackageSelect)}
         <label>Badge<input name="badge" maxLength="60" value={form.badge} onChange={updateForm} placeholder="e.g. Popular (optional)" /></label>
         <label>Suitable for<input name="suitableFor" maxLength="300" value={form.suitableFor} onChange={updateForm} placeholder="Ideal businesses or teams" /></label>
         <label>Reporting<input name="reporting" maxLength="200" value={form.reporting} onChange={updateForm} placeholder="e.g. Monthly detailed report" /></label>
-        <label className="crm-form-wide">Package note<textarea name="note" rows="2" maxLength="500" value={form.note} onChange={updateForm} placeholder="Optional conditions or important notes" /></label>
-        <label className="crm-form-wide">Included features <span>(one item per line)</span><textarea name="features" rows="5" maxLength="5000" value={form.features} onChange={updateForm} placeholder={'Responsive design\nContact form\nBasic SEO setup'} /></label>
-        <label className="crm-form-wide">Benefits <span>(optional, one item per line)</span><textarea name="benefits" rows="3" maxLength="2500" value={form.benefits} onChange={updateForm} placeholder={'More enquiries\nBetter online visibility'} /></label>
+        <label className="crm-package-long-field">Terms & Conditions<textarea name="termsAndConditions" rows="3" maxLength="5000" value={form.termsAndConditions} onChange={updateForm} placeholder="Payment terms, delivery requirements, and other conditions" /></label>
+        <label className="crm-package-long-field">Package note<textarea name="note" rows="3" maxLength="500" value={form.note} onChange={updateForm} placeholder="Optional conditions or important notes" /></label>
+        <label className="crm-package-long-field">Included features <span>(one item per line)</span><textarea name="features" rows="4" maxLength="5000" value={form.features} onChange={updateForm} placeholder={'Responsive design\nContact form\nBasic SEO setup'} /></label>
+        <label className="crm-package-long-field">Benefits <span>(optional, one item per line)</span><textarea name="benefits" rows="4" maxLength="2500" value={form.benefits} onChange={updateForm} placeholder={'More enquiries\nBetter online visibility'} /></label>
         <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => { setShowForm(false); setEditingPlan(null); }}>Cancel</button><button className="crm-primary-button" type="submit" disabled={saving}><Plus size={15} />{saving ? 'Saving…' : editingPlan ? 'Save changes' : 'Save package'}</button></div>
       </form>
     </section></div>}

@@ -6,7 +6,8 @@
 !backend/src/**
 !public/
 !public/logo.png
-!public/Offerletter.jpeg
+!public/offer Letter.png
+!public/payslip.png
 **/.env
 **/.env.*
 **/.npmrc

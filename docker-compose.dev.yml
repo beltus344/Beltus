@@ -119,8 +119,8 @@ services:
           target: /app/public/logo.png
         - &sync-offer-letter
           action: sync
-          path: public/Offerletter.jpeg
-          target: /app/public/Offerletter.jpeg
+          path: public/offer Letter.png
+          target: /app/public/offer Letter.png
         - action: sync
           path: public/payslip.png
           target: /app/public/payslip.png

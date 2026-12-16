@@ -15,7 +15,7 @@ export const emailJobSchema = z.discriminatedUnion('template', [
   common.extend({ template: z.literal('welcome'), organizationName: z.string().trim().max(120).optional() }),
   common.extend({ template: z.literal('employee-onboarding'), organizationName: z.string().trim().max(120).optional() }),
   z.object({ template: z.literal('employee-account-created'), userId: z.string().regex(/^[a-f\d]{24}$/i), idempotencyKey: z.string().trim().min(1).max(120) }),
-  z.object({ template: z.literal('employee-offer-letter'), userId: z.string().regex(/^[a-f\d]{24}$/i), idempotencyKey: z.string().trim().min(1).max(120) }),
+  z.object({ template: z.literal('employee-offer-letter'), userId: z.string().regex(/^[a-f\d]{24}$/i), attempt: z.number().int().positive().optional(), idempotencyKey: z.string().trim().min(1).max(120) }),
   z.object({ template: z.literal('password-reset'), userId: z.string().regex(/^[a-f\d]{24}$/i), idempotencyKey: z.string().trim().min(1).max(120).optional() }),
   common.extend({ template: z.enum(['task-assignment', 'project-update', 'invoice-notification', 'leave-decision']), subject: z.string().trim().min(1).max(160), text: z.string().trim().min(1).max(5000) }),
 ]);

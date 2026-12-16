@@ -119,31 +119,60 @@ test('the employee account email is skipped if the account is unavailable', asyn
 });
 
 test('employee offer-letter worker attaches the original-template PDF and records delivery status', async () => {
-  const statuses = [];
-  let sent;
+  const offerLetter = {
+    fullName: 'Example Employee', address: 'Kolkata', issueDate: '2026-12-16',
+    designation: 'Support Engineer', department: 'Support',
+    joiningDate: '2027-01-04', monthlySalary: 45000.25, annualCtc: 570000, probationMonths: 3,
+  };
+  await assert.rejects(generateOfferLetterPdf({ ...offerLetter, probationMonths: 4 }));
+  const pdf = await generateOfferLetterPdf(offerLetter);
+  const longPdf = await generateOfferLetterPdf({
+    ...offerLetter, fullName: 'W'.repeat(160), address: 'W'.repeat(500),
+    designation: 'W'.repeat(100), department: 'W'.repeat(100),
+  });
+  assert.equal(longPdf.toString('ascii').match(/\/Type \/Page\b/g)?.length, 1);
+  const profile = { offerLetter, offerLetterPdf: pdf, offerLetterEmail: { status: 'pending', attempt: 2 } };
+  const messages = [];
   const processor = createEmailProcessor({
     findEmployee: async () => ({
-      user: { email: 'example.invalid', employeeId: 'EMP-TEST', firstName: 'Example', lastName: 'Employee' },
-      profile: { name: 'Example Employee', details: { designation: 'Support Engineer', basicSalary: 45000 } },
+      user: { email: 'employee@example.invalid', employeeId: 'EMP-TEST' },
+      profile,
     }),
-    updateOfferLetterStatus: async (_userId, status) => { statuses.push(status); },
-    sendEmail: async (message) => { sent = message; },
+    updateOfferLetterStatus: async (_userId, status, attempt) => {
+      assert.equal(attempt, 2);
+      Object.assign(profile.offerLetterEmail, status);
+    },
+    sendEmail: async (message) => { messages.push(message); },
   });
-  await processor({
-    data: { template: 'employee-offer-letter', userId: '507f1f77bcf86cd799439011', idempotencyKey: 'offer-letter-test' },
-    attemptsMade: 0,
-    opts: { attempts: 5 },
-  });
-  assert.equal(sent.to, 'example.invalid');
+  const job = {
+    data: { template: 'employee-offer-letter', userId: '507f1f77bcf86cd799439011', attempt: 2, idempotencyKey: 'offer-letter-test' },
+  };
+  assert.deepEqual(await processor({ data: { ...job.data, attempt: 1 } }), { delivered: false });
+  assert.deepEqual(await processor(job), { delivered: true });
+  assert.deepEqual(await processor(job), { delivered: false });
+  assert.equal(messages.length, 1);
+  const [sent] = messages;
+  assert.equal(sent.to, 'employee@example.invalid');
   assert.equal(sent.subject, 'Official Offer Letter – Example Employee');
   assert.match(sent.text, /Dear Example Employee/);
+  assert.doesNotMatch(sent.text, /offer reference/i);
   assert.equal(sent.attachments[0].contentType, 'application/pdf');
-  assert.equal(sent.attachments[0].filename, 'Beltuz-Offer-Letter-EMP-TEST.pdf');
-  assert.ok(Buffer.isBuffer(sent.attachments[0].content));
-  assert.match(sent.attachments[0].content.subarray(0, 8).toString('ascii'), /^%PDF-/);
-  assert.ok(sent.attachments[0].content.toString('ascii').includes('/Subtype /Image'), 'PDF preserves the supplied image template as its page background');
-  assert.deepEqual(statuses.map((item) => item.status), ['pending', 'sent']);
-  assert.ok(statuses.at(-1).sentAt instanceof Date);
+  assert.equal(sent.attachments[0].filename, 'Beltus-Offer-Letter-EMP-TEST.pdf');
+  assert.deepEqual(sent.attachments[0].content, pdf);
+  assert.match(pdf.subarray(0, 8).toString('ascii'), /^%PDF-/);
+  assert.ok(pdf.toString('ascii').includes('/Subtype /Image'));
+  assert.ok(profile.offerLetterEmail.sentAt instanceof Date);
+  profile.offerLetterEmail = { status: 'pending', attempt: 2 };
+  const failingProcessor = createEmailProcessor({
+    findEmployee: async () => ({ user: { email: 'employee@example.invalid' }, profile }),
+    sendEmail: async () => { throw new Error('SMTP rejected recipient'); },
+    updateOfferLetterStatus: async (_userId, status) => { Object.assign(profile.offerLetterEmail, status); },
+  });
+  await assert.rejects(failingProcessor(job), /Offer letter email delivery failed/);
+  assert.equal(profile.offerLetterEmail.status, 'failed');
+  assert.deepEqual(await processor(job), { delivered: true });
+  assert.deepEqual(messages.at(-1).attachments[0].content, pdf);
+
 });
 
 test('password reset worker stores only a token hash in Mongo and emails the one-time token', async () => {

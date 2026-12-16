@@ -8,6 +8,7 @@ import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
 import { enqueueEmail } from '../jobs/queues/email.queue.js';
 import { logger } from '../config/logger.js';
+import { generateOfferLetterPdf, offerLetterFilename, offerLetterSchema } from '../services/offer-letter.service.js';
 import { readEmployeeBirthdays } from '../services/employee-birthday.service.js';
 
 const router = Router();
@@ -53,6 +54,7 @@ const detailsSchema = z.object({
   status: z.enum(['Active', 'Inactive']).optional(),
 });
 const createEmployeeSchema = detailsSchema.extend({
+  offerLetter: offerLetterSchema.optional(),
   employeeId: z.string().trim().toUpperCase().min(3).max(32)
     .refine((id) => !id.includes('@'), 'Employee ID cannot contain an @ sign.'),
 });
@@ -65,6 +67,7 @@ function formatEmployee(user, detailsRecord = user.employeeProfile) {
     name: `${user.firstName} ${user.lastName}`.trim(),
     email: user.email,
     ...(details || {}),
+    offerLetter: detailsRecord?.offerLetter,
     offerLetterEmail: detailsRecord?.offerLetterEmail || { status: 'not-sent', attempt: 0, sentAt: null, lastError: '' },
     status: user.isActive ? 'Active' : 'Inactive',
   };
@@ -73,6 +76,59 @@ function formatEmployee(user, detailsRecord = user.employeeProfile) {
 router.get('/birthdays', authenticate, async (request, response) => {
   const data = await readEmployeeBirthdays(request.user);
   response.set('Cache-Control', 'private, no-store').json({ ok: true, data });
+});
+
+async function requireEmployeeAccount(request, _response, next) {
+  if (!(await Role.exists({ _id: { $in: request.user.roleIds }, name: 'Employee' }))) {
+    throw new HttpError(403, 'FORBIDDEN', 'This document is available to employee accounts.');
+  }
+  next();
+}
+
+async function findActiveEmployee(id) {
+  const role = await Role.findOne({ name: 'Employee' }).select('_id').lean();
+  const user = role && /^[a-f\d]{24}$/i.test(id) && await User.findOne({
+    _id: id, roles: role._id, deletedAt: null, isActive: true,
+  }).lean();
+  if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'An active employee account was not found.');
+  return user;
+}
+
+async function sendOfferLetterPdf(userId, response) {
+  const profile = await EmployeeDetails.findOne({ userId }).select('employeeId +offerLetterPdf');
+  if (!profile?.offerLetterPdf?.length) {
+    throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'No offer letter has been issued.');
+  }
+  response.set('Cache-Control', 'private, no-store')
+    .type('application/pdf')
+    .set('Content-Disposition', `inline; filename="${offerLetterFilename(profile.employeeId)}"`)
+    .send(Buffer.from(profile.offerLetterPdf));
+}
+
+async function queueOfferLetter(userId, attempt) {
+  try {
+    await enqueueEmail({
+      template: 'employee-offer-letter', userId: String(userId), attempt,
+      idempotencyKey: `employee-offer-letter:${userId}:${attempt}`,
+    });
+  } catch (error) {
+    await EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': 'pending' }, {
+      $set: {
+        'offerLetterEmail.status': 'failed',
+        'offerLetterEmail.lastError': 'Could not queue the offer letter email. Retry from the employee profile.',
+      },
+    });
+    logger.warn('Employee offer letter was not queued', { code: error.code || 'UNKNOWN' });
+  }
+}
+
+router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (request, response) => {
+  const profile = await EmployeeDetails.exists({ userId: request.user.id, offerLetterPdf: { $exists: true } });
+  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { available: Boolean(profile) } });
+});
+
+router.get('/me/offer-letter/pdf', authenticate, requireEmployeeAccount, async (request, response) => {
+  await sendOfferLetterPdf(request.user.id, response);
 });
 
 router.use(authenticate, requirePermission('employees.manage'));
@@ -117,8 +173,9 @@ router.get('/:id', async (request, response, next) => {
 
 router.post('/', async (request, response, next) => {
   try {
-    const { employeeId, ...input } = createEmployeeSchema.parse(request.body);
+    const { employeeId, offerLetter, ...input } = createEmployeeSchema.parse(request.body);
     if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 12 characters.');
+    const offerLetterPdf = offerLetter ? await generateOfferLetterPdf(offerLetter) : undefined;
     const [firstName, ...lastParts] = input.name.split(/\s+/);
     const passwordHash = await bcrypt.hash(input.password, 12);
     const role = await Role.findOneAndUpdate(
@@ -139,7 +196,7 @@ router.post('/', async (request, response, next) => {
     try {
       employeeDetails = await EmployeeDetails.create({
         userId: user._id, employeeId, email: user.email, name: input.name, details,
-        offerLetterEmail: { status: 'pending', attempt: 1, sentAt: null, lastError: '' },
+        ...(offerLetter && { offerLetter, offerLetterPdf, offerLetterEmail: { status: 'pending', attempt: 1 } }),
       });
     } catch (error) {
       await User.deleteOne({ _id: user._id });
@@ -153,12 +210,9 @@ router.post('/', async (request, response, next) => {
     } catch (error) {
       logger.warn('Employee account email was not queued', { code: error.code || 'UNKNOWN' });
     }
-    try {
-      await enqueueEmail({ template: 'employee-offer-letter', userId, idempotencyKey: `employee-offer-letter:${userId}:1` });
-    } catch (error) {
-      employeeDetails.offerLetterEmail = { status: 'failed', attempt: 1, sentAt: null, lastError: 'Could not queue the offer letter email. Retry from the employee profile.' };
-      await employeeDetails.save();
-      logger.warn('Employee offer letter was not queued', { code: error.code || 'UNKNOWN' });
+    if (offerLetter) {
+      await queueOfferLetter(user._id, 1);
+      employeeDetails = await EmployeeDetails.findOne({ userId: user._id });
     }
     response.status(201).json({ ok: true, data: { employee: formatEmployee(user, employeeDetails), accountEmailQueued } });
   } catch (error) {
@@ -173,26 +227,49 @@ router.post('/', async (request, response, next) => {
 });
 
 
-router.post('/:id/offer-letter/resend', async (request, response, next) => {
-  try {
-    const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) });
-    if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
-    const employeeDetails = await EmployeeDetails.findOne({ userId: user._id });
-    if (!employeeDetails) throw new HttpError(404, 'EMPLOYEE_PROFILE_NOT_FOUND', 'Employee profile was not found.');
-    const attempt = (employeeDetails.offerLetterEmail?.attempt || 0) + 1;
-    employeeDetails.offerLetterEmail = { status: 'pending', attempt, sentAt: null, lastError: '' };
-    await employeeDetails.save();
-    try {
-      await enqueueEmail({ template: 'employee-offer-letter', userId: String(user._id), idempotencyKey: `employee-offer-letter:${user._id}:${attempt}` });
-    } catch (error) {
-      employeeDetails.offerLetterEmail = { status: 'failed', attempt, sentAt: null, lastError: 'Could not queue the offer letter email. Retry again from the employee profile.' };
-      await employeeDetails.save();
-      logger.warn('Employee offer letter resend was not queued', { code: error.code || 'UNKNOWN' });
-    }
-    response.json({ ok: true, data: { employee: formatEmployee(user, employeeDetails) } });
-  } catch (error) { next(error); }
+router.get('/:id/offer-letter/pdf', async (request, response) => {
+  const user = await findActiveEmployee(request.params.id);
+  await sendOfferLetterPdf(user._id, response);
 });
+
+router.post('/:id/offer-letter', async (request, response) => {
+  const user = await findActiveEmployee(request.params.id);
+  const offerLetter = offerLetterSchema.parse(request.body);
+  const offerLetterPdf = await generateOfferLetterPdf(offerLetter);
+  await EmployeeDetails.updateOne({ userId: user._id }, {
+    $setOnInsert: {
+      employeeId: user.employeeId, email: user.email,
+      name: `${user.firstName} ${user.lastName}`.trim(), details: user.employeeProfile || {},
+    },
+  }, { upsert: true });
+  await saveAndQueueOfferLetter(user, response, { offerLetter, offerLetterPdf });
+});
+
+router.post('/:id/offer-letter/resend', async (request, response) => {
+  const user = await findActiveEmployee(request.params.id);
+  await saveAndQueueOfferLetter(user, response, {});
+});
+
+async function saveAndQueueOfferLetter(user, response, update) {
+  const userId = user._id;
+  const filter = update.offerLetter
+    ? { $or: [{ 'offerLetterEmail.status': { $ne: 'pending' } }, { offerLetterPdf: { $exists: false } }] }
+    : { offerLetterPdf: { $exists: true }, 'offerLetterEmail.status': { $ne: 'pending' } };
+  const profile = await EmployeeDetails.findOneAndUpdate({ userId, ...filter }, {
+    $set: {
+      ...update, 'offerLetterEmail.status': 'pending', 'offerLetterEmail.lastError': '', 'offerLetterEmail.sentAt': null,
+    },
+    $inc: { 'offerLetterEmail.attempt': 1 },
+  }, { returnDocument: 'after' });
+  if (!profile) {
+    const exists = await EmployeeDetails.exists({ userId, offerLetterPdf: { $exists: true } });
+    if (!exists) throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'Generate an offer letter before sending it.');
+    throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The current offer letter email is still queued. Try again after it finishes.');
+  }
+  await queueOfferLetter(userId, profile.offerLetterEmail.attempt);
+  const updated = await EmployeeDetails.findOne({ userId });
+  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { employee: formatEmployee(user, updated) } });
+}
 
 router.patch('/:id', async (request, response, next) => {
   try {

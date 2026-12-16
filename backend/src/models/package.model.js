@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 
 const packageSchema = new mongoose.Schema({
-  category: { type: String, required: true, enum: ['websites', 'ecommerce', 'seo', 'marketing', 'leads', 'school', 'software', 'amc'], index: true },
+  category: { type: String, required: true, trim: true, maxlength: 80, index: true },
   name: { type: String, required: true, trim: true, maxlength: 120 },
   price: { type: String, required: true, trim: true, maxlength: 100 },
   priceType: { type: String, required: true, trim: true, maxlength: 50 },

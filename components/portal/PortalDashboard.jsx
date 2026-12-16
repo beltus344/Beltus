@@ -20,6 +20,7 @@ import ClientForm, { clientFormPayload } from '@/components/portal/ClientForm';
 import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
+import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 
 const starterContactIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5']);
@@ -274,6 +275,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
+  const [offerEmployee, setOfferEmployee] = useState(null);
   const [showClientForm, setShowClientForm] = useState(false);
   const [clientNotice, setClientNotice] = useState('');
   const [editingClient, setEditingClient] = useState(null);
@@ -450,10 +452,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     const payload = readEmployeeForm(form);
     payload.employeeId = String(form.get('employeeId') || '').trim();
     payload.password = String(form.get('password'));
+    payload.offerLetter = readOfferLetter(form);
     let result;
     try { result = await apiRequest('/employees', { method: 'POST', body: JSON.stringify(payload) }); }
     catch (error) {
-      const message = error.fields?.find(({ field }) => field === 'employeeId')?.message || error.message || 'Could not create employee account.';
+      const message = error.fields?.find(({ field }) => field === 'employeeId')?.message || error.fields?.[0]?.message || error.message || 'Could not create employee account.';
       setEmployeeNotice(message);
       return message;
     }
@@ -464,7 +467,10 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       ? 'A sign-in email is queued. Share the initial password separately.'
       : 'Share the employee ID, sign-in link, and initial password securely.';
     const warning = accountEmailQueued === false ? ' The sign-in email could not be queued.' : '';
-    setEmployeeNotice(`Created ${employee.employeeId}.${warning} ${emailNotice}`);
+    const offerNotice = employee.offerLetterEmail?.status === 'failed'
+      ? ' The offer letter is available in the employee portal. Retry the email from Offer letter.'
+      : ' The offer letter is available in the employee portal and queued for email.';
+    setEmployeeNotice(`Created ${employee.employeeId}.${warning} ${emailNotice}${offerNotice}`);
     return '';
   };
 
@@ -664,6 +670,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
                     {openEmployeeActions === employee.id && <div className="crm-employee-actions-menu" role="menu">
                       <button type="button" role="menuitem" onClick={() => { setSelectedEmployee(employee); setOpenEmployeeActions(null); }}>View Profile</button>
                       <button type="button" role="menuitem" onClick={() => { setEditingEmployee(employee); setShowEmployeeForm(true); setOpenEmployeeActions(null); }}><Pencil size={15} /> Edit Details</button>
+                      {employee.status === 'Active' && <button type="button" role="menuitem" onClick={() => { setOfferEmployee(employee); setOpenEmployeeActions(null); }}><FileText size={15} /> Offer letter</button>}
                       <button className="warning" type="button" role="menuitem" onClick={() => toggleEmployeeStatus(employee)}><UserX size={15} /> {employee.status === 'Active' ? 'Deactivate Employee' : 'Activate Employee'}</button>
                       <button className="danger" type="button" role="menuitem" onClick={() => deleteEmployee(employee)}><Trash2 size={15} /> Delete Employee</button>
                     </div>}
@@ -726,6 +733,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       </main>
       {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       {showAdd && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
+      {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
+        setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? employee : item) }));
+      }} />}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee} onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
       {selectedEmployee && <EmployeeProfile employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} />}
@@ -891,6 +901,11 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
         </div>
         <div className="crm-form-section-label">EMERGENCY CONTACT</div><div className="crm-form-grid"><label>Contact name<input name="emergencyName" defaultValue={employee?.emergencyName || ''} placeholder="Optional" /></label><label>Contact phone<input name="emergencyPhone" type="tel" defaultValue={employee?.emergencyPhone || ''} placeholder="Optional" /></label></div>
         <div className="crm-form-section-label">ACCOUNT ACCESS</div><div className="crm-form-grid"><label className="crm-form-wide">{employee ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!employee} minLength="12" autoComplete="new-password" placeholder={employee ? 'Leave blank to keep the current password' : 'At least 12 characters'} className="crm-password-input" /><small className="crm-field-help">{employee ? 'Passwords are securely hashed by the server.' : 'The employee will sign in with their employee ID and this password.'}</small></label></div>
+        {!employee && <>
+          <div className="crm-form-section-label">OFFER LETTER</div>
+          <p className="crm-field-help">Enter the terms to print on the signed offer letter. Creating the account publishes the PDF to the employee portal and queues the email.</p>
+          <OfferLetterFields />
+        </>}
         <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={onClose} disabled={submitting}>Cancel</button><button className="crm-primary-button" type="submit" disabled={submitting}><UserRoundPlus size={15} /> {submitting ? 'Saving…' : employee ? 'Save details' : 'Create employee'}</button></div>
       </form>
     </section>
@@ -1103,6 +1118,7 @@ function EmployeeOverview({ employee, session, settings, onOpenSettings }) {
       <StatCard title="Monthly basic pay" value={employee.basicSalary !== undefined ? money(Number(employee.basicSalary) || 0) : '—'} hint="From your employee record" icon={CircleDollarSign} tone="sky" trend="Contact your admin about payroll details" />
     </div>
     <div className="crm-overview-grid">
+      <MyOfferLetter key={session.employeeId} employeeId={session.employeeId} />
       {profileSections.map(renderProfileSection)}
       <section className="crm-panel crm-tasks-panel"><PanelHeading title="Qualifications" caption="Education and uploaded documents" /><div className="crm-task-list">{qualifications.length ? qualifications.map((item, index) => <div className="crm-task-row" key={`${item.qualification}-${index}`}><div className="crm-task-info"><strong>{displayValue(item.qualification)}</strong><span>{[item.institution, item.passingYear].filter(Boolean).join(' · ') || 'Details not provided'}</span></div><span className="crm-task-date"><GraduationCap size={14} />{item.documentName || 'No document'}</span></div>) : <p className="crm-empty">No qualifications have been added to your profile yet.</p>}</div></section>
     </div>

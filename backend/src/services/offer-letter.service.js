@@ -1,46 +1,117 @@
 import { readFile } from 'node:fs/promises';
 import { buffer } from 'node:stream/consumers';
-import { fileURLToPath } from 'node:url';
-import { PDFDocument } from 'pdfkit';
+import PDFDocument from 'pdfkit';
+import { z } from 'zod';
 
-const templatePath = fileURLToPath(new URL('../../../public/Offerletter.jpeg', import.meta.url));
-const pageWidth = 595.28;
-const pageHeight = 842;
-const px = pageWidth / 1131;
-const yPx = pageHeight / 1600;
+const templatePath = new URL('../../../public/offer%20Letter.png', import.meta.url);
+const amount = z.number().min(0).max(999999999.99).multipleOf(0.01);
+const singleLine = (max) => z.string().trim().min(1).max(max).regex(/^[^\r\n]+$/);
 
-function drawReplacement(doc, { value, x, baseline, maxWidth, cover, font = 'Times-Roman', fontSize = 11.5 }) {
-  doc.save();
-  doc.fillColor('#ffffff').rect(cover.x * px, cover.y * yPx, cover.width * px, cover.height * yPx).fill();
-  doc.font(font).fontSize(fontSize).fillColor('#000000');
-  const availableWidth = maxWidth * px;
-  const measuredWidth = doc.widthOfString(value);
-  const fittedFontSize = measuredWidth > availableWidth ? Math.max(6, fontSize * availableWidth / measuredWidth) : fontSize;
-  doc.font(font).fontSize(fittedFontSize).fillColor('#000000');
-  const textTop = baseline * yPx - fittedFontSize * 0.86;
-  doc.text(value, x * px, textTop, { lineBreak: false });
-  doc.restore();
+export const offerLetterSchema = z.object({
+  issueDate: z.iso.date(),
+  fullName: singleLine(160),
+  address: z.string().trim().min(1).max(500).transform((value) => value.replace(/\s+/g, ' ')),
+  designation: singleLine(100),
+  department: singleLine(100),
+  joiningDate: z.iso.date(),
+  monthlySalary: amount,
+  annualCtc: amount,
+  probationMonths: z.union([z.literal(3), z.literal(6)]),
+});
+
+const dateLabel = (date) => date.split('-').reverse().join('/');
+const salaryFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+
+export function offerLetterFilename(employeeId) {
+  const id = String(employeeId || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'employee';
+  return `Beltus-Offer-Letter-${id}.pdf`;
 }
 
-export async function generateOfferLetterPdf({ name, designation, monthlySalary }) {
-  const fullName = String(name || '').trim();
-  const role = String(designation || '').trim();
-  const amount = Number(monthlySalary);
-  if (!fullName || !role || !Number.isFinite(amount) || amount < 0) {
-    throw new Error('Employee name, designation, and monthly salary are required to generate an offer letter.');
-  }
-  const salary = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(amount);
+// PDFKit's standard Helvetica font has no Indian rupee glyph.
+function drawRupee(doc, x, y, scale) {
+  doc.save().translate(x, y + 3 * scale).scale(scale).lineWidth(0.7)
+    .moveTo(0, 0).lineTo(5.4, 0)
+    .moveTo(0, 2).lineTo(5.4, 2)
+    .moveTo(1.7, 0).bezierCurveTo(5.7, 0, 5, 4.6, 0.5, 4.6)
+    .lineTo(4.9, 8.6).stroke().restore();
+}
+
+export async function generateOfferLetterPdf(input) {
+  const letter = offerLetterSchema.parse(input);
   const template = await readFile(templatePath);
-  const doc = new PDFDocument({ autoFirstPage: false, margin: 0, compress: true });
+  const standard = await renderLetter(letter, template, 1);
+  if (standard.fits) return standard.pdf;
+  const compact = await renderLetter(letter, template, 0.78);
+  if (compact.fits) return compact.pdf;
+  throw new Error('The offer letter text did not fit the signed letterhead.');
+}
+
+async function renderLetter(letter, template, scale) {
+  const doc = new PDFDocument({ size: 'A4', margin: 0, info: { Title: 'Offer of Employment', Author: 'BELTUS INDIA PRIVATE LIMITED' } });
+  let pageCount = 1;
+  doc.on('pageAdded', () => { pageCount += 1; });
   const output = buffer(doc);
-  doc.addPage({ size: [pageWidth, pageHeight], margin: 0 });
-  // The supplied JPEG remains the original page design; only the marked employee fields are overlaid.
-  doc.image(template, 0, 0, { width: pageWidth, height: pageHeight });
-  drawReplacement(doc, { value: fullName, x: 142, baseline: 263, maxWidth: 340, cover: { x: 138, y: 243, width: 355, height: 28 }, font: 'Times-Bold', fontSize: 12 });
-  drawReplacement(doc, { value: fullName, x: 195, baseline: 400, maxWidth: 245, cover: { x: 190, y: 380, width: 260, height: 27 } });
-  drawReplacement(doc, { value: role, x: 514, baseline: 442, maxWidth: 127, cover: { x: 510, y: 423, width: 135, height: 26 } });
-  drawReplacement(doc, { value: role, x: 270, baseline: 550, maxWidth: 142, cover: { x: 266, y: 530, width: 150, height: 27 } });
-  drawReplacement(doc, { value: salary, x: 304, baseline: 630, maxWidth: 67, cover: { x: 300, y: 610, width: 76, height: 27 } });
+  doc.image(template, 0, 0, { width: doc.page.width, height: doc.page.height });
+
+  const left = 43;
+  const width = doc.page.width - left * 2;
+  const paragraph = (text, { bold = false, size = 10.5, gap = 7 } = {}) => {
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size * scale).fillColor('#171717')
+      .text(text, left, doc.y, { width, lineGap: 2 * scale });
+    doc.y += gap * scale;
+  };
+  const richParagraph = (segments, gap) => {
+    const [first, ...rest] = segments;
+    doc.font(first[0]).fontSize(10.5 * scale).text(first[1], left, doc.y, {
+      width, lineGap: 2 * scale, continued: true,
+    });
+    rest.forEach(([font, text], index) => doc.font(font).text(text, { continued: index < rest.length - 1 }));
+    doc.y += gap * scale;
+  };
+  const term = (label, text) => richParagraph([['Helvetica-Bold', `${label} `], ['Helvetica', text]], 6);
+
+  doc.y = 136;
+  paragraph(`Date: ${dateLabel(letter.issueDate)}`, { bold: true, gap: 10 });
+  paragraph('To,', { bold: true, gap: 1 });
+  paragraph(`${letter.fullName}\n${letter.address}`, { gap: 11 });
+  paragraph(`Subject: Offer of Employment – ${letter.designation}`, { bold: true, size: 13, gap: 11 });
+  paragraph(`Dear ${letter.fullName},`);
+  richParagraph([
+    ['Helvetica', 'We are pleased to offer you the position of '],
+    ['Helvetica-Bold', letter.designation],
+    ['Helvetica', ' at '],
+    ['Helvetica-Bold', 'BELTUS INDIA PRIVATE LIMITED'],
+    ['Helvetica', ', effective from '],
+    ['Helvetica-Bold', dateLabel(letter.joiningDate)],
+    ['Helvetica', '.'],
+  ], 7);
+  paragraph('Your employment will be governed by the following terms and conditions:');
+  term('1. Designation & Department:', `${letter.designation} – ${letter.department}.`);
+
+  const salaryTop = doc.y;
+  doc.font('Helvetica-Bold').text('2. Salary:', left, salaryTop, { lineBreak: false });
+  const firstRupee = left + doc.widthOfString('2. Salary: ') + 1;
+  const salaryText = `${salaryFormat.format(letter.monthlySalary)} per month (Annual CTC: `;
+  doc.font('Helvetica').text(salaryText, firstRupee + 7 * scale, salaryTop, { lineBreak: false });
+  const secondRupee = firstRupee + 7 * scale + doc.widthOfString(salaryText);
+  doc.text(`${salaryFormat.format(letter.annualCtc)}).`, secondRupee + 7 * scale, salaryTop, { lineBreak: false });
+  drawRupee(doc, firstRupee, salaryTop, scale);
+  drawRupee(doc, secondRupee, salaryTop, scale);
+  doc.y = salaryTop + doc.currentLineHeight() + 8 * scale;
+
+  term('3. Working Days & Hours:', 'Monday to Saturday, 10:30 AM to 7:00 PM.');
+  term('4. Probation Period:', `${letter.probationMonths} months from your date of joining.`);
+  term('5. Notice Period:', "30 days' written notice from either party.");
+  term('6. Responsibilities:', 'You are expected to perform your assigned duties professionally and comply with company policies, confidentiality requirements and management instructions.');
+  doc.y += 5 * scale;
+  paragraph("Your appointment will be subject to verification of the information and documents submitted by you and successful completion of the company's joining formalities.");
+  paragraph('Please sign below as confirmation of your acceptance of this offer.');
+  paragraph('We welcome you to BELTUS INDIA PRIVATE LIMITED and wish you success in your professional journey with us.');
+
+  const fits = pageCount === 1 && doc.y <= 665;
+  const signatureY = 686;
+  doc.moveTo(left, signatureY).lineTo(left + 155, signatureY).lineWidth(0.6).strokeColor('#555555').stroke();
+  doc.font('Helvetica').fontSize(9).text('Employee signature and date', left, signatureY + 6);
   doc.end();
-  return output;
+  return { fits, pdf: await output };
 }

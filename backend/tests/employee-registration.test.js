@@ -63,7 +63,12 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
 
     assert.equal((await request('/employees', 'POST', { ...input, employeeId: 'EMP-2026' }, false)).status, 401);
     assert.equal((await request('/employees', 'POST', input)).status, 422);
-    const created = await request('/employees', 'POST', { ...input, employeeId: '  emp-2026  ' });
+    const offerLetter = {
+      fullName: 'Test Employee', address: 'Kolkata', issueDate: '2026-12-16',
+      designation: input.designation, department: 'Information Technology',
+      joiningDate: '2027-01-04', monthlySalary: 45000, annualCtc: 570000, probationMonths: 6,
+    };
+    const created = await request('/employees', 'POST', { ...input, employeeId: '  emp-2026  ', offerLetter });
     assert.equal(created.status, 201);
     const { employee, accountEmailQueued } = (await created.json()).data;
     assert.equal(accountEmailQueued, Boolean(redisUrl));
@@ -75,6 +80,31 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
     assert.equal(duplicate.status, 409);
     assert.equal((await duplicate.json()).error.code, 'EMPLOYEE_ID_EXISTS');
 
+    assert.deepEqual(employee.offerLetter, offerLetter);
+    assert.equal(employee.offerLetterPdf, undefined);
+    const ownPdfPath = '/employees/me/offer-letter/pdf';
+    const adminPdfPath = `/employees/${employee.id}/offer-letter/pdf`;
+    assert.equal((await request(ownPdfPath, 'GET', undefined, false)).status, 401);
+    assert.equal((await request(ownPdfPath, 'GET')).status, 403);
+    const signFor = (id) => jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
+      subject: String(id), issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
+    });
+    const employeeApi = (id, path) => fetch(root + path, { headers: { authorization: `Bearer ${signFor(id)}` } });
+    assert.equal((await employeeApi(employee.id, adminPdfPath)).status, 403);
+    const ownPdf = await employeeApi(employee.id, ownPdfPath);
+    assert.equal(ownPdf.status, 200);
+    assert.equal(ownPdf.headers.get('cache-control'), 'private, no-store');
+    const savedPdf = Buffer.from(await ownPdf.arrayBuffer());
+    assert.match(savedPdf.toString('ascii', 0, 5), /^%PDF-/);
+    assert.deepEqual(Buffer.from(await (await request(adminPdfPath, 'GET')).arrayBuffer()), savedPdf);
+    assert.equal((await (await employeeApi(employee.id, '/employees/me/offer-letter')).json()).data.available, true);
+    const employeeRole = await Role.findOne({ name: 'Employee' });
+    const otherEmployee = await User.create({
+      employeeId: 'EMP-OTHER', email: 'another@example.invalid', passwordHash: 'test',
+      firstName: 'Another', lastName: 'Employee', roles: [employeeRole._id],
+    });
+    assert.equal((await employeeApi(otherEmployee._id, ownPdfPath)).status, 404);
+    assert.equal((await employeeApi(otherEmployee._id, adminPdfPath)).status, 403);
     if (redisUrl) {
       const queue = getQueue(QUEUE_NAMES.email);
       const { jobId } = idempotentJobOptions('email', `employee-account-created:${employee.id}`);
@@ -95,6 +125,12 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
       assert.match(messages[0].text, /Employee ID: EMP-2026/);
       assert.match(messages[0].text, /https:\/\/beltus\.in\/login/);
       assert.ok(!messages[0].text.includes(input.password));
+      const offerJob = await queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${employee.id}:1`).jobId);
+      assert.deepEqual(await processEmail(offerJob), { delivered: true });
+      assert.equal(messages[1].to, input.email);
+      assert.deepEqual(messages[1].attachments[0].content, savedPdf);
+      assert.deepEqual(await processEmail(offerJob), { delivered: false });
+
     }
 
     const login = await request('/auth/login', 'POST', { identifier: 'emp-2026', password: input.password, loginType: 'employee' }, false);
@@ -107,6 +143,12 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
     assert.equal((await unrelatedUpdate.json()).data.employee.department, 'Information Technology');
     const cleared = await request(path, 'PATCH', { department: '' });
     assert.equal((await cleared.json()).data.employee.department, '');
+    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, ownPdfPath)).arrayBuffer()), savedPdf);
+    const existingPath = `/employees/${otherEmployee.id}/offer-letter`;
+    const existingOffer = await request(existingPath, 'POST', { ...offerLetter, fullName: 'Another Employee' });
+    assert.equal(existingOffer.status, 200);
+    assert.equal((await employeeApi(otherEmployee._id, ownPdfPath)).status, 200);
+
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await closeQueues();
