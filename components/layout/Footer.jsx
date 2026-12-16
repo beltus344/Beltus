@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { Clock, Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import Logo from '@/components/ui/Logo';
+import SocialLinks from '@/components/layout/SocialLinks';
 import { CookieSettingsButton } from '@/components/privacy/CookieConsent';
 import NewsletterForm from '@/components/forms/NewsletterForm';
 import { legalLinks, footerQuickLinks, footerServiceLinks, site, whatsappHref } from '@/data/site';
@@ -147,6 +148,9 @@ export default function Footer() {
             <Link href="/sitemap.xml" className="text-mist-500 transition-colors hover:text-white">
               Sitemap
             </Link>
+          </div>
+          <div className="self-end sm:self-auto">
+            <SocialLinks iconSize={20} />
           </div>
         </div>
       </div>

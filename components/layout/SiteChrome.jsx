@@ -40,7 +40,7 @@ export default function SiteChrome({ children }) {
     <>
       {!inWorkspace && <>
         <ScrollProgress />
-        <AnnouncementBar />
+        <AnnouncementBar showSocialLinks={pathname === '/'} />
         <Header />
       </>}
       {inWorkspace
