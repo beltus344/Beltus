@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { Package } from '../models/package.model.js';
+import { Role } from '../models/role.model.js';
 import { PackageCatalogState } from '../models/package-catalog-state.model.js';
 import { HttpError } from '../utils/http-error.js';
 import {
@@ -92,7 +93,16 @@ router.get('/', authenticate, async (_request, response) => {
   response.json({ ok: true, data: { packages: packages.map(packageDefaults) } });
 });
 
-router.post('/', ...adminOnly, async (request, response, next) => {
+async function requirePackageCreationAccess(request, _response, next) {
+  const role = await Role.exists({
+    _id: { $in: request.user.roleIds },
+    $or: [{ name: 'Employee' }, { permissions: 'system.manage' }],
+  });
+  if (!role) throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to add packages.');
+  next();
+}
+
+router.post('/', authenticate, requirePackageCreationAccess, async (request, response, next) => {
   try {
     const input = packageSchema.parse(request.body);
     const packageRecord = await Package.create({ ...packageDefaults(input), isCustom: true });

@@ -46,10 +46,19 @@ const specialOffers = [
   'Free Website Audit for New Clients', 'Priority Support for Annual Plans',
 ];
 
-export default function PackageCatalog({ isAdmin = false }) {
+function packagePriceAmount(price) {
+  const label = String(price ?? '').trim();
+  if (/^free$/i.test(label)) return 0;
+  const amount = label.match(/(?:₹|\bINR\b|\bRs\.?)\s*(\d[\d,]*(?:\.\d+)?)/i)?.[1]
+    ?? label.match(/^(?:(?:starting (?:price|at)|from)\s*:?\s*)?(\d[\d,]*(?:\.\d+)?)/i)?.[1];
+  return amount === undefined ? null : Number(amount.replaceAll(',', ''));
+}
+
+export default function PackageCatalog({ isAdmin = false, isEmployee = false }) {
   const [packages, setPackages] = useState([]);
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
+  const [priceOrder, setPriceOrder] = useState('catalogue');
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -86,10 +95,27 @@ export default function PackageCatalog({ isAdmin = false }) {
     ...customCategories.map(([key, label]) => ({ id: `custom:${key}`, categories: [key], label, title: label, icon: Building2 })),
   ], [customCategories]);
 
-  const visibleGroups = useMemo(() => groups
-    .filter((group) => category === 'all' || group.id === category)
-    .map((group) => ({ ...group, plans: packages.filter((plan) => group.categories.includes(categoryKey(plan.category)) && `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(query.trim().toLowerCase())) }))
-    .filter((group) => group.plans.length), [category, groups, packages, query]);
+  const visibleGroups = useMemo(() => {
+    const search = query.trim().toLowerCase();
+    const orderedPackages = priceOrder === 'catalogue' ? packages : packages
+      .map((plan) => ({ plan, amount: packagePriceAmount(plan.price) }))
+      .sort((first, second) => {
+        if (first.amount === null || second.amount === null) {
+          return Number(first.amount === null) - Number(second.amount === null);
+        }
+        return priceOrder === 'ascending' ? first.amount - second.amount : second.amount - first.amount;
+      })
+      .map(({ plan }) => plan);
+
+    return groups
+      .filter((group) => category === 'all' || group.id === category)
+      .map((group) => ({
+        ...group,
+        plans: orderedPackages.filter((plan) => group.categories.includes(categoryKey(plan.category)) &&
+          `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(search)),
+      }))
+      .filter((group) => group.plans.length);
+  }, [category, groups, packages, priceOrder, query]);
 
   const savePackage = async (event) => {
     event.preventDefault();
@@ -155,11 +181,24 @@ export default function PackageCatalog({ isAdmin = false }) {
   const packageCount = packages.length;
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div><div className="crm-package-heading-actions">{isAdmin && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}<Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link></div></div>
+    <div className="crm-page-heading crm-packages-heading"><div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div><div className="crm-package-heading-actions">{(isAdmin || isEmployee) && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}<Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link></div></div>
     {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
     {error && !showForm && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => void loadPackages()}>Retry</button></div>}
     <section className="crm-panel crm-full-panel">
-      <div className="crm-package-toolbar"><div><h2>Package catalogue <span className="crm-count-pill">{packageCount}</span></h2><p>{loading ? 'Loading saved packages…' : 'Packages are saved in MongoDB and shared with the team.'}</p></div><label className="crm-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search packages…" aria-label="Search packages" /></label></div>
+      <div className="crm-package-toolbar">
+        <div><h2>Package catalogue <span className="crm-count-pill">{packageCount}</span></h2></div>
+        <div className="crm-package-controls">
+          <label className="crm-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search packages…" aria-label="Search packages" /></label>
+          <label className="crm-package-sort">
+            <span>Sort by price</span>
+            <select value={priceOrder} onChange={(event) => setPriceOrder(event.target.value)}>
+              <option value="catalogue">Catalogue order</option>
+              <option value="ascending">Low to high</option>
+              <option value="descending">High to low</option>
+            </select>
+          </label>
+        </div>
+      </div>
       <div className="crm-package-filters" role="tablist" aria-label="Package categories">
         {[{ id: 'all', label: 'All packages' }, ...groups.map(({ id, label }) => ({ id, label }))].map((item) => <button key={item.id} type="button" role="tab" aria-selected={category === item.id} className={`crm-package-filter ${category === item.id ? 'active' : ''}`} onClick={() => setCategory(item.id)}>{item.label}</button>)}
       </div>

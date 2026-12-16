@@ -22,7 +22,7 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
 }, updateOfferLetterStatus = (userId, status, attempt) => EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': { $ne: 'sent' } }, { $set: Object.fromEntries(Object.entries(status).map(([key, value]) => [`offerLetterEmail.${key}`, value])) }) } = {}) {
   return async function processEmail(job) {
     const data = emailJobSchema.parse(job.data);
-    if (data.template === 'client-quote' || data.template === 'client-invitation') return deliverClientEmail(data, sendEmail);
+    if (data.template === 'client-quote' || data.template === 'client-invitation' || data.template === 'employee-invitation') return deliverClientEmail(data, sendEmail);
     if (data.template === 'payroll-payslip') return deliverPayrollPayslip(data, sendEmail);
     if (data.template === 'employee-account-created') {
       const user = await findUser(data.userId);

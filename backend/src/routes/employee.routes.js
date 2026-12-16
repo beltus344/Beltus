@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
@@ -89,6 +90,7 @@ function formatEmployee(user, detailsRecord = user.employeeProfile) {
     email: user.email,
     ...(details || {}),
     offerLetter: detailsRecord?.offerLetter,
+    ...(user.employeeInvite?.status && { invitationStatus: user.employeeInvite.status }),
     offerLetterEmail: detailsRecord?.offerLetterEmail || { status: 'not-sent', attempt: 0, sentAt: null, lastError: '' },
     status: user.isActive ? 'Active' : 'Inactive',
   };
@@ -156,7 +158,7 @@ router.use(authenticate, requirePermission('employees.manage'));
 
 router.get('/', async (_request, response) => {
   const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-  const users = await User.find({ deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : { roles: { $size: 0 } }) }).sort({ createdAt: -1 }).lean();
+  const users = await User.find({ deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : { roles: { $size: 0 } }) }).select('+employeeInvite').sort({ createdAt: -1 }).lean();
   if (!users.length) return response.json({ ok: true, data: { employees: [] } });
   const userIds = users.map((user) => user._id);
   const details = await EmployeeDetails.find({ userId: { $in: userIds } }).lean();
@@ -203,13 +205,13 @@ router.get('/:id', async (request, response, next) => {
 router.post('/', async (request, response, next) => {
   try {
     const { offerLetter, ...input } = createEmployeeSchema.parse(request.body);
-    if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 8 characters.');
+    const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase() })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
     }
     const offerLetterPdf = offerLetter ? await generateOfferLetterPdf(offerLetter) : undefined;
     const [firstName, ...lastParts] = input.name.split(/\s+/);
-    const passwordHash = await bcrypt.hash(input.password, 12);
+    const passwordHash = await bcrypt.hash(input.password || randomBytes(32).toString('hex'), 12);
     const role = await Role.findOneAndUpdate(
       { name: 'Employee' },
       { $setOnInsert: { description: 'Standard employee account.', permissions: [], isSystem: true } },
@@ -225,6 +227,10 @@ router.post('/', async (request, response, next) => {
         employeeId,
         email: input.email,
         passwordHash,
+        ...(automaticPassword && {
+          employeeInvite: { status: 'Pending', attempt: 1, passwordMode: 'direct', updatedAt: new Date() },
+          employeeInvitePasswordPending: true,
+        }),
         firstName,
         lastName: lastParts.join(' ') || firstName,
         roles: [role._id],
@@ -239,7 +245,9 @@ router.post('/', async (request, response, next) => {
     const userId = String(user._id);
     let accountEmailQueued = false;
     try {
-      await enqueueEmail({ template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
+      await enqueueEmail(automaticPassword
+        ? { template: 'employee-invitation', userId, attempt: 1, idempotencyKey: `employee-invitation-${userId}-1` }
+        : { template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
       accountEmailQueued = true;
     } catch (error) {
       logger.warn('Employee account email was not queued', { code: error.code || 'UNKNOWN' });
@@ -260,6 +268,19 @@ router.post('/', async (request, response, next) => {
   }
 });
 
+
+router.post('/:id/retry-invitation', async (request, response) => {
+  const user = await findActiveEmployee(request.params.id);
+  const result = await User.updateOne({
+    _id: user._id, isActive: true, deletedAt: null, employeeInvitePasswordPending: true, 'employeeInvite.status': 'Failed',
+  }, {
+    $set: { 'employeeInvite.status': 'Pending', 'employeeInvite.updatedAt': new Date() },
+    $inc: { 'employeeInvite.attempt': 1 },
+    $unset: { 'employeeInvite.reason': '' },
+  });
+  if (!result.modifiedCount) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email is not available to retry.');
+  response.json({ ok: true, data: { invitationStatus: 'Pending' } });
+});
 
 router.get('/:id/offer-letter/pdf', async (request, response) => {
   const user = await findActiveEmployee(request.params.id);
@@ -309,7 +330,7 @@ router.patch('/:id', async (request, response, next) => {
   try {
     const input = detailsSchema.partial().parse(request.body);
     const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).select('+passwordHash');
+    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).select('+passwordHash +employeeInvite');
     if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
     if (input.name) {
       const [firstName, ...lastParts] = input.name.split(/\s+/);
@@ -317,7 +338,11 @@ router.patch('/:id', async (request, response, next) => {
       user.lastName = lastParts.join(' ') || firstName;
     }
     if (input.email) user.email = input.email;
-    if (input.password) user.passwordHash = await bcrypt.hash(input.password, 12);
+    if (input.password) {
+      user.passwordHash = await bcrypt.hash(input.password, 12);
+      user.employeeInvitePasswordPending = false;
+      if (user.employeeInvite?.status && user.employeeInvite.status !== 'Sent') user.employeeInvite = { ...user.employeeInvite, status: 'Cancelled', updatedAt: new Date() };
+    }
     if (input.status) user.isActive = input.status === 'Active';
     const profile = Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status'].includes(key)));
     const details = await EmployeeDetails.findOneAndUpdate(

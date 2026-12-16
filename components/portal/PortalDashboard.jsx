@@ -466,7 +466,6 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const payload = readEmployeeForm(form);
-    payload.password = String(form.get('password'));
     payload.offerLetter = readOfferLetter(form);
     let result;
     try { result = await apiRequest('/employees', { method: 'POST', body: JSON.stringify(payload) }); }
@@ -479,13 +478,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     setData((current) => ({ ...current, employees: [employee, ...current.employees] }));
     setShowEmployeeForm(false);
     const emailNotice = accountEmailQueued
-      ? 'A sign-in email is queued. Share the initial password separately.'
-      : 'Share the employee ID, sign-in link, and initial password securely.';
-    const warning = accountEmailQueued === false ? ' The sign-in email could not be queued.' : '';
+      ? 'The sign-in email is queued for the registered work address.'
+      : 'The sign-in email is pending and will be queued by the email worker.';
     const offerNotice = employee.offerLetterEmail?.status === 'failed'
       ? ' The offer letter is available in the employee portal. Retry the email from Offer letter.'
       : ' The offer letter is available in the employee portal and queued for email.';
-    setEmployeeNotice(`Created ${employee.employeeId}.${warning} ${emailNotice}${offerNotice}`);
+    setEmployeeNotice(`Created ${employee.employeeId}. ${emailNotice}${offerNotice}`);
     return '';
   };
 
@@ -556,6 +554,17 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     setEditingEmployee(null);
     setShowEmployeeForm(false);
     return '';
+  };
+
+  const retryEmployeeInvitation = async (employee) => {
+    setOpenEmployeeActions(null);
+    try {
+      const { invitationStatus } = await apiRequest(`/employees/${employee.id}/retry-invitation`, { method: 'POST' });
+      setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? { ...item, invitationStatus } : item) }));
+      setEmployeeNotice(`Sign-in email queued for ${employee.employeeId}.`);
+    } catch (error) {
+      setEmployeeNotice(error.message || 'Could not retry the sign-in email.');
+    }
   };
 
   const toggleEmployeeStatus = (employee) => {
@@ -679,13 +688,14 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
               <div className="crm-table-wrap crm-employee-table-wrap" role="region" tabIndex={0} aria-label="Employee table"><table className="crm-table"><thead><tr><th>EMPLOYEE</th><th>EMPLOYEE ID</th><th>DEPARTMENT</th><th>EMAIL</th><th>STATUS</th><th className="crm-actions-heading">ACTIONS</th></tr></thead>
                 <tbody>{filteredEmployees.length ? filteredEmployees.map((employee) => <tr key={employee.id}>
                   <td><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{employee.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{employee.name}</strong><small>{employee.designation}</small></span></div></td>
-                  <td>{employee.employeeId}</td><td>{employee.department}</td><td><a href={`mailto:${employee.email}`}>{employee.email}</a></td>
+                  <td>{employee.employeeId}</td><td>{employee.department}</td><td><a href={`mailto:${employee.email}`}>{employee.email}</a>{employee.invitationStatus && <small className="block">Sign-in email: {employee.invitationStatus}</small>}</td>
                   <td><span className={`crm-contact-status ${employee.status === 'Active' ? 'customer' : 'inactive'}`}><i />{employee.status}</span></td>
                   <td className="crm-actions-cell"><div className="crm-employee-actions"><button className="crm-employee-actions-trigger" type="button" aria-label={`Actions for ${employee.name}`} aria-expanded={openEmployeeActions === employee.id} onClick={() => setOpenEmployeeActions((current) => current === employee.id ? null : employee.id)}><MoreHorizontal size={21} /></button>
                     {openEmployeeActions === employee.id && <div className="crm-employee-actions-menu" role="menu">
                       <button type="button" role="menuitem" onClick={() => { setSelectedEmployee(employee); setOpenEmployeeActions(null); }}>View Profile</button>
                       <button type="button" role="menuitem" onClick={() => { setEditingEmployee(employee); setShowEmployeeForm(true); setOpenEmployeeActions(null); }}><Pencil size={15} /> Edit Details</button>
                       {employee.status === 'Active' && <button type="button" role="menuitem" onClick={() => { setOfferEmployee(employee); setOpenEmployeeActions(null); }}><FileText size={15} /> Offer letter</button>}
+                      {employee.status === 'Active' && employee.invitationStatus === 'Failed' && <button type="button" role="menuitem" onClick={() => retryEmployeeInvitation(employee)}><Mail size={15} /> Retry sign-in email</button>}
                       <button className="warning" type="button" role="menuitem" onClick={() => toggleEmployeeStatus(employee)}><UserX size={15} /> {employee.status === 'Active' ? 'Deactivate Employee' : 'Activate Employee'}</button>
                       <button className="danger" type="button" role="menuitem" onClick={() => deleteEmployee(employee)}><Trash2 size={15} /> Delete Employee</button>
                     </div>}
@@ -735,7 +745,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
             {data.tasks.length ? data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} onDelete={deleteTask} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
           </div></section></>}
 
-          {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} />}
+          {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} isEmployee={session?.role === 'employee'} />}
 
           {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
             <QuoteManagement role={session.role} clients={clients} onClientCreated={rememberClient} />
@@ -900,7 +910,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
   return <div className="crm-modal-backdrop" role="presentation">
     <section className="crm-modal crm-employee-modal" role="dialog" aria-modal="true" aria-labelledby="add-employee-title">
       <div className="crm-modal-heading"><div><div className="crm-eyebrow">TEAM & ACCESS</div><h2 id="add-employee-title">{employee ? 'Edit employee details' : 'Create employee profile'}</h2><p>{employee ? `Update ${employee.employeeId}'s profile and pay details.` : 'The employee ID is generated from the joining date.'}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
-      <form className="crm-contact-form crm-employee-form" onSubmit={handleSubmit}>
+      <form className="crm-contact-form crm-employee-form" onSubmit={handleSubmit} data-open-picker-on-tab={employee ? undefined : true}>
         {submitError && <div className="crm-employee-notice" role="alert">{submitError}</div>}
         <div className="crm-form-section-label">PERSONAL DETAILS</div>
         <div className="crm-form-grid"><label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records" /></label><label>Work email<input name="email" required type="email" defaultValue={employee?.email || ''} placeholder="name@company.in" /></label><label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label><label>Date of birth<input name="dob" type="date" defaultValue={employee?.dob || ''} /></label><label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label><label className="crm-form-wide">Current address<textarea name="address" rows="2" defaultValue={employee?.address || ''} placeholder="Street, city, state, PIN code" /></label></div>
@@ -963,7 +973,11 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
           <p className="crm-qualification-help">PDF and image documents are uploaded privately to Cloudinary when selected.</p>
         </div>
         <div className="crm-form-section-label">EMERGENCY CONTACT</div><div className="crm-form-grid"><label>Contact name<input name="emergencyName" defaultValue={employee?.emergencyName || ''} placeholder="Optional" /></label><label>Contact phone<input name="emergencyPhone" type="tel" defaultValue={employee?.emergencyPhone || ''} placeholder="Optional" /></label></div>
-        <div className="crm-form-section-label">ACCOUNT ACCESS</div><div className="crm-form-grid"><label className="crm-form-wide">{employee ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!employee} minLength="8" autoComplete="new-password" placeholder={employee ? 'Leave blank to keep the current password' : 'At least 8 characters'} className="crm-password-input" /><small className="crm-field-help">{employee ? 'Use at least 8 characters if changing the password.' : 'The employee will sign in with their employee ID and this password.'}</small></label></div>
+        <div className="crm-form-section-label">ACCOUNT ACCESS</div>
+        {employee ? <div className="crm-form-grid"><label className="crm-form-wide">Change password (optional)
+          <PasswordInput name="password" minLength="8" autoComplete="new-password" placeholder="Leave blank to keep the current password" className="crm-password-input" />
+          <small className="crm-field-help">Use at least 8 characters if changing the password.</small>
+        </label></div> : <p className="crm-field-help">A password will be generated automatically and emailed to the employee’s registered work address along with their employee ID.</p>}
         {!employee && <>
           <div className="crm-form-section-label">OFFER LETTER</div>
           <p className="crm-field-help">Enter the terms to print on the signed offer letter. Creating the account publishes the PDF to the employee portal and queues the email.</p>

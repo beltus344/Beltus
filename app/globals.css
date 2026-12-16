@@ -1329,3 +1329,96 @@
     grid-column: 1 / -1;
   }
 }
+
+.crm-package-controls {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 15.625rem);
+}
+.crm-package-controls .crm-search {
+  width: 100%;
+}
+.crm-package-controls .crm-search input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+}
+.crm-package-sort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: #625950;
+  font-size: .75rem;
+}
+.crm-package-sort select {
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid #ebe8e4;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.crm-packages-heading > div:first-child,
+.crm-package-section-heading > div,
+.crm-package-facts > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crm-packages-heading .crm-package-heading-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  gap: 8px;
+}
+.crm-package-heading-actions > :is(button, a) {
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
+}
+.crm-package-heading-actions svg,
+.crm-package-controls .crm-search svg,
+.crm-package-section-heading .crm-package-icon {
+  flex: none;
+}
+.crm-package-filters {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.crm-package-filter {
+  min-height: 36px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.crm-package-card-top,
+.crm-package-card-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 1050px) {
+  .crm-package-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  }
+}
+@media (max-width: 700px) {
+  .crm-package-controls {
+    width: 100%;
+  }
+  .crm-packages-heading .crm-package-heading-actions {
+    grid-auto-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+  .crm-package-heading-actions > :is(button, a) {
+    gap: 5px;
+    padding-inline: 7px;
+    white-space: normal;
+  }
+  .crm-package-bottom-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

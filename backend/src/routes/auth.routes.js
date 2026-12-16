@@ -159,7 +159,7 @@ router.post('/reset-password', async (request, response, next) => {
     if (!reset) throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired. Request a new password reset link.');
     const updated = await User.updateOne(
       { _id: reset.userId, isActive: true, deletedAt: null, ...(reset.email && { email: reset.email }) },
-      { $set: { passwordHash: await bcrypt.hash(password, 12) }, $unset: { clientInvitePasswordPending: '' } },
+      { $set: { passwordHash: await bcrypt.hash(password, 12) }, $unset: { clientInvitePasswordPending: '', employeeInvitePasswordPending: '' } },
     );
     if (!updated.matchedCount) throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired. Request a new password reset link.');
     await Promise.all([

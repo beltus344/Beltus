@@ -1,6 +1,7 @@
 import './globals.css';
 import StoreProvider from '@/redux/StoreProvider';
 import MotionPreferences from '@/components/layout/MotionPreferences';
+import DateFieldPicker from '@/components/layout/DateFieldPicker';
 import SiteChrome from '@/components/layout/SiteChrome';
 import CookieConsent from '@/components/privacy/CookieConsent';
 import JsonLd from '@/components/seo/JsonLd';
@@ -64,6 +65,7 @@ export default function RootLayout({ children }) {
         <JsonLd data={[organizationSchema(), localBusinessSchema()]} />
         <StoreProvider>
           <MotionPreferences />
+          <DateFieldPicker />
           <a
             href="#main"
             className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[80] focus:rounded-full focus:bg-ink-950 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"

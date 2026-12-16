@@ -179,6 +179,52 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal((await (await request('/employees/next-id?joiningDate=2026-12-01', 'GET')).json()).data.employeeId, 'BL-100501DEC26');
 
 
+    await t.test('new employees receive a generated password and signed offer letter', { skip: !redisUrl }, async () => {
+      const created = await request('/employees', 'POST', {
+        name: 'Generated Password', email: 'generated@example.invalid', designation: input.designation, joiningDate: '2027-01-04',
+        offerLetter: { ...offerLetter, fullName: 'Generated Password' },
+      });
+      assert.equal(created.status, 201);
+      const { employee: generated } = (await created.json()).data;
+      assert.equal(generated.invitationStatus, 'Pending');
+      assert.equal(generated.offerLetterEmail.status, 'pending');
+      const queue = getQueue(QUEUE_NAMES.email);
+      const firstJob = await queue.getJob(idempotentJobOptions('email', `employee-invitation-${generated.id}-1`).jobId);
+      const pdfJob = await queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${generated.id}:1`).jobId);
+      assert.deepEqual(await createEmailProcessor({ sendEmail: async () => {
+        throw new Error('Brevo rejected the email (HTTP 400).');
+      } })(firstJob), { delivered: false });
+      const failed = await User.findById(generated.id).select('+employeeInvite').lean();
+      assert.equal(failed.employeeInvite.status, 'Failed');
+
+      const retry = await request(`/employees/${generated.id}/retry-invitation`, 'POST');
+      assert.equal(retry.status, 200);
+      const { enqueuePendingEmployeeInvitations } = await import('../src/services/client-quote-delivery.service.js');
+      await enqueuePendingEmployeeInvitations();
+      const secondJob = await queue.getJob(idempotentJobOptions('email', `employee-invitation-${generated.id}-2`).jobId);
+      const messages = [];
+      const processEmail = createEmailProcessor({ sendEmail: async (message) => { messages.push(message); } });
+      assert.deepEqual(await processEmail(secondJob), { delivered: true });
+      assert.deepEqual(await processEmail(secondJob), { delivered: false });
+      assert.deepEqual(await processEmail(pdfJob), { delivered: true });
+      assert.deepEqual(await processEmail(pdfJob), { delivered: false });
+      assert.equal(messages.length, 2);
+      assert.equal(messages[0].to, generated.email);
+      assert.equal(messages[1].to, generated.email);
+      const pdfResponse = await request(`/employees/${generated.id}/offer-letter/pdf`, 'GET');
+      assert.equal(pdfResponse.status, 200);
+      assert.deepEqual(messages[1].attachments[0].content, Buffer.from(await pdfResponse.arrayBuffer()));
+      assert.match(messages[0].html, /login\?type=employee/);
+      const password = messages[0].html.match(/<code>([a-z0-9]{16})<\/code>/i)?.[1];
+      assert.ok(password);
+      assert.ok(!JSON.stringify(secondJob.data).includes(password));
+      const saved = await User.findById(generated.id).select('+passwordHash +employeeInvite').lean();
+      assert.ok(saved.passwordHash.startsWith('$2'));
+      assert.equal(saved.employeeInvite.status, 'Sent');
+      const login = await request('/auth/login', 'POST', { identifier: generated.employeeId, password, loginType: 'employee' }, false);
+      assert.equal(login.status, 200);
+    });
+
     await t.test('permanent employee deletion releases the email and sequence', async () => {
       const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
       const { RefreshSession } = await import('../src/models/refresh-session.model.js');

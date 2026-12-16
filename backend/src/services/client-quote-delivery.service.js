@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt';
 import { env } from '../config/env.js';
 import { enqueueEmail } from '../jobs/queues/email.queue.js';
 import { ClientDetails } from '../models/client-details.model.js';
+import { EmployeeDetails } from '../models/employee-details.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
 import { generateClientPassword } from './client-invitation-password.service.js';
@@ -11,7 +12,9 @@ import { User } from '../models/user.model.js';
 import { generateQuotePdf } from './quote-pdf.service.js';
 
 const quoteDelivery = { model: Quote, field: 'quoteDelivery', template: 'client-quote', idField: 'quoteId' };
-const inviteDelivery = { model: User, field: 'clientInvite', template: 'client-invitation', idField: 'userId' };
+const inviteDelivery = { model: User, field: 'clientInvite', template: 'client-invitation', idField: 'userId', role: 'Client', details: ClientDetails };
+const employeeInviteDelivery = { model: User, field: 'employeeInvite', template: 'employee-invitation', idField: 'userId', role: 'Employee', details: EmployeeDetails };
+const passwordPendingField = (field) => `${field}PasswordPending`;
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const dateLabel = new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' });
 const pending = ['Pending', 'Sending'];
@@ -30,6 +33,10 @@ async function enqueuePending({ model, field, template, idField }) {
   }
 }
 
+export async function enqueuePendingEmployeeInvitations() {
+  await enqueuePending(employeeInviteDelivery);
+}
+
 export async function enqueuePendingClientEmails() {
   await Promise.all([enqueuePending(quoteDelivery), enqueuePending(inviteDelivery)]);
 }
@@ -39,8 +46,8 @@ function brandedEmail(content) {
   return `<div style="font-family:Arial,sans-serif;color:#282522"><div style="border-bottom:3px solid #df7847;padding:0 0 12px"><img src="${logo}" alt="Beltus logo" width="38" height="38" style="vertical-align:middle"> <strong>Beltus Software</strong></div>${content}<p>Regards,<br>Beltus Software</p></div>`;
 }
 
-async function findActiveClient(id) {
-  const role = await Role.findOne({ name: 'Client' }).select('_id').lean();
+async function findActiveAccount(id, roleName) {
+  const role = await Role.findOne({ name: roleName }).select('_id').lean();
   if (!role) return null;
   return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null }).select('email employeeId firstName').lean();
 }
@@ -56,56 +63,57 @@ async function quoteMessage(quote, client) {
   };
 }
 
-async function directInvitationMessage(client, attempt) {
+async function directInvitationMessage(account, attempt, { field, role }) {
   const login = new URL('/login', env.FRONTEND_ORIGIN);
-  login.searchParams.set('type', 'client');
+  login.searchParams.set('type', role.toLowerCase());
   const password = generateClientPassword(16);
   const provisioned = await User.updateOne({
-    _id: client._id, email: client.email, isActive: true, deletedAt: null,
-    'clientInvite.status': 'Sending', 'clientInvite.attempt': attempt, clientInvitePasswordPending: true,
+    _id: account._id, email: account.email, isActive: true, deletedAt: null,
+    [`${field}.status`]: 'Sending', [`${field}.attempt`]: attempt, [passwordPendingField(field)]: true,
   }, { $set: { passwordHash: await bcrypt.hash(password, 12) } });
   if (!provisioned.matchedCount) return null;
-  await PasswordResetToken.deleteMany({ userId: client._id });
-  await RefreshSession.updateMany({ userId: client._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+  await PasswordResetToken.deleteMany({ userId: account._id });
+  await RefreshSession.updateMany({ userId: account._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
 
   return {
-    to: client.email,
-    subject: 'Your Beltus Client Portal sign-in details',
-    html: brandedEmail(`<p>Dear ${escape(client.firstName)},</p><p>Your Client Portal account is ready.</p>
-      <p><strong>Client ID</strong> ${escape(client.employeeId)}<br><strong>Registered email</strong> ${escape(client.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
-      <p><a href="${escape(login.href)}">Sign in to the Client Portal</a> with your Client ID or registered email and the password above. Keep these details private.</p>`),
+    to: account.email,
+    subject: `Your Beltus ${role} Portal sign-in details`,
+    html: brandedEmail(`<p>Dear ${escape(account.firstName)},</p><p>Your ${role} Portal account is ready.</p>
+      <p><strong>${role} ID</strong> ${escape(account.employeeId)}<br><strong>Registered email</strong> ${escape(account.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
+      <p><a href="${escape(login.href)}">Sign in to the ${role} Portal</a> with your ${role} ID or registered email and the password above. Keep these details private.</p>`),
   };
 }
 
 export async function deliverClientEmail(job, sendEmail) {
   const isQuote = job.template === 'client-quote';
-  const { model, field, idField } = isQuote ? quoteDelivery : inviteDelivery;
+  const delivery = isQuote ? quoteDelivery : job.template === 'employee-invitation' ? employeeInviteDelivery : inviteDelivery;
+  const { model, field, idField } = delivery;
   const id = job[idField];
   const attempt = job.attempt;
   const filter = { _id: id, [`${field}.attempt`]: attempt };
   // Registration is complete only after its client details record is saved.
-  if (!isQuote && !(await ClientDetails.exists({ userId: id }))) throw new Error('Client registration details are not available.');
+  if (!isQuote && !(await delivery.details.exists({ userId: id }))) throw new Error('Account registration details are not available.');
   const record = await model.findOneAndUpdate({ ...filter, [`${field}.status`]: 'Pending' }, {
     $set: { [`${field}.status`]: 'Sending', [`${field}.updatedAt`]: new Date() },
-  }, { returnDocument: 'after' }).select(isQuote ? '' : '+clientInvite').lean();
+  }, { returnDocument: 'after' }).select(isQuote ? '' : `+${field}`).lean();
   if (!record) return { delivered: false };
 
   const finish = async (status, reason) => {
     const now = new Date();
     await model.updateOne({ ...filter, [`${field}.status`]: 'Sending' }, {
       $set: { [`${field}.status`]: status, [`${field}.updatedAt`]: now, ...(reason && { [`${field}.reason`]: reason }), ...(isQuote && status === 'Sent' && { emailSentAt: now }) },
-      ...(!isQuote && status === 'Sent' && { $unset: { clientInvitePasswordPending: '' } }),
+      ...(!isQuote && status === 'Sent' && { $unset: { [passwordPendingField(field)]: '' } }),
     });
     return { delivered: status === 'Sent' };
   };
   let message;
   try {
-    const client = await findActiveClient(isQuote ? record.clientId : id);
+    const client = await findActiveAccount(isQuote ? record.clientId : id, delivery.role || 'Client');
     if (!client || (isQuote && (record.clientEmail !== client.email || ['Draft', 'Cancelled'].includes(record.status)))) {
       return finish('Failed', 'The active client or registered email does not match this delivery.');
     }
     if (isQuote) message = await quoteMessage(record, client);
-    else if (record.clientInvite?.passwordMode === 'direct') message = await directInvitationMessage(client, attempt);
+    else if (record[field]?.passwordMode === 'direct') message = await directInvitationMessage(client, attempt, delivery);
     else return finish('Failed', 'This invitation uses the retired setup flow. Send new sign-in details from Clients.');
     if (!message) return finish('Failed', 'A password was already set or the client account changed.');
   } catch {
