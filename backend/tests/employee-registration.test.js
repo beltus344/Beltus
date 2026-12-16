@@ -63,12 +63,16 @@ test('employee registration generates unique joining-date IDs for the profile an
     const input = {
       name: 'Test Employee',
       email: 'employee@example.invalid',
-      password: 'test-initial-password',
+      password: 'T3stPw!8',
       designation: 'Full Stack Web Developer',
     };
 
     assert.equal((await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' }, false)).status, 401);
     assert.equal((await request('/employees', 'POST', input)).status, 422);
+    const shortPassword = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', password: 'T3stPw!' });
+    assert.equal(shortPassword.status, 422);
+    assert.equal((await shortPassword.json()).error.fields[0].field, 'password');
+
     const previewPath = '/employees/next-id?joiningDate=2026-11-20';
     assert.equal((await request(previewPath, 'GET', undefined, false)).status, 401);
     assert.equal((await request('/employees/next-id?joiningDate=2026-02-29', 'GET')).status, 422);

@@ -274,6 +274,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [payrollAccess, setPayrollAccess] = useState(null);
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [showTaskForm, setShowTaskForm] = useState(false);
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
   const [offerEmployee, setOfferEmployee] = useState(null);
   const [showClientForm, setShowClientForm] = useState(false);
@@ -432,6 +433,21 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (!window.confirm(`Delete “${task.title}”?`)) return;
     setData((current) => ({ ...current, tasks: current.tasks.filter(({ id }) => id !== task.id) }));
   };
+  const addTask = (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const task = {
+      id: crypto.randomUUID(),
+      title: String(form.get('title')).trim(),
+      related: String(form.get('related')).trim(),
+      date: String(form.get('date')),
+      priority: String(form.get('priority')),
+      done: false,
+    };
+    setData((current) => ({ ...current, tasks: [task, ...current.tasks] }));
+    setShowTaskForm(false);
+  };
+
   const addContact = (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -715,7 +731,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
 
           {section === 'leads' && <ProjectManagement session={session} projects={projects} onProjectsChange={setProjects} />}
 
-          {section === 'tasks' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{data.tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div><button className="crm-primary-button" onClick={() => setData((current) => ({ ...current, tasks: [{ id: `t${Date.now()}`, title: 'New follow-up', related: 'Add contact details', date: 'Today', done: false, priority: 'Normal' }, ...current.tasks] }))} type="button"><Plus size={17} /> Add task</button></div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{data.tasks.filter((task) => task.done).length} of {data.tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">
+          {section === 'tasks' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{data.tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div><button className="crm-primary-button" onClick={() => setShowTaskForm(true)} type="button"><Plus size={17} /> Add task</button></div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{data.tasks.filter((task) => task.done).length} of {data.tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">
             {data.tasks.length ? data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} onDelete={deleteTask} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
           </div></section></>}
 
@@ -732,6 +748,25 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       </main>
       {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
       {showAdd && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
+      {showTaskForm && <div className="crm-modal-backdrop" role="presentation">
+        <section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-task-title"
+          onKeyDown={(event) => { if (event.key === 'Escape') setShowTaskForm(false); }}>
+          <div className="crm-modal-heading">
+            <h2 id="add-task-title">Add task</h2>
+            <button className="crm-icon-button" type="button" onClick={() => setShowTaskForm(false)} aria-label="Close"><X size={18} /></button>
+          </div>
+          <form className="crm-contact-form" onSubmit={addTask}>
+            <label>Task title<input name="title" required pattern=".*\S.*" maxLength={160} autoFocus /></label>
+            <label>Contact or project (optional)<input name="related" maxLength={160} /></label>
+            <label>Due date (optional)<input name="date" type="date" /></label>
+            <label>Priority<select name="priority" defaultValue="Normal"><option>Low</option><option>Normal</option><option>High</option></select></label>
+            <div className="crm-form-actions">
+              <button className="crm-secondary-button" type="button" onClick={() => setShowTaskForm(false)}>Cancel</button>
+              <button className="crm-primary-button" type="submit">Save task</button>
+            </div>
+          </form>
+        </section>
+      </div>}
       {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
         setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? employee : item) }));
       }} />}
@@ -746,13 +781,16 @@ function StatCard({ title, value, hint, icon: Icon, tone, trend }) { return <art
 function PanelHeading({ title, caption, action, onAction }) { return <div className="crm-panel-heading"><div><h2>{title}</h2><p>{caption}</p></div><button type="button" onClick={onAction}>{action}<ArrowUpRight size={14} /></button></div>; }
 function ContactTable({ contacts }) { return <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Contact table"><table className="crm-table"><thead><tr><th>CONTACT</th><th>COMPANY</th><th>EMAIL</th><th>STATUS</th><th>SOURCE</th></tr></thead><tbody>{contacts.length ? contacts.map((person) => <tr key={person.id}><td><div className="crm-table-person"><span className={`crm-avatar crm-avatar-${person.color}`}>{person.initials}</span><span><strong>{person.name}</strong><small>{person.phone || 'Phone not added'}</small></span></div></td><td>{person.company}</td><td><a href={`mailto:${person.email}`}>{person.email}</a></td><td><span className={`crm-contact-status ${person.status === 'Customer' ? 'customer' : 'lead'}`}><i />{person.status}</span></td><td>{person.source}</td></tr>) : <tr><td colSpan="5" className="crm-empty">No matching contacts. Try another search.</td></tr>}</tbody></table></div>; }
 function TaskRow({ task, onToggle, onDelete }) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(task.date)
+    ? new Date(`${task.date}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    : task.date;
   return (
     <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}>
       <button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>
         {task.done && <Check size={13} />}
       </button>
       <div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div>
-      <span className="crm-task-date"><CalendarDays size={14} />{task.date}</span>
+      {date && <span className="crm-task-date"><CalendarDays size={14} />{date}</span>}
       <span className={`crm-priority priority-${task.priority.toLowerCase()}`}><i />{task.priority}</span>
       {onDelete && (
         <button type="button" className="crm-icon-button crm-task-delete" onClick={() => onDelete(task)} title="Delete task" aria-label={`Delete task: ${task.title}`}>
@@ -925,7 +963,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
           <p className="crm-qualification-help">PDF and image documents are uploaded privately to Cloudinary when selected.</p>
         </div>
         <div className="crm-form-section-label">EMERGENCY CONTACT</div><div className="crm-form-grid"><label>Contact name<input name="emergencyName" defaultValue={employee?.emergencyName || ''} placeholder="Optional" /></label><label>Contact phone<input name="emergencyPhone" type="tel" defaultValue={employee?.emergencyPhone || ''} placeholder="Optional" /></label></div>
-        <div className="crm-form-section-label">ACCOUNT ACCESS</div><div className="crm-form-grid"><label className="crm-form-wide">{employee ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!employee} minLength="12" autoComplete="new-password" placeholder={employee ? 'Leave blank to keep the current password' : 'At least 12 characters'} className="crm-password-input" /><small className="crm-field-help">{employee ? 'Passwords are securely hashed by the server.' : 'The employee will sign in with their employee ID and this password.'}</small></label></div>
+        <div className="crm-form-section-label">ACCOUNT ACCESS</div><div className="crm-form-grid"><label className="crm-form-wide">{employee ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!employee} minLength="8" autoComplete="new-password" placeholder={employee ? 'Leave blank to keep the current password' : 'At least 8 characters'} className="crm-password-input" /><small className="crm-field-help">{employee ? 'Use at least 8 characters if changing the password.' : 'The employee will sign in with their employee ID and this password.'}</small></label></div>
         {!employee && <>
           <div className="crm-form-section-label">OFFER LETTER</div>
           <p className="crm-field-help">Enter the terms to print on the signed offer letter. Creating the account publishes the PDF to the employee portal and queues the email.</p>

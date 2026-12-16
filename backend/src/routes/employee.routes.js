@@ -19,7 +19,7 @@ const router = Router();
 const detailsSchema = z.object({
   name: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254),
-  password: z.string().min(12).max(128).optional(),
+  password: z.string().min(8, 'Use at least 8 characters.').max(128).optional(),
   phone: z.string().trim().max(40).optional().default(''),
   dob: z.string().max(20).optional().default(''),
   gender: z.string().max(40).optional().default(''),
@@ -203,7 +203,7 @@ router.get('/:id', async (request, response, next) => {
 router.post('/', async (request, response, next) => {
   try {
     const { offerLetter, ...input } = createEmployeeSchema.parse(request.body);
-    if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 12 characters.');
+    if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 8 characters.');
     if (await User.exists({ email: input.email.toLowerCase() })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
     }
