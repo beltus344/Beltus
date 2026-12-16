@@ -2,7 +2,11 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
+import { Counter } from '../models/counter.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
+import { PasswordResetToken } from '../models/password-reset-token.model.js';
+import { PayrollEmailVerification } from '../models/payroll.model.js';
+import { RefreshSession } from '../models/refresh-session.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
@@ -53,11 +57,28 @@ const detailsSchema = z.object({
   })).max(20).default([]),
   status: z.enum(['Active', 'Inactive']).optional(),
 });
+const joiningDateSchema = z.iso.date();
 const createEmployeeSchema = detailsSchema.extend({
+  joiningDate: joiningDateSchema,
   offerLetter: offerLetterSchema.optional(),
-  employeeId: z.string().trim().toUpperCase().min(3).max(32)
-    .refine((id) => !id.includes('@'), 'Employee ID cannot contain an @ sign.'),
 });
+const employeeIdLock = 'employee-id-allocation';
+const firstEmployeeSequence = 1001;
+const employeeIdPattern = /^BL-(\d+)\d{2}[A-Z]{3}\d{2}$/;
+const monthCodes = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function formatEmployeeId(sequence, joiningDate) {
+  const [year, month, day] = joiningDate.split('-');
+  return `BL-${sequence}${day}${monthCodes[Number(month) - 1]}${year.slice(-2)}`;
+}
+
+async function nextEmployeeSequence(session) {
+  const ids = await User.distinct('employeeId', { employeeId: employeeIdPattern }).session(session ?? null);
+  const used = new Set(ids.map((id) => Number(id.match(employeeIdPattern)?.[1])));
+  let sequence = firstEmployeeSequence;
+  while (used.has(sequence)) sequence += 1;
+  return sequence;
+}
 
 function formatEmployee(user, detailsRecord = user.employeeProfile) {
   const details = detailsRecord?.details || detailsRecord;
@@ -161,6 +182,14 @@ router.get('/', async (_request, response) => {
   response.json({ ok: true, data: { employees: users.map((user) => formatEmployee(user, detailsByUserId.get(String(user._id)))) } });
 });
 
+router.get('/next-id', async (request, response) => {
+  const joiningDate = joiningDateSchema.parse(request.query.joiningDate);
+  const sequence = await nextEmployeeSequence();
+  response.set('Cache-Control', 'private, no-store').json({
+    ok: true, data: { employeeId: formatEmployeeId(sequence, joiningDate) },
+  });
+});
+
 router.get('/:id', async (request, response, next) => {
   try {
     const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
@@ -173,8 +202,11 @@ router.get('/:id', async (request, response, next) => {
 
 router.post('/', async (request, response, next) => {
   try {
-    const { employeeId, offerLetter, ...input } = createEmployeeSchema.parse(request.body);
+    const { offerLetter, ...input } = createEmployeeSchema.parse(request.body);
     if (!input.password) throw new HttpError(422, 'PASSWORD_REQUIRED', 'Set an initial password of at least 12 characters.');
+    if (await User.exists({ email: input.email.toLowerCase() })) {
+      throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
+    }
     const offerLetterPdf = offerLetter ? await generateOfferLetterPdf(offerLetter) : undefined;
     const [firstName, ...lastParts] = input.name.split(/\s+/);
     const passwordHash = await bcrypt.hash(input.password, 12);
@@ -183,25 +215,27 @@ router.post('/', async (request, response, next) => {
       { $setOnInsert: { description: 'Standard employee account.', permissions: [], isSystem: true } },
       { upsert: true, new: true },
     ).select('_id').lean();
-    const user = await User.create({
-      employeeId,
-      email: input.email,
-      passwordHash,
-      firstName,
-      lastName: lastParts.join(' ') || firstName,
-      roles: [role._id],
-    });
     const details = Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status'].includes(key)));
-    let employeeDetails;
-    try {
-      employeeDetails = await EmployeeDetails.create({
+    await Counter.updateOne({ _id: employeeIdLock }, { $setOnInsert: { value: 0 } }, { upsert: true });
+    const { user, profile } = await User.db.transaction(async (session) => {
+      // Serialize allocation even when concurrent requests use different joining dates.
+      await Counter.updateOne({ _id: employeeIdLock }, { $inc: { value: 1 } }, { session });
+      const employeeId = formatEmployeeId(await nextEmployeeSequence(session), input.joiningDate);
+      const [user] = await User.create([{
+        employeeId,
+        email: input.email,
+        passwordHash,
+        firstName,
+        lastName: lastParts.join(' ') || firstName,
+        roles: [role._id],
+      }], { session });
+      const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details,
         ...(offerLetter && { offerLetter, offerLetterPdf, offerLetterEmail: { status: 'pending', attempt: 1 } }),
-      });
-    } catch (error) {
-      await User.deleteOne({ _id: user._id });
-      throw error;
-    }
+      }], { session });
+      return { user, profile };
+    });
+    let employeeDetails = profile;
     const userId = String(user._id);
     let accountEmailQueued = false;
     try {
@@ -217,7 +251,7 @@ router.post('/', async (request, response, next) => {
     response.status(201).json({ ok: true, data: { employee: formatEmployee(user, employeeDetails), accountEmailQueued } });
   } catch (error) {
     if (error?.code === 11000 && (error.keyPattern?.employeeId || error.keyValue?.employeeId)) {
-      return next(new HttpError(409, 'EMPLOYEE_ID_EXISTS', 'That employee ID is already in use. Enter a different ID.'));
+      return next(new HttpError(409, 'EMPLOYEE_ID_EXISTS', 'That employee ID was already assigned. Try creating the employee again.'));
     }
     if (error?.code === 11000 && (error.keyPattern?.email || error.keyValue?.email)) {
       return next(new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address. Try signing in as an employee with that email and password, or use a different email address.'));
@@ -301,16 +335,22 @@ router.patch('/:id', async (request, response, next) => {
   }
 });
 
-router.delete('/:id', async (request, response, next) => {
-  try {
-    const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) });
-    if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
-    user.isActive = false;
-    user.deletedAt = new Date();
-    await user.save();
-    response.json({ ok: true, data: { deleted: true } });
-  } catch (error) { next(error); }
+router.delete('/:id', async (request, response) => {
+  const id = z.string().regex(/^[a-f\d]{24}$/i).parse(request.params.id);
+  const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
+  if (!employeeRole) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
+
+  await User.db.transaction(async (session) => {
+    const removed = await User.deleteOne({ _id: id, roles: [employeeRole._id] }, { session });
+    if (!removed.deletedCount) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
+
+    const account = { userId: id };
+    await EmployeeDetails.deleteMany(account, { session });
+    await PasswordResetToken.deleteMany(account, { session });
+    await RefreshSession.deleteMany(account, { session });
+    await PayrollEmailVerification.deleteOne({ _id: id }, { session });
+  });
+  response.json({ ok: true, data: { deleted: true } });
 });
 
 export default router;

@@ -450,13 +450,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const payload = readEmployeeForm(form);
-    payload.employeeId = String(form.get('employeeId') || '').trim();
     payload.password = String(form.get('password'));
     payload.offerLetter = readOfferLetter(form);
     let result;
     try { result = await apiRequest('/employees', { method: 'POST', body: JSON.stringify(payload) }); }
     catch (error) {
-      const message = error.fields?.find(({ field }) => field === 'employeeId')?.message || error.fields?.[0]?.message || error.message || 'Could not create employee account.';
+      const message = error.fields?.[0]?.message || error.message || 'Could not create employee account.';
       setEmployeeNotice(message);
       return message;
     }
@@ -554,7 +553,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   };
 
   const deleteEmployee = (employee) => {
-    if (!window.confirm(`Delete ${employee.name} (${employee.employeeId})? This cannot be undone.`)) return;
+    if (!window.confirm(`Permanently delete the employee account for ${employee.name} (${employee.employeeId})? This deletes their profile, sign-in data, and offer letter. Payroll history is kept.`)) return;
     apiRequest(`/employees/${employee.id}`, { method: 'DELETE' })
       .then(() => {
         setData((current) => ({ ...current, employees: current.employees.filter((item) => item.id !== employee.id) }));
@@ -775,6 +774,25 @@ function ProfileAvatar({ settings, fallback, large = false }) {
 function EmployeeForm({ onClose, onSubmit, employee = null }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [joiningDate, setJoiningDate] = useState(employee?.joiningDate || '');
+  const [idPreview, setIdPreview] = useState(null);
+  useEffect(() => {
+    if (employee || !joiningDate) return;
+    const controller = new AbortController();
+    apiRequest(`/employees/next-id?joiningDate=${encodeURIComponent(joiningDate)}`, {
+      signal: controller.signal, cache: 'no-store',
+    }).then(({ employeeId }) => {
+      if (!controller.signal.aborted) setIdPreview({ joiningDate, employeeId });
+    }).catch(() => {
+      if (!controller.signal.aborted) setIdPreview({ joiningDate, employeeId: '' });
+    });
+    return () => controller.abort();
+  }, [employee, joiningDate]);
+  const nextId = idPreview?.joiningDate === joiningDate ? idPreview.employeeId : '';
+  const joiningDateField = <label>
+    Joining date
+    <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => setJoiningDate(event.target.value)} />
+  </label>;
   const initialDepartment = employee?.department || '';
   const initialDesignation = employee?.designation || '';
   const [allowances, setAllowances] = useState(() => (employee?.allowances || []).map((item) => ({ ...item })));
@@ -843,19 +861,26 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
 
   return <div className="crm-modal-backdrop" role="presentation">
     <section className="crm-modal crm-employee-modal" role="dialog" aria-modal="true" aria-labelledby="add-employee-title">
-      <div className="crm-modal-heading"><div><div className="crm-eyebrow">TEAM & ACCESS</div><h2 id="add-employee-title">{employee ? 'Edit employee details' : 'Create employee profile'}</h2><p>{employee ? `Update ${employee.employeeId}'s profile and pay details.` : 'Enter the employee ID they will use to sign in.'}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
+      <div className="crm-modal-heading"><div><div className="crm-eyebrow">TEAM & ACCESS</div><h2 id="add-employee-title">{employee ? 'Edit employee details' : 'Create employee profile'}</h2><p>{employee ? `Update ${employee.employeeId}'s profile and pay details.` : 'The employee ID is generated from the joining date.'}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
       <form className="crm-contact-form crm-employee-form" onSubmit={handleSubmit}>
         {submitError && <div className="crm-employee-notice" role="alert">{submitError}</div>}
         <div className="crm-form-section-label">PERSONAL DETAILS</div>
         <div className="crm-form-grid"><label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records" /></label><label>Work email<input name="email" required type="email" defaultValue={employee?.email || ''} placeholder="name@company.in" /></label><label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label><label>Date of birth<input name="dob" type="date" defaultValue={employee?.dob || ''} /></label><label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label><label className="crm-form-wide">Current address<textarea name="address" rows="2" defaultValue={employee?.address || ''} placeholder="Street, city, state, PIN code" /></label></div>
         <div className="crm-form-section-label">EMPLOYMENT DETAILS</div>
         <div className="crm-form-grid">
-          {!employee && <label className="crm-form-wide">
-            Employee ID
-            <input name="employeeId" required minLength={3} maxLength={32} pattern="[^@]+"
-              title="Use 3 to 32 characters without an @ sign." autoCapitalize="characters"
-              autoComplete="off" spellCheck={false} placeholder="e.g. EMP-1024" />
-          </label>}
+          {!employee && <div className="crm-form-wide crm-employee-id-row">
+            {joiningDateField}
+            <label>
+              Employee ID
+              <input readOnly value={nextId} aria-describedby="employee-id-format"
+                placeholder={joiningDate ? 'Assigned when you save' : 'Select a joining date'} />
+            </label>
+            <div className="crm-employee-id-example" id="employee-id-format">
+              <span>Employee ID format</span>
+              <code>BL-1001DAYMONTHYEAR</code>
+              <small>20 Nov 2026 → BL-100120NOV26</small>
+            </div>
+          </div>}
           <label>
             Department (optional)
             <select name="department" defaultValue={initialDepartment}>
@@ -876,7 +901,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
               )}
             </select>
           </label>
-          <label>Joining date<input name="joiningDate" required type="date" defaultValue={employee?.joiningDate || ''} /></label>
+          {employee && joiningDateField}
           <label>Employment type<select name="employmentType" defaultValue={employee?.employmentType || 'Full-time'}><option>Full-time</option><option>Part-time</option><option>Contract</option><option>Intern</option></select></label>
         </div>
         <div className="crm-form-section-label">SALARY & PAY COMPONENTS</div>

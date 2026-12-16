@@ -12,7 +12,7 @@ if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) {
   throw new Error('Use a disposable loopback Redis server for this test.');
 }
 
-test('employee registration uses a unique manual ID for the profile and sign-in', { skip: !mongoUri }, async () => {
+test('employee registration generates unique joining-date IDs for the profile and sign-in', { skip: !mongoUri }, async (t) => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: mongoUri,
@@ -32,6 +32,12 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
   const { idempotentJobOptions } = await import('../src/jobs/queues/job-options.js');
   const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
   await mongoose.connect(mongoUri, { dbName: `employee_registration_test_${randomUUID().replaceAll('-', '')}` });
+  const { setName } = await mongoose.connection.db.admin().command({ hello: 1 });
+  if (!setName) {
+    await mongoose.disconnect();
+    t.skip('Employee registration requires a replica set for ID allocation.');
+    return;
+  }
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
 
@@ -61,24 +67,34 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
       designation: 'Full Stack Web Developer',
     };
 
-    assert.equal((await request('/employees', 'POST', { ...input, employeeId: 'EMP-2026' }, false)).status, 401);
+    assert.equal((await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' }, false)).status, 401);
     assert.equal((await request('/employees', 'POST', input)).status, 422);
+    const previewPath = '/employees/next-id?joiningDate=2026-11-20';
+    assert.equal((await request(previewPath, 'GET', undefined, false)).status, 401);
+    assert.equal((await request('/employees/next-id?joiningDate=2026-02-29', 'GET')).status, 422);
+    await Counter.create({ _id: 'employee-joining-date', value: 1004 });
+    await User.create({
+      employeeId: 'BL-100401JAN26', email: 'existing@example.invalid', passwordHash: 'test',
+      firstName: 'Existing', lastName: 'Account', roles: [],
+    });
+    assert.equal((await (await request(previewPath, 'GET')).json()).data.employeeId, 'BL-100120NOV26');
+    assert.equal(await Counter.countDocuments({ _id: 'employee-id-allocation' }), 0);
     const offerLetter = {
       fullName: 'Test Employee', address: 'Kolkata', issueDate: '2026-12-16',
       designation: input.designation, department: 'Information Technology',
       joiningDate: '2027-01-04', monthlySalary: 45000, annualCtc: 570000, probationMonths: 6,
     };
-    const created = await request('/employees', 'POST', { ...input, employeeId: '  emp-2026  ', offerLetter });
+    const created = await request('/employees', 'POST', { ...input, employeeId: 'IGNORED-MANUAL-ID', joiningDate: '2026-11-20', offerLetter });
     assert.equal(created.status, 201);
     const { employee, accountEmailQueued } = (await created.json()).data;
     assert.equal(accountEmailQueued, Boolean(redisUrl));
-    assert.equal(employee.employeeId, 'EMP-2026');
-    assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'EMP-2026');
-    assert.equal(await Counter.countDocuments({ _id: 'employee' }), 0);
+    assert.equal(employee.employeeId, 'BL-100120NOV26');
+    assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'BL-100120NOV26');
+    assert.equal((await Counter.findById('employee-joining-date')).value, 1004);
 
-    const duplicate = await request('/employees', 'POST', { ...input, employeeId: 'emp-2026', email: 'other@example.invalid' });
+    const duplicate = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' });
     assert.equal(duplicate.status, 409);
-    assert.equal((await duplicate.json()).error.code, 'EMPLOYEE_ID_EXISTS');
+    assert.equal((await duplicate.json()).error.code, 'EMPLOYEE_EXISTS');
 
     assert.deepEqual(employee.offerLetter, offerLetter);
     assert.equal(employee.offerLetterPdf, undefined);
@@ -114,7 +130,8 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
         userId: employee.id,
         idempotencyKey: `employee-account-created:${employee.id}`,
       });
-      assert.deepEqual((await queue.getJobs(['waiting'])).map(({ name }) => name).sort(), [
+      const employeeJobs = (await queue.getJobs(['waiting'])).filter(({ data }) => data.userId === employee.id);
+      assert.deepEqual(employeeJobs.map(({ name }) => name).sort(), [
         'employee-account-created', 'employee-offer-letter',
       ]);
       const messages = [];
@@ -122,7 +139,7 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
       assert.deepEqual(await processEmail(job), { delivered: true });
       assert.equal(messages.length, 1);
       assert.equal(messages[0].to, input.email);
-      assert.match(messages[0].text, /Employee ID: EMP-2026/);
+      assert.match(messages[0].text, /Employee ID: BL-100120NOV26/);
       assert.match(messages[0].text, /https:\/\/beltus\.in\/login/);
       assert.ok(!messages[0].text.includes(input.password));
       const offerJob = await queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${employee.id}:1`).jobId);
@@ -133,9 +150,9 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
 
     }
 
-    const login = await request('/auth/login', 'POST', { identifier: 'emp-2026', password: input.password, loginType: 'employee' }, false);
+    const login = await request('/auth/login', 'POST', { identifier: 'bl-100120nov26', password: input.password, loginType: 'employee' }, false);
     assert.equal(login.status, 200);
-    assert.equal((await login.json()).data.user.employeeId, 'EMP-2026');
+    assert.equal((await login.json()).data.user.employeeId, 'BL-100120NOV26');
 
     const path = `/employees/${employee.id}`;
     assert.equal((await request(path, 'PATCH', { department: 'Information Technology' })).status, 200);
@@ -148,6 +165,41 @@ test('employee registration uses a unique manual ID for the profile and sign-in'
     const existingOffer = await request(existingPath, 'POST', { ...offerLetter, fullName: 'Another Employee' });
     assert.equal(existingOffer.status, 200);
     assert.equal((await employeeApi(otherEmployee._id, ownPdfPath)).status, 200);
+
+    const concurrent = await Promise.all(['first', 'second'].map((name) => request('/employees', 'POST', {
+      ...input, email: `${name}@example.invalid`, joiningDate: '2027-01-04',
+    })));
+    assert.deepEqual(concurrent.map((result) => result.status), [201, 201]);
+    const newIds = await Promise.all(concurrent.map(async (result) => (await result.json()).data.employee.employeeId));
+    assert.deepEqual(newIds.sort(), ['BL-100204JAN27', 'BL-100304JAN27']);
+    assert.equal((await (await request('/employees/next-id?joiningDate=2026-12-01', 'GET')).json()).data.employeeId, 'BL-100501DEC26');
+
+
+    await t.test('permanent employee deletion releases the email and sequence', async () => {
+      const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
+      const { RefreshSession } = await import('../src/models/refresh-session.model.js');
+      const { PayrollEmailVerification, PayrollItem } = await import('../src/models/payroll.model.js');
+      const account = { userId: employee.id };
+      const expiresAt = new Date(Date.now() + 60_000);
+      await PasswordResetToken.create({ ...account, tokenHash: randomUUID(), expiresAt });
+      await PayrollEmailVerification.create({ _id: employee.id, address: input.email });
+      await PayrollItem.create({ _id: 'historical-payslip', employee: employee.id, period: '2026-12', status: 'Paid', snapshot: { name: input.name } });
+      assert.ok(await RefreshSession.exists(account));
+      assert.equal((await request(`/employees/${admin.id}`, 'DELETE')).status, 404);
+      assert.equal((await request(path, 'DELETE', undefined, false)).status, 401);
+      assert.equal((await request(path, 'DELETE')).status, 200);
+      assert.equal(await User.exists({ _id: employee.id }), null);
+      assert.equal(await EmployeeDetails.exists(account), null);
+      assert.equal(await PasswordResetToken.exists(account), null);
+      assert.equal(await RefreshSession.exists(account), null);
+      assert.equal(await PayrollEmailVerification.exists({ _id: employee.id }), null);
+      assert.ok(await PayrollItem.exists({ _id: 'historical-payslip' }));
+      assert.equal((await employeeApi(employee.id, ownPdfPath)).status, 401);
+      assert.equal((await request(path, 'DELETE')).status, 404);
+      const recreated = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' });
+      assert.equal(recreated.status, 201);
+      assert.equal((await recreated.json()).data.employee.employeeId, 'BL-100120NOV26');
+    });
 
   } finally {
     await new Promise((resolve) => server.close(resolve));

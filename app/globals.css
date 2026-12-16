@@ -1257,6 +1257,42 @@
   .crm-quote-heading-actions { gap: .25rem; }
 }
 
+.crm-employee-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px 16px;
+}
+.crm-employee-id-row > label {
+  flex: 1 0 min(100%, 14rem);
+  max-width: 20rem;
+  min-width: 0;
+}
+.crm-employee-id-row input {
+  width: 100%;
+  min-width: 0;
+}
+.crm-employee-id-example {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 3px;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid #f0e9e2;
+  border-radius: 8px;
+  background: #fffaf6;
+  color: #625950;
+  font-size: .75rem;
+}
+.crm-employee-id-example code {
+  color: #914d2d;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.crm-employee-id-example small {
+  font-size: inherit;
+}
+
 /* Package editor */
 .crm-modal.crm-package-modal {
   width: min(1120px, 100%);
