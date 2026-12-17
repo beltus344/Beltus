@@ -65,12 +65,27 @@ await connectDatabase();
 httpServer.listen(env.PORT, () => logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV }));
 
 let shuttingDown = false;
+let workerStartup;
+let workerRetry;
+function startLocalWorkers() {
+  workerStartup = import('./jobs/workers/index.js')
+    .then(({ startWorkers }) => startWorkers({ manageDatabase: false }))
+    .catch((error) => {
+      logger.warn('Local background workers could not start. Check Redis availability.', { code: error.code || 'UNKNOWN' });
+      if (!shuttingDown) workerRetry = setTimeout(startLocalWorkers, 10_000).unref();
+    });
+}
+
+if (process.argv.includes('--with-workers') && env.REDIS_URL) startLocalWorkers();
+
 async function shutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info('Shutting down API', { signal });
   setTimeout(() => process.exit(1), 10_000).unref();
+  clearTimeout(workerRetry);
   await io.close();
+  await (await workerStartup)?.close();
   await Promise.allSettled([
     disconnectDatabase(),
     closeQueues(),

@@ -18,9 +18,9 @@ import { createReportProcessor } from '../processors/report.processor.js';
 import { createCleanupProcessor } from '../processors/cleanup.processor.js';
 import { createManagedWorker } from './worker-factory.js';
 
-export async function startWorkers() {
+export async function startWorkers({ manageDatabase = true } = {}) {
   if (!env.REDIS_URL) throw new Error('Set REDIS_URL before starting workers.');
-  await connectDatabase();
+  if (manageDatabase) await connectDatabase();
 
   await getQueue(QUEUE_NAMES.cleanup).upsertJobScheduler(
     'daily-expired-session-and-activity-cleanup',
@@ -67,8 +67,9 @@ export async function startWorkers() {
         await worker.close();
         await connection.quit();
       }));
-      await Promise.allSettled([eventPublisher.quit(), disconnectDatabase()]);
-      await closeQueues();
+      const connections = [eventPublisher.quit()];
+      if (manageDatabase) connections.push(closeQueues(), disconnectDatabase());
+      await Promise.allSettled(connections);
       logger.info('BullMQ workers stopped');
     })();
     return closing;

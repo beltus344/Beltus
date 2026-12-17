@@ -3,6 +3,7 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
+import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { Counter } from '../models/counter.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
@@ -12,22 +13,51 @@ import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
 import { enqueueEmail } from '../jobs/queues/email.queue.js';
+import { getQueue, QUEUE_NAMES } from '../jobs/queues/registry.js';
 import { logger } from '../config/logger.js';
+import { latestEmployeeBirthDate } from '../config/employee-birth-date.mjs';
 import { generateOfferLetterPdf, offerLetterFilename, offerLetterSchema } from '../services/offer-letter.service.js';
 import { readEmployeeBirthdays } from '../services/employee-birthday.service.js';
 
 const router = Router();
+const salarySlipExtensions = new Map([
+  ['application/pdf', 'pdf'],
+  ['image/jpeg', 'jpg'],
+  ['image/png', 'png'],
+]);
+const previousJobDate = z.union([z.iso.date(), z.literal('')]).optional();
+const experienceSchema = z.object({
+  years: z.number().int().min(0).max(20),
+  employer: z.string().trim().max(160).optional(),
+  designation: z.string().trim().max(100).optional(),
+  startDate: previousJobDate,
+  endDate: previousJobDate,
+}).superRefine(({ years, employer, designation, startDate, endDate }, context) => {
+  if (!years) return;
+  if (!employer) context.addIssue({ code: 'custom', path: ['employer'], message: 'Enter the previous employer.' });
+  if (!designation) context.addIssue({ code: 'custom', path: ['designation'], message: 'Enter the previous job title.' });
+  if (startDate && endDate && endDate < startDate) {
+    context.addIssue({ code: 'custom', path: ['endDate'], message: 'Previous job end date must be on or after its start date.' });
+  }
+}).transform((experience) => experience.years ? experience : { years: 0 });
+
 const detailsSchema = z.object({
   name: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254),
   password: z.string().min(8, 'Use at least 8 characters.').max(128).optional(),
   phone: z.string().trim().max(40).optional().default(''),
-  dob: z.string().max(20).optional().default(''),
+  dob: z.string()
+    .refine((date) => date === '' || z.iso.date().safeParse(date).success, {
+      error: 'Enter a valid date of birth.', abort: true,
+    })
+    .refine((date) => date <= latestEmployeeBirthDate(), 'The employee must be at least 18 years old.')
+    .optional(),
   gender: z.string().max(40).optional().default(''),
   department: z.string().trim().max(100).optional(),
   designation: z.string().trim().min(1).max(100),
   joiningDate: z.string().max(20).optional().default(''),
   employmentType: z.string().max(40).optional().default('Full-time'),
+  experience: experienceSchema.optional(),
   address: z.string().max(500).optional().default(''),
   emergencyName: z.string().max(160).optional().default(''),
   emergencyPhone: z.string().max(40).optional().default(''),
@@ -46,7 +76,7 @@ const detailsSchema = z.object({
   bankAccountNumber: z.string().max(34).optional().default(''),
   panNumber: z.string().max(20).optional().default(''),
   pfAccountNumber: z.string().max(30).optional().default(''),
-  uan: z.string().max(12).optional().default(''),
+  uan: z.string().regex(/^(?:[0-9]{12})?$/, 'Enter exactly 12 digits for UAN or leave it blank.').optional(),
   qualifications: z.array(z.object({
     qualification: z.string().max(160).default(''),
     institution: z.string().max(200).default(''),
@@ -67,6 +97,26 @@ const employeeIdLock = 'employee-id-allocation';
 const firstEmployeeSequence = 1001;
 const employeeIdPattern = /^BL-(\d+)\d{2}[A-Z]{3}\d{2}$/;
 const monthCodes = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function employeeFormBody(request) {
+  if (!request.is('multipart/form-data')) return request.body;
+  try {
+    return JSON.parse(request.body.profile);
+  } catch {
+    throw new HttpError(400, 'INVALID_EMPLOYEE_FORM', 'The employee form could not be read.');
+  }
+}
+
+function salarySlipFields(file, experience) {
+  if (!file) return {};
+  if (!(experience?.years > 0)) {
+    throw new HttpError(422, 'EXPERIENCE_REQUIRED', 'Enter previous employment details before uploading a salary slip.');
+  }
+  if (!salarySlipExtensions.has(file.mimetype)) {
+    throw new HttpError(415, 'INVALID_SALARY_SLIP_TYPE', 'Upload the previous salary slip as a PDF, JPG, or PNG.');
+  }
+  return { previousSalarySlip: file.buffer, previousSalarySlipMime: file.mimetype };
+}
 
 function formatEmployeeId(sequence, joiningDate) {
   const [year, month, day] = joiningDate.split('-');
@@ -89,6 +139,7 @@ function formatEmployee(user, detailsRecord = user.employeeProfile) {
     name: `${user.firstName} ${user.lastName}`.trim(),
     email: user.email,
     ...(details || {}),
+    hasPreviousSalarySlip: Boolean(detailsRecord?.previousSalarySlipMime),
     offerLetter: detailsRecord?.offerLetter,
     ...(user.employeeInvite?.status && { invitationStatus: user.employeeInvite.status }),
     offerLetterEmail: detailsRecord?.offerLetterEmail || { status: 'not-sent', attempt: 0, sentAt: null, lastError: '' },
@@ -108,12 +159,12 @@ async function requireEmployeeAccount(request, _response, next) {
   next();
 }
 
-async function findActiveEmployee(id) {
+async function findEmployee(id, { activeOnly = true } = {}) {
   const role = await Role.findOne({ name: 'Employee' }).select('_id').lean();
   const user = role && /^[a-f\d]{24}$/i.test(id) && await User.findOne({
-    _id: id, roles: role._id, deletedAt: null, isActive: true,
+    _id: id, roles: role._id, deletedAt: null, ...(activeOnly && { isActive: true }),
   }).lean();
-  if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'An active employee account was not found.');
+  if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', activeOnly ? 'An active employee account was not found.' : 'Employee account was not found.');
   return user;
 }
 
@@ -128,9 +179,21 @@ async function sendOfferLetterPdf(userId, response) {
     .send(Buffer.from(profile.offerLetterPdf));
 }
 
+async function sendPreviousSalarySlip(userId, response) {
+  const profile = await EmployeeDetails.findOne({ userId }).select('previousSalarySlipMime +previousSalarySlip');
+  const extension = salarySlipExtensions.get(profile?.previousSalarySlipMime);
+  if (!extension || !profile.previousSalarySlip?.length) {
+    throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No previous salary slip is on file.');
+  }
+  response.set('Cache-Control', 'private, no-store')
+    .type(profile.previousSalarySlipMime)
+    .attachment(`previous-salary-slip.${extension}`)
+    .send(Buffer.from(profile.previousSalarySlip));
+}
+
 async function queueOfferLetter(userId, attempt) {
   try {
-    await enqueueEmail({
+    return await enqueueEmail({
       template: 'employee-offer-letter', userId: String(userId), attempt,
       idempotencyKey: `employee-offer-letter:${userId}:${attempt}`,
     });
@@ -145,6 +208,22 @@ async function queueOfferLetter(userId, attempt) {
   }
 }
 
+async function offerLetterWorkerOnline(record) {
+  if (record?.offerLetterEmail?.status !== 'pending') return undefined;
+  try {
+    return (await getQueue(QUEUE_NAMES.email).getWorkersCount()) > 0;
+  } catch {
+    return false;
+  }
+}
+
+function enqueueEmployeeInvitation(userId, attempt) {
+  return enqueueEmail({
+    template: 'employee-invitation', userId: String(userId), attempt,
+    idempotencyKey: `employee-invitation-${userId}-${attempt}`,
+  });
+}
+
 router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (request, response) => {
   const profile = await EmployeeDetails.exists({ userId: request.user.id, offerLetterPdf: { $exists: true } });
   response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { available: Boolean(profile) } });
@@ -152,6 +231,10 @@ router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (requ
 
 router.get('/me/offer-letter/pdf', authenticate, requireEmployeeAccount, async (request, response) => {
   await sendOfferLetterPdf(request.user.id, response);
+});
+
+router.get('/me/previous-salary-slip', authenticate, requireEmployeeAccount, async (request, response) => {
+  await sendPreviousSalarySlip(request.user.id, response);
 });
 
 router.use(authenticate, requirePermission('employees.manage'));
@@ -198,13 +281,17 @@ router.get('/:id', async (request, response, next) => {
     const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).lean();
     if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
     const details = await EmployeeDetails.findOne({ userId: user._id }).lean();
-    response.json({ ok: true, data: { employee: formatEmployee(user, details) } });
+    response.set('Cache-Control', 'private, no-store').json({
+      ok: true,
+      data: { employee: formatEmployee(user, details), emailWorkerOnline: await offerLetterWorkerOnline(details) },
+    });
   } catch (error) { next(error); }
 });
 
-router.post('/', async (request, response, next) => {
+router.post('/', upload.single('previousSalarySlip'), verifyFileSignatures, async (request, response, next) => {
   try {
-    const { offerLetter, ...input } = createEmployeeSchema.parse(request.body);
+    const { offerLetter, ...input } = createEmployeeSchema.parse(employeeFormBody(request));
+    const slip = salarySlipFields(request.file, input.experience);
     const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase() })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
@@ -237,6 +324,7 @@ router.post('/', async (request, response, next) => {
       }], { session });
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details,
+        ...slip,
         ...(offerLetter && { offerLetter, offerLetterPdf, offerLetterEmail: { status: 'pending', attempt: 1 } }),
       }], { session });
       return { user, profile };
@@ -245,9 +333,8 @@ router.post('/', async (request, response, next) => {
     const userId = String(user._id);
     let accountEmailQueued = false;
     try {
-      await enqueueEmail(automaticPassword
-        ? { template: 'employee-invitation', userId, attempt: 1, idempotencyKey: `employee-invitation-${userId}-1` }
-        : { template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
+      if (automaticPassword) await enqueueEmployeeInvitation(userId, 1);
+      else await enqueueEmail({ template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
       accountEmailQueued = true;
     } catch (error) {
       logger.warn('Employee account email was not queued', { code: error.code || 'UNKNOWN' });
@@ -270,25 +357,35 @@ router.post('/', async (request, response, next) => {
 
 
 router.post('/:id/retry-invitation', async (request, response) => {
-  const user = await findActiveEmployee(request.params.id);
-  const result = await User.updateOne({
+  const user = await findEmployee(request.params.id);
+  const updated = await User.findOneAndUpdate({
     _id: user._id, isActive: true, deletedAt: null, employeeInvitePasswordPending: true, 'employeeInvite.status': 'Failed',
   }, {
     $set: { 'employeeInvite.status': 'Pending', 'employeeInvite.updatedAt': new Date() },
     $inc: { 'employeeInvite.attempt': 1 },
     $unset: { 'employeeInvite.reason': '' },
-  });
-  if (!result.modifiedCount) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email is not available to retry.');
+  }, { returnDocument: 'after' }).select('+employeeInvite').lean();
+  if (!updated) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email is not available to retry.');
+  try {
+    await enqueueEmployeeInvitation(user._id, updated.employeeInvite.attempt);
+  } catch (error) {
+    logger.warn('Employee sign-in email will be retried by the worker', { code: error.code || 'UNKNOWN' });
+  }
   response.json({ ok: true, data: { invitationStatus: 'Pending' } });
 });
 
 router.get('/:id/offer-letter/pdf', async (request, response) => {
-  const user = await findActiveEmployee(request.params.id);
+  const user = await findEmployee(request.params.id);
   await sendOfferLetterPdf(user._id, response);
 });
 
+router.get('/:id/previous-salary-slip', async (request, response) => {
+  const user = await findEmployee(request.params.id, { activeOnly: false });
+  await sendPreviousSalarySlip(user._id, response);
+});
+
 router.post('/:id/offer-letter', async (request, response) => {
-  const user = await findActiveEmployee(request.params.id);
+  const user = await findEmployee(request.params.id);
   const offerLetter = offerLetterSchema.parse(request.body);
   const offerLetterPdf = await generateOfferLetterPdf(offerLetter);
   await EmployeeDetails.updateOne({ userId: user._id }, {
@@ -301,7 +398,7 @@ router.post('/:id/offer-letter', async (request, response) => {
 });
 
 router.post('/:id/offer-letter/resend', async (request, response) => {
-  const user = await findActiveEmployee(request.params.id);
+  const user = await findEmployee(request.params.id);
   await saveAndQueueOfferLetter(user, response, {});
 });
 
@@ -317,42 +414,72 @@ async function saveAndQueueOfferLetter(user, response, update) {
     $inc: { 'offerLetterEmail.attempt': 1 },
   }, { returnDocument: 'after' });
   if (!profile) {
-    const exists = await EmployeeDetails.exists({ userId, offerLetterPdf: { $exists: true } });
-    if (!exists) throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'Generate an offer letter before sending it.');
-    throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The current offer letter email is still queued. Try again after it finishes.');
+    const pending = await EmployeeDetails.findOne({ userId, offerLetterPdf: { $exists: true } }).select('offerLetterEmail').lean();
+    if (!pending) throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'Generate an offer letter before sending it.');
+    if (update.offerLetter) throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The current offer letter email is still queued. Try again after it finishes.');
+    if (pending.offerLetterEmail?.status === 'pending') {
+      const { attempt } = pending.offerLetterEmail;
+      const job = await queueOfferLetter(userId, attempt);
+      const state = await job?.getState();
+      if (state === 'completed' || state === 'failed') {
+        await EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': 'pending' }, {
+          $set: {
+            'offerLetterEmail.status': 'failed',
+            'offerLetterEmail.lastError': state === 'failed'
+              ? 'The previous email attempt failed. Use Resend PDF to try again.'
+              : 'The previous email outcome could not be confirmed. Check with the recipient before resending.',
+          },
+        });
+      }
+    }
+  } else {
+    await queueOfferLetter(userId, profile.offerLetterEmail.attempt);
   }
-  await queueOfferLetter(userId, profile.offerLetterEmail.attempt);
   const updated = await EmployeeDetails.findOne({ userId });
-  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { employee: formatEmployee(user, updated) } });
+  response.set('Cache-Control', 'private, no-store').json({
+    ok: true,
+    data: { employee: formatEmployee(user, updated), emailWorkerOnline: await offerLetterWorkerOnline(updated) },
+  });
 }
 
-router.patch('/:id', async (request, response, next) => {
+router.patch('/:id', upload.single('previousSalarySlip'), verifyFileSignatures, async (request, response, next) => {
   try {
-    const input = detailsSchema.partial().parse(request.body);
-    const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).select('+passwordHash +employeeInvite');
-    if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
-    if (input.name) {
-      const [firstName, ...lastParts] = input.name.split(/\s+/);
-      user.firstName = firstName;
-      user.lastName = lastParts.join(' ') || firstName;
-    }
-    if (input.email) user.email = input.email;
-    if (input.password) {
-      user.passwordHash = await bcrypt.hash(input.password, 12);
-      user.employeeInvitePasswordPending = false;
-      if (user.employeeInvite?.status && user.employeeInvite.status !== 'Sent') user.employeeInvite = { ...user.employeeInvite, status: 'Cancelled', updatedAt: new Date() };
-    }
-    if (input.status) user.isActive = input.status === 'Active';
-    const profile = Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status'].includes(key)));
-    const details = await EmployeeDetails.findOneAndUpdate(
-      { userId: user._id },
-      { $set: { employeeId: user.employeeId, email: input.email || user.email, name: input.name || `${user.firstName} ${user.lastName}`.trim() }, $setOnInsert: { details: user.employeeProfile || {} } },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    );
-    details.details = { ...(details.details || {}), ...profile };
-    await details.save();
-    await user.save();
+    const input = detailsSchema.partial().parse(employeeFormBody(request));
+    const slip = salarySlipFields(request.file, input.experience);
+    const { user, details } = await User.db.transaction(async (session) => {
+      const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').session(session).lean();
+      const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).select('+passwordHash +employeeInvite').session(session);
+      if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
+      if (input.name) {
+        const [firstName, ...lastParts] = input.name.split(/\s+/);
+        user.firstName = firstName;
+        user.lastName = lastParts.join(' ') || firstName;
+      }
+      if (input.email) user.email = input.email;
+      if (input.password) {
+        user.passwordHash = await bcrypt.hash(input.password, 12);
+        user.employeeInvitePasswordPending = false;
+        if (user.employeeInvite?.status && user.employeeInvite.status !== 'Sent') user.employeeInvite = { ...user.employeeInvite, status: 'Cancelled', updatedAt: new Date() };
+      }
+      if (input.status) user.isActive = input.status === 'Active';
+      const profile = Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status'].includes(key)));
+      const details = await EmployeeDetails.findOneAndUpdate(
+        { userId: user._id },
+        { $set: { employeeId: user.employeeId, email: input.email || user.email, name: input.name || `${user.firstName} ${user.lastName}`.trim() }, $setOnInsert: { details: user.employeeProfile || {} } },
+        { upsert: true, new: true, setDefaultsOnInsert: true, session },
+      );
+      details.details = { ...(details.details || {}), ...profile };
+      if (request.file) details.set(slip);
+      if (input.experience?.years === 0) {
+        await EmployeeDetails.updateOne({ _id: details._id }, {
+          $unset: { previousSalarySlip: '', previousSalarySlipMime: '' },
+        }, { session });
+        details.previousSalarySlipMime = undefined;
+      }
+      await details.save({ session });
+      await user.save({ session });
+      return { user, details };
+    });
     response.json({ ok: true, data: { employee: formatEmployee(user, details) } });
   } catch (error) {
     if (error?.code === 11000) return next(new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.'));

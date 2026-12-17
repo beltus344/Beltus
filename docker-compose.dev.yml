@@ -97,6 +97,10 @@ services:
           initial_sync: true
           path: backend/src/config/blog-content.mjs
           target: /app/backend/src/config/blog-content.mjs
+        - action: sync
+          initial_sync: true
+          path: backend/src/config/employee-birth-date.mjs
+          target: /app/backend/src/config/employee-birth-date.mjs
         - action: rebuild
           path: package.json
         - action: rebuild

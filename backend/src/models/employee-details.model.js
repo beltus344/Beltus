@@ -6,6 +6,8 @@ const employeeDetailsSchema = new mongoose.Schema({
   email: { type: String, required: true, lowercase: true, trim: true, maxlength: 254 },
   name: { type: String, required: true, trim: true, maxlength: 160 },
   details: { type: mongoose.Schema.Types.Mixed, default: {} },
+  previousSalarySlip: { type: Buffer, select: false },
+  previousSalarySlipMime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
   offerLetter: mongoose.Schema.Types.Mixed,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {

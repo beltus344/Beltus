@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
+import { latestEmployeeBirthDate } from '../src/config/employee-birth-date.mjs';
 
 const mongoUri = process.env.EMPLOYEE_TEST_MONGO_URI;
 const redisUrl = process.env.EMPLOYEE_TEST_REDIS_URL;
@@ -11,6 +12,12 @@ if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
 if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) {
   throw new Error('Use a disposable loopback Redis server for this test.');
 }
+
+test('the employee birth-date cutoff follows Kolkata midnight and handles leap day', () => {
+  assert.equal(latestEmployeeBirthDate(new Date('2026-12-16T18:29:59Z')), '2008-12-16');
+  assert.equal(latestEmployeeBirthDate(new Date('2026-12-16T18:30:00Z')), '2008-12-17');
+  assert.equal(latestEmployeeBirthDate(new Date('2028-02-29T10:00:00Z')), '2010-02-28');
+});
 
 test('employee registration generates unique joining-date IDs for the profile and sign-in', { skip: !mongoUri }, async (t) => {
   Object.assign(process.env, {
@@ -55,10 +62,10 @@ test('employee registration generates unique joining-date IDs for the profile an
     const request = (path, method, body, authenticated = true) => fetch(root + path, {
       method,
       headers: {
-        'content-type': 'application/json',
+        ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }),
         ...(authenticated && { authorization: `Bearer ${token}` }),
       },
-      body: JSON.stringify(body),
+      body: body instanceof FormData ? body : JSON.stringify(body),
     });
     const input = {
       name: 'Test Employee',
@@ -88,11 +95,39 @@ test('employee registration generates unique joining-date IDs for the profile an
       designation: input.designation, department: 'Information Technology',
       joiningDate: '2027-01-04', monthlySalary: 45000, annualCtc: 570000, probationMonths: 6,
     };
-    const created = await request('/employees', 'POST', { ...input, employeeId: 'IGNORED-MANUAL-ID', joiningDate: '2026-11-20', offerLetter });
+    const experience = {
+      years: 20, employer: 'Previous Company', designation: 'Developer',
+      startDate: '2006-11-01', endDate: '2026-11-01',
+    };
+    const slipBytes = Buffer.from('%PDF-1.4\n% test salary slip\n%%EOF');
+    const withSlip = (profile, bytes = slipBytes) => {
+      const form = new FormData();
+      form.append('profile', JSON.stringify(profile));
+      form.append('previousSalarySlip', new Blob([bytes], { type: 'application/pdf' }), 'salary-slip.pdf');
+      return form;
+    };
+    const profile = { ...input, employeeId: 'IGNORED-MANUAL-ID', joiningDate: '2026-11-20', offerLetter, experience };
+    const invalidUan = await request('/employees', 'POST', { ...profile, uan: '12345678901' });
+    assert.equal(invalidUan.status, 422);
+    assert.equal((await invalidUan.json()).error.fields[0].field, 'uan');
+    const adultBirthDate = latestEmployeeBirthDate();
+    const nextDay = new Date(`${adultBirthDate}T00:00:00Z`);
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const underageBirthDate = nextDay.toISOString().slice(0, 10);
+    const underage = await request('/employees', 'POST', { ...profile, dob: underageBirthDate });
+    assert.equal(underage.status, 422);
+    assert.equal((await underage.json()).error.fields[0].field, 'dob');
+    assert.equal((await request('/employees', 'POST', { ...profile, dob: '2000-02-30' })).status, 422);
+    assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { ...experience, years: 21 } }))).status, 422);
+    assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { ...experience, endDate: '2005-01-01' } }))).status, 422);
+    assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { years: 0 } }))).status, 422);
+    assert.equal((await request('/employees', 'POST', withSlip(profile, 'not a PDF'))).status, 415);
+    const created = await request('/employees', 'POST', withSlip({ ...profile, dob: adultBirthDate }));
     assert.equal(created.status, 201);
     const { employee, accountEmailQueued } = (await created.json()).data;
     assert.equal(accountEmailQueued, Boolean(redisUrl));
     assert.equal(employee.employeeId, 'BL-100120NOV26');
+    assert.equal(employee.dob, adultBirthDate);
     assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'BL-100120NOV26');
     assert.equal((await Counter.findById('employee-joining-date')).value, 1004);
 
@@ -102,6 +137,10 @@ test('employee registration generates unique joining-date IDs for the profile an
 
     assert.deepEqual(employee.offerLetter, offerLetter);
     assert.equal(employee.offerLetterPdf, undefined);
+    assert.deepEqual(employee.experience, experience);
+    assert.equal(employee.hasPreviousSalarySlip, true);
+    assert.equal(employee.previousSalarySlip, undefined);
+    assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).previousSalarySlip, undefined);
     const ownPdfPath = '/employees/me/offer-letter/pdf';
     const adminPdfPath = `/employees/${employee.id}/offer-letter/pdf`;
     assert.equal((await request(ownPdfPath, 'GET', undefined, false)).status, 401);
@@ -125,6 +164,21 @@ test('employee registration generates unique joining-date IDs for the profile an
     });
     assert.equal((await employeeApi(otherEmployee._id, ownPdfPath)).status, 404);
     assert.equal((await employeeApi(otherEmployee._id, adminPdfPath)).status, 403);
+    const slipPath = '/employees/me/previous-salary-slip';
+    const adminSlipPath = `/employees/${employee.id}/previous-salary-slip`;
+    const employeeMe = (await (await employeeApi(employee.id, '/auth/me')).json()).data.user.employeeProfile;
+    assert.deepEqual(employeeMe.experience, experience);
+    assert.equal(employeeMe.hasPreviousSalarySlip, true);
+    assert.equal(employeeMe.previousSalarySlip, undefined);
+    assert.equal((await request(slipPath, 'GET', undefined, false)).status, 401);
+    assert.equal((await employeeApi(otherEmployee._id, slipPath)).status, 404);
+    assert.equal((await employeeApi(otherEmployee._id, adminSlipPath)).status, 403);
+    const ownSlip = await employeeApi(employee.id, slipPath);
+    assert.equal(ownSlip.status, 200);
+    assert.equal(ownSlip.headers.get('cache-control'), 'private, no-store');
+    assert.match(ownSlip.headers.get('content-disposition'), /^attachment/);
+    assert.deepEqual(Buffer.from(await ownSlip.arrayBuffer()), slipBytes);
+    assert.deepEqual(Buffer.from(await (await request(adminSlipPath, 'GET')).arrayBuffer()), slipBytes);
     if (redisUrl) {
       const queue = getQueue(QUEUE_NAMES.email);
       const { jobId } = idempotentJobOptions('email', `employee-account-created:${employee.id}`);
@@ -138,6 +192,14 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.deepEqual(employeeJobs.map(({ name }) => name).sort(), [
         'employee-account-created', 'employee-offer-letter',
       ]);
+      const resendPath = `/employees/${employee.id}/offer-letter/resend`;
+      const pendingResend = await request(resendPath, 'POST');
+      assert.equal(pendingResend.status, 200);
+      const pendingDelivery = (await pendingResend.json()).data;
+      assert.equal(pendingDelivery.emailWorkerOnline, false);
+      assert.equal(pendingDelivery.employee.offerLetterEmail.attempt, 1);
+      assert.equal((await queue.getJobs(['waiting'])).filter(({ data, name }) =>
+        data.userId === employee.id && name === 'employee-offer-letter').length, 1);
       const messages = [];
       const processEmail = createEmailProcessor({ sendEmail: async (message) => { messages.push(message); } });
       assert.deepEqual(await processEmail(job), { delivered: true });
@@ -151,6 +213,12 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(messages[1].to, input.email);
       assert.deepEqual(messages[1].attachments[0].content, savedPdf);
       assert.deepEqual(await processEmail(offerJob), { delivered: false });
+      const resend = await request(resendPath, 'POST');
+      assert.equal(resend.status, 200);
+      assert.equal((await resend.json()).data.employee.offerLetterEmail.attempt, 2);
+      const resendJob = await queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${employee.id}:2`).jobId);
+      assert.deepEqual(await processEmail(resendJob), { delivered: true });
+      assert.deepEqual(messages[2].attachments[0].content, savedPdf);
 
     }
 
@@ -159,11 +227,31 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal((await login.json()).data.user.employeeId, 'BL-100120NOV26');
 
     const path = `/employees/${employee.id}`;
+    assert.equal((await request(path, 'PATCH', { uan: '12345678901A' })).status, 422);
+    const savedUan = await request(path, 'PATCH', { uan: '012345678901' });
+    assert.equal(savedUan.status, 200);
+    assert.equal((await savedUan.json()).data.employee.uan, '012345678901');
+    assert.equal((await request(path, 'PATCH', { dob: underageBirthDate })).status, 422);
     assert.equal((await request(path, 'PATCH', { department: 'Information Technology' })).status, 200);
     const unrelatedUpdate = await request(path, 'PATCH', { phone: '+91 00000 00000' });
-    assert.equal((await unrelatedUpdate.json()).data.employee.department, 'Information Technology');
+    const updatedEmployee = (await unrelatedUpdate.json()).data.employee;
+    assert.equal(updatedEmployee.department, 'Information Technology');
+    assert.equal(updatedEmployee.dob, adultBirthDate);
+    assert.equal(updatedEmployee.uan, '012345678901');
+    const clearedUan = await request(path, 'PATCH', { uan: '' });
+    assert.equal(clearedUan.status, 200);
+    assert.equal((await clearedUan.json()).data.employee.uan, '');
     const cleared = await request(path, 'PATCH', { department: '' });
     assert.equal((await cleared.json()).data.employee.department, '');
+    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, slipPath)).arrayBuffer()), slipBytes);
+    const replacement = Buffer.from('%PDF-1.4\n% replacement salary slip\n%%EOF');
+    assert.equal((await request(path, 'PATCH', withSlip({ experience }, replacement))).status, 200);
+    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, slipPath)).arrayBuffer()), replacement);
+    const clearedExperience = await request(path, 'PATCH', { experience: { years: 0 } });
+    assert.equal(clearedExperience.status, 200);
+    assert.equal((await clearedExperience.json()).data.employee.hasPreviousSalarySlip, false);
+    assert.equal((await employeeApi(employee.id, slipPath)).status, 404);
+    assert.equal((await EmployeeDetails.findOne({ userId: employee.id }).select('+previousSalarySlip')).previousSalarySlip, undefined);
     assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, ownPdfPath)).arrayBuffer()), savedPdf);
     const existingPath = `/employees/${otherEmployee.id}/offer-letter`;
     const existingOffer = await request(existingPath, 'POST', { ...offerLetter, fullName: 'Another Employee' });

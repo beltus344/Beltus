@@ -196,8 +196,12 @@ router.get('/me', authenticate, async (request, response, next) => {
     const profile = await safeUser(user);
     if (profile.role === 'employee') {
       const employeeDetails = await EmployeeDetails.findOne({ userId: user._id }).lean();
-      profile.employeeProfile = employeeDetails?.details || user.employeeProfile || {};
-      profile.employeeProfile.name = employeeDetails?.name || profile.name;
+      profile.employeeProfile = {
+        ...(employeeDetails?.details || user.employeeProfile || {}),
+        name: employeeDetails?.name || profile.name,
+        hasPreviousSalarySlip: Boolean(employeeDetails?.previousSalarySlipMime),
+      };
+      response.set('Cache-Control', 'private, no-store');
     }
     response.json({ ok: true, data: { user: profile } });
   } catch (error) { next(error); }

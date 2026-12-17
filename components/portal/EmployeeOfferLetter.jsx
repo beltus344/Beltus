@@ -21,15 +21,18 @@ export function readOfferLetter(form) {
   };
 }
 
-export function OfferLetterFields({ values = {} }) {
+export function OfferLetterFields({ values = {}, employment, onEmploymentChange }) {
+  const employmentField = (name) => employment
+    ? { value: employment[name], onChange: (event) => onEmploymentChange(name, event.target.value) }
+    : { defaultValue: values[name] };
   return <>
     <div className="crm-form-grid">
       <label>Issue date<input name="offer-issueDate" type="date" defaultValue={values.issueDate} required /></label>
       <label>Joining date<input name="offer-joiningDate" type="date" defaultValue={values.joiningDate} required /></label>
       <label className="crm-form-wide">Employee full name<input name="offer-fullName" maxLength={160} defaultValue={values.fullName} required /></label>
       <label className="crm-form-wide">Employee address<textarea name="offer-address" rows={2} maxLength={500} defaultValue={values.address} required /></label>
-      <label>Designation<input name="offer-designation" maxLength={100} defaultValue={values.designation} required /></label>
-      <label>Department<input name="offer-department" maxLength={100} defaultValue={values.department} required /></label>
+      <label>Designation<input name="offer-designation" maxLength={100} {...employmentField('designation')} required /></label>
+      <label>Department<input name="offer-department" maxLength={100} {...employmentField('department')} required /></label>
       <label>Probation period<select name="offer-probationMonths" defaultValue={values.probationMonths || ''} required>
         <option value="">Select a duration</option>
         <option value="3">3 months</option>
@@ -77,19 +80,25 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const path = `/employees/${employee.id}/offer-letter`;
+  const [emailWorkerOnline, setEmailWorkerOnline] = useState();
   const pending = Boolean(record.offerLetter && record.offerLetterEmail?.status === 'pending');
 
   useEffect(() => {
     if (!pending) return;
     const controller = new AbortController();
-    const timer = setInterval(async () => {
+    const refreshDelivery = async () => {
       try {
         const result = await apiRequest(`/employees/${employee.id}`, { signal: controller.signal, cache: 'no-store' });
-        if (!controller.signal.aborted) setRecord(result.employee);
+        if (!controller.signal.aborted) {
+          setRecord(result.employee);
+          setEmailWorkerOnline(result.emailWorkerOnline);
+        }
       } catch {
         // Check again on the next interval while delivery is queued.
       }
-    }, 4000);
+    };
+    void refreshDelivery();
+    const timer = setInterval(refreshDelivery, 4000);
     return () => {
       controller.abort();
       clearInterval(timer);
@@ -104,6 +113,7 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         method: 'POST', ...(body && { body: JSON.stringify(body) }),
       });
       setRecord(result.employee);
+      setEmailWorkerOnline(result.emailWorkerOnline);
       onSaved(result.employee);
     } catch (requestError) {
       setError(requestError.fields?.[0]?.message || requestError.message);
@@ -129,11 +139,13 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         <OfferLetterFields values={record.offerLetter} />
         {error && <p role="alert">{error}</p>}
         {record.offerLetter && <p role="status">
-          {pending ? 'Offer letter saved. Email queued.' : record.offerLetterEmail?.status === 'sent'
-            ? 'Offer letter emailed.' : record.offerLetterEmail?.lastError || 'Offer letter saved.'}
+          {pending
+            ? emailWorkerOnline === false ? 'Offer letter saved. The email is waiting for the background worker.' : 'Offer letter saved. Email queued.'
+            : record.offerLetterEmail?.status === 'sent'
+              ? 'Offer letter accepted by the email provider.' : record.offerLetterEmail?.lastError || 'Offer letter saved.'}
         </p>}
         <div className="crm-form-actions">
-          {record.offerLetter && <button type="button" className="crm-secondary-button" onClick={() => submit()} disabled={busy || pending}>Resend PDF</button>}
+          {record.offerLetter && <button type="button" className="crm-secondary-button" onClick={() => submit()} disabled={busy}>{pending ? 'Retry queued email' : 'Resend PDF'}</button>}
           <button type="submit" className="crm-primary-button" disabled={busy || pending}><Mail size={16} /> {busy ? 'Saving…' : 'Generate and send'}</button>
         </div>
       </form>

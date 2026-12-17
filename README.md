@@ -129,7 +129,7 @@ npm run backend:db:seed
 npm run backend:dev
 ```
 
-For a local run outside Docker, start Next.js with `npm run dev` and start the API and workers in separate terminals. The browser defaults to `/api/v1` and Next.js proxies to the API at `http://127.0.0.1:4000`. Local Redis defaults to `redis://127.0.0.1:6379`. To run all four services together, use the [Docker deployment guide](deploy/README.md). Both setups use the configured MongoDB database.
+For a local run outside Docker, start Redis, run `npm run backend:dev` for the API and background workers, and run `npm run dev` for Next.js in a separate terminal. The browser defaults to `/api/v1` and Next.js proxies to the API at `http://127.0.0.1:4000`. Local Redis defaults to `redis://127.0.0.1:6379`. Docker runs the worker as a separate service. See the [Docker deployment guide](deploy/README.md).
 
 Checks:
 
