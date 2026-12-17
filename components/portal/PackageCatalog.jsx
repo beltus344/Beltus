@@ -18,7 +18,7 @@ const builtInCategoryOptions = [
   ['websites', 'Website development'], ['ecommerce', 'E-Commerce'], ['seo', 'SEO'], ['marketing', 'Digital marketing'],
   ['leads', 'Lead generation'], ['school', 'School software'], ['software', 'Custom software'], ['amc', 'AMC & support'],
 ];
-const categoryKey = (value) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+const optionKey = (value) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 const builtInCategoryKeys = new Set(builtInCategoryOptions.map(([value]) => value));
 const defaultTermsForCategory = (category) => ['websites', 'ecommerce'].includes(category) ? '50% Advance + 50% Before Delivery'
   : ['seo', 'marketing', 'leads'].includes(category) ? 'Monthly Advance Payment'
@@ -28,13 +28,13 @@ const priceTypeField = {
   label: 'Price type',
   options: ['One-time', 'Monthly', 'Quarterly', 'Annual', 'Custom project'],
 };
+const standardDeliveryOptions = ['1-3 Days', '3-5 Days', '7-10 Days', '15-20 Days', '20-30 Days', '30-45 Days'];
 const scheduleFields = [
-  { name: 'delivery', label: 'Delivery time', options: ['1-3 Days', '3-5 Days', '7-10 Days', '15-20 Days', '20-30 Days', '30-45 Days'] },
   { name: 'minimumDuration', label: 'Minimum duration', options: ['1 Month', '3 Months', '6 Months', '12 Months'] },
   { name: 'completionTime', label: 'Project timeline', options: ['1-2 Weeks', '2-4 Weeks', '30-45 Days', '45-60 Days', '60-90 Days', '60-120 Days'] },
   { name: 'support', label: 'Included support', options: ['30 Days Free Support', '3 Months', '3 Months Free Support', '6 Months', '6 Months Free Support', '1 Year'] },
 ];
-const emptyForm = { category: 'websites', customCategory: '', name: '', price: '', priceType: 'One-time', taxRate: '18', termsAndConditions: defaultTermsForCategory('websites'), delivery: '', minimumDuration: '', completionTime: '', support: '', suitableFor: '', badge: '', reporting: '', note: '', features: '', benefits: '' };
+const emptyForm = { category: 'websites', customCategory: '', customDelivery: '', name: '', price: '', priceType: 'One-time', taxRate: '18', termsAndConditions: defaultTermsForCategory('websites'), delivery: '', minimumDuration: '', completionTime: '', support: '', suitableFor: '', badge: '', reporting: '', note: '', features: '', benefits: '' };
 const paymentTerms = [
   { project: 'Website Projects', terms: '50% Advance + 50% Before Delivery' },
   { project: 'SEO/Digital Marketing', terms: 'Monthly Advance Payment' },
@@ -83,12 +83,18 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   const customCategories = useMemo(() => {
     const labels = new Map();
     for (const plan of packages) {
-      const key = categoryKey(plan.category);
+      const key = optionKey(plan.category);
       if (!builtInCategoryKeys.has(key) && !labels.has(key)) labels.set(key, plan.category);
     }
     return [...labels].sort(([, first], [, second]) => first.localeCompare(second));
   }, [packages]);
 
+  const deliveryOptionsByKey = new Map(standardDeliveryOptions.map((value) => [optionKey(value), value]));
+  for (const { delivery } of packages) {
+    if (delivery && !deliveryOptionsByKey.has(optionKey(delivery))) deliveryOptionsByKey.set(optionKey(delivery), delivery);
+  }
+  if (form.delivery) deliveryOptionsByKey.set(optionKey(form.delivery), form.delivery);
+  const deliveryOptions = [...deliveryOptionsByKey.values()];
   const categoryOptions = [...builtInCategoryOptions, ...customCategories.map(([, label]) => [label, label])];
   const groups = useMemo(() => [
     ...builtInGroups,
@@ -111,7 +117,7 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
       .filter((group) => category === 'all' || group.id === category)
       .map((group) => ({
         ...group,
-        plans: orderedPackages.filter((plan) => group.categories.includes(categoryKey(plan.category)) &&
+        plans: orderedPackages.filter((plan) => group.categories.includes(optionKey(plan.category)) &&
           `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(search)),
       }))
       .filter((group) => group.plans.length);
@@ -122,12 +128,14 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
     setSaving(true);
     setError('');
     setNotice('');
-    const { category: selectedCategory, customCategory, ...fields } = form;
+    const { category: selectedCategory, customCategory, customDelivery, ...fields } = form;
     const typedCategory = customCategory.normalize('NFC').trim().replace(/\s+/g, ' ');
     const matchingCategory = categoryOptions.find(([value, label]) =>
-      [value, label].some((option) => categoryKey(option) === categoryKey(typedCategory)));
+      [value, label].some((option) => optionKey(option) === optionKey(typedCategory)));
     const savedCategory = selectedCategory || matchingCategory?.[0] || typedCategory;
-    const payload = { ...fields, category: savedCategory, features: form.features.split('\n').map((item) => item.trim()).filter(Boolean), benefits: form.benefits.split('\n').map((item) => item.trim()).filter(Boolean) };
+    const typedDelivery = customDelivery?.normalize('NFC').trim().replace(/\s+/g, ' ') || '';
+    const savedDelivery = fields.delivery ?? deliveryOptions.find((value) => optionKey(value) === optionKey(typedDelivery)) ?? typedDelivery;
+    const payload = { ...fields, delivery: savedDelivery, category: savedCategory, features: form.features.split('\n').map((item) => item.trim()).filter(Boolean), benefits: form.benefits.split('\n').map((item) => item.trim()).filter(Boolean) };
     try {
       const result = editingPlan
         ? await apiRequest(`/packages/${editingPlan._id}`, { method: 'PATCH', body: JSON.stringify(payload) })
@@ -174,8 +182,8 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   const openCreate = () => { setError(''); setEditingPlan(null); setForm(emptyForm); setShowForm(true); };
   const openEdit = (plan) => {
     setError(''); setNotice(''); setEditingPlan(plan);
-    const selectedCategory = categoryOptions.find(([value]) => categoryKey(value) === categoryKey(plan.category))?.[0];
-    setForm({ ...emptyForm, ...plan, category: selectedCategory ?? '', customCategory: selectedCategory ? '' : plan.category, taxRate: String(plan.taxRate ?? 18), termsAndConditions: plan.termsAndConditions ?? plan.terms ?? defaultTermsForCategory(plan.category), features: (plan.features || []).join('\n'), benefits: (plan.benefits || []).join('\n') });
+    const selectedCategory = categoryOptions.find(([value]) => optionKey(value) === optionKey(plan.category))?.[0];
+    setForm({ ...emptyForm, ...plan, delivery: plan.delivery || '', category: selectedCategory ?? '', customCategory: selectedCategory ? '' : plan.category, taxRate: String(plan.taxRate ?? 18), termsAndConditions: plan.termsAndConditions ?? plan.terms ?? defaultTermsForCategory(plan.category), features: (plan.features || []).join('\n'), benefits: (plan.benefits || []).join('\n') });
     setShowForm(true);
   };
   const packageCount = packages.length;
@@ -241,6 +249,27 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
         <label>Price<input name="price" required maxLength="100" value={form.price} onChange={updateForm} placeholder="e.g. ₹29,999 or ₹9,999/month" /></label>
         {renderPackageSelect(priceTypeField)}
         <label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required value={form.taxRate} onChange={updateForm} /></label>
+        <div className="crm-package-category-field">
+          <label>Delivery time
+            <select name="delivery" value={form.delivery === null ? 'custom' : `saved:${form.delivery}`}
+              onChange={(event) => {
+                const value = event.target.value;
+                setForm((current) => ({ ...current, delivery: value === 'custom' ? null : value.slice('saved:'.length) }));
+              }}>
+              <option value="saved:">Not specified</option>
+              {deliveryOptions.map((value) => (
+                <option key={value} value={`saved:${value}`}>{value}</option>
+              ))}
+              <option value="custom">Others</option>
+            </select>
+          </label>
+          {form.delivery === null && (
+            <label>Custom delivery time
+              <input name="customDelivery" required pattern=".*\S.*" maxLength={80}
+                value={form.customDelivery} onChange={updateForm} placeholder="e.g. 5 business days" />
+            </label>
+          )}
+        </div>
         {scheduleFields.map(renderPackageSelect)}
         <label>Badge<input name="badge" maxLength="60" value={form.badge} onChange={updateForm} placeholder="e.g. Popular (optional)" /></label>
         <label>Suitable for<input name="suitableFor" maxLength="300" value={form.suitableFor} onChange={updateForm} placeholder="Ideal businesses or teams" /></label>
