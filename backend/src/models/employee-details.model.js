@@ -8,6 +8,7 @@ const employeeDetailsSchema = new mongoose.Schema({
   details: { type: mongoose.Schema.Types.Mixed, default: {} },
   previousSalarySlip: { type: Buffer, select: false },
   previousSalarySlipMime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
+  previousSalarySlipIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'EmployeePreviousSalarySlip' }],
   offerLetter: mongoose.Schema.Types.Mixed,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {
@@ -19,3 +20,19 @@ const employeeDetailsSchema = new mongoose.Schema({
 }, { timestamps: true, collection: 'employee_details' });
 
 export const EmployeeDetails = mongoose.models.EmployeeDetails || mongoose.model('EmployeeDetails', employeeDetailsSchema);
+
+const previousSalarySlipSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+  mime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'], required: true },
+  content: { type: Buffer, required: true, select: false },
+}, { timestamps: true });
+
+export const EmployeePreviousSalarySlip = mongoose.models.EmployeePreviousSalarySlip
+  || mongoose.model('EmployeePreviousSalarySlip', previousSalarySlipSchema);
+
+export function previousSalarySlipIds(profile) {
+  return [
+    ...(profile?.previousSalarySlipMime ? ['legacy'] : []),
+    ...(profile?.previousSalarySlipIds || []).map(String),
+  ];
+}

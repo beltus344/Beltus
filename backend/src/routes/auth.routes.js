@@ -6,7 +6,7 @@ import { env } from '../config/env.js';
 import { mailer } from '../config/email.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { User } from '../models/user.model.js';
-import { EmployeeDetails } from '../models/employee-details.model.js';
+import { EmployeeDetails, previousSalarySlipIds } from '../models/employee-details.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { getOrCreateClientDetails } from '../services/client-details.service.js';
@@ -196,10 +196,12 @@ router.get('/me', authenticate, async (request, response, next) => {
     const profile = await safeUser(user);
     if (profile.role === 'employee') {
       const employeeDetails = await EmployeeDetails.findOne({ userId: user._id }).lean();
+      const slipIds = previousSalarySlipIds(employeeDetails);
       profile.employeeProfile = {
         ...(employeeDetails?.details || user.employeeProfile || {}),
         name: employeeDetails?.name || profile.name,
-        hasPreviousSalarySlip: Boolean(employeeDetails?.previousSalarySlipMime),
+        hasPreviousSalarySlip: slipIds.length > 0,
+        previousSalarySlipIds: slipIds,
       };
       response.set('Cache-Control', 'private, no-store');
     }

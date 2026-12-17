@@ -1422,3 +1422,158 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Employee profile editor */
+.crm-modal.crm-employee-modal {
+  padding: clamp(1rem, 3vw, 1.625rem);
+}
+
+.crm-employee-modal .crm-modal-heading {
+  gap: 0.5rem;
+}
+
+.crm-employee-modal .crm-modal-heading h2 {
+  font-size: clamp(1.125rem, 2.4vw, 1.375rem);
+}
+
+.crm-employee-modal .crm-modal-heading .crm-icon-button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.crm-employee-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.crm-employee-form .crm-form-grid {
+  align-items: start;
+}
+
+.crm-employee-form label,
+.crm-employee-form .crm-form-wide {
+  min-width: 0;
+}
+
+.crm-employee-form label {
+  align-content: start;
+}
+
+.crm-contact-form .crm-employee-birth-date {
+  font-size: 0.8125rem;
+}
+
+.crm-employee-form .crm-pay-components-heading button {
+  flex-shrink: 0;
+}
+
+.crm-employee-form .crm-qualification-row > label {
+  min-width: 0;
+}
+
+.crm-employee-form .crm-qualification-row > label :is(input, select) {
+  width: 100%;
+  min-height: 38px;
+}
+
+.crm-employee-form .crm-qualification-label {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .crm-employee-form .crm-qualification-head {
+    display: none;
+  }
+
+  .crm-employee-form .crm-qualification-table {
+    counter-reset: qualification-row;
+  }
+
+  .crm-employee-form .crm-qualification-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.625rem;
+    padding: 0.75rem;
+  }
+
+  .crm-employee-form .crm-qualification-row::before {
+    grid-column: 1 / -1;
+    content: 'Qualification ' counter(qualification-row);
+    counter-increment: qualification-row;
+    color: #43516a;
+    font-size: 0.75rem;
+    font-weight: 700;
+  }
+
+  .crm-employee-form .crm-qualification-label {
+    display: block;
+    color: #5c5751;
+    font-size: 0.75rem;
+    font-weight: 650;
+  }
+
+  .crm-employee-form .crm-qualification-document {
+    grid-column: 1 / -1;
+  }
+
+  .crm-employee-form .crm-qualification-remove {
+    grid-column: 1 / -1;
+    justify-self: end;
+    width: 44px;
+    height: 44px;
+  }
+
+  .crm-employee-form .crm-qualification-existing {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 600px) {
+  .crm-employee-form :is(.crm-form-grid, .crm-qualification-row) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crm-employee-form .crm-form-grid {
+    gap: 0.875rem;
+  }
+
+  .crm-employee-form .crm-employee-id-row > label {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .crm-employee-form .crm-employee-id-example {
+    flex-basis: 100%;
+  }
+
+  .crm-employee-form .crm-pay-grid > label .crm-pay-input input {
+    font-size: 1rem;
+  }
+
+  .crm-employee-form .crm-form-grid :is(input:not([type="file"], [type="checkbox"]), select, textarea),
+  .crm-employee-form :is(.crm-pay-row, .crm-qualification-row) :is(input:not([type="file"]), select) {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  .crm-employee-form .crm-pay-table-head,
+  .crm-employee-form .crm-pay-row {
+    grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 0.6fr) 2.75rem;
+  }
+
+  .crm-employee-form .crm-pay-row button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .crm-employee-form .crm-form-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  }
+
+  .crm-employee-form .crm-form-actions > button {
+    min-height: 44px;
+    padding-inline: 0.375rem;
+  }
+}

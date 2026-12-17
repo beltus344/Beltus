@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { Counter } from '../models/counter.model.js';
-import { EmployeeDetails } from '../models/employee-details.model.js';
+import { EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds } from '../models/employee-details.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { PayrollEmailVerification } from '../models/payroll.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
@@ -25,6 +25,8 @@ const salarySlipExtensions = new Map([
   ['image/jpeg', 'jpg'],
   ['image/png', 'png'],
 ]);
+const maxPreviousSalarySlips = 3;
+const uploadPreviousSalarySlips = upload.array('previousSalarySlip', maxPreviousSalarySlips);
 const previousJobDate = z.union([z.iso.date(), z.literal('')]).optional();
 const experienceSchema = z.object({
   years: z.number().int().min(0).max(20),
@@ -58,7 +60,8 @@ const detailsSchema = z.object({
   joiningDate: z.string().max(20).optional().default(''),
   employmentType: z.string().max(40).optional().default('Full-time'),
   experience: experienceSchema.optional(),
-  address: z.string().max(500).optional().default(''),
+  address: z.string().max(500).optional(),
+  permanentAddress: z.string().trim().max(500).optional(),
   emergencyName: z.string().max(160).optional().default(''),
   emergencyPhone: z.string().max(40).optional().default(''),
   basicSalary: z.coerce.number().min(0).max(100000000).default(0),
@@ -91,6 +94,7 @@ const detailsSchema = z.object({
 const joiningDateSchema = z.iso.date();
 const createEmployeeSchema = detailsSchema.extend({
   joiningDate: joiningDateSchema,
+  address: detailsSchema.shape.address.default(''),
   offerLetter: offerLetterSchema.optional(),
 });
 const employeeIdLock = 'employee-id-allocation';
@@ -107,15 +111,25 @@ function employeeFormBody(request) {
   }
 }
 
-function salarySlipFields(file, experience) {
-  if (!file) return {};
-  if (!(experience?.years > 0)) {
+async function appendPreviousSalarySlips(profile, files, session) {
+  if (!files?.length) return;
+  if (!(profile.details?.experience?.years > 0)) {
     throw new HttpError(422, 'EXPERIENCE_REQUIRED', 'Enter previous employment details before uploading a salary slip.');
   }
-  if (!salarySlipExtensions.has(file.mimetype)) {
-    throw new HttpError(415, 'INVALID_SALARY_SLIP_TYPE', 'Upload the previous salary slip as a PDF, JPG, or PNG.');
+  if (previousSalarySlipIds(profile).length + files.length > maxPreviousSalarySlips) {
+    throw new HttpError(422, 'TOO_MANY_SALARY_SLIPS', 'You can save up to three previous salary slips per employee.');
   }
-  return { previousSalarySlip: file.buffer, previousSalarySlipMime: file.mimetype };
+  for (const file of files) {
+    if (!salarySlipExtensions.has(file.mimetype)) {
+      throw new HttpError(415, 'INVALID_SALARY_SLIP_TYPE', 'Upload previous salary slips as PDF, JPG, or PNG.');
+    }
+  }
+  const slips = await EmployeePreviousSalarySlip.insertMany(files.map((file) => ({
+    userId: profile.userId,
+    mime: file.mimetype,
+    content: file.buffer,
+  })), { session });
+  profile.previousSalarySlipIds.push(...slips.map((slip) => slip._id));
 }
 
 function formatEmployeeId(sequence, joiningDate) {
@@ -133,13 +147,15 @@ async function nextEmployeeSequence(session) {
 
 function formatEmployee(user, detailsRecord = user.employeeProfile) {
   const details = detailsRecord?.details || detailsRecord;
+  const slipIds = previousSalarySlipIds(detailsRecord);
   return {
     id: String(user._id),
     employeeId: user.employeeId,
     name: `${user.firstName} ${user.lastName}`.trim(),
     email: user.email,
     ...(details || {}),
-    hasPreviousSalarySlip: Boolean(detailsRecord?.previousSalarySlipMime),
+    hasPreviousSalarySlip: slipIds.length > 0,
+    previousSalarySlipIds: slipIds,
     offerLetter: detailsRecord?.offerLetter,
     ...(user.employeeInvite?.status && { invitationStatus: user.employeeInvite.status }),
     offerLetterEmail: detailsRecord?.offerLetterEmail || { status: 'not-sent', attempt: 0, sentAt: null, lastError: '' },
@@ -179,16 +195,27 @@ async function sendOfferLetterPdf(userId, response) {
     .send(Buffer.from(profile.offerLetterPdf));
 }
 
-async function sendPreviousSalarySlip(userId, response) {
-  const profile = await EmployeeDetails.findOne({ userId }).select('previousSalarySlipMime +previousSalarySlip');
-  const extension = salarySlipExtensions.get(profile?.previousSalarySlipMime);
-  if (!extension || !profile.previousSalarySlip?.length) {
-    throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No previous salary slip is on file.');
+async function sendPreviousSalarySlip(userId, requestedId, response) {
+  const profile = await EmployeeDetails.findOne({ userId }).select('previousSalarySlipMime previousSalarySlipIds');
+  const ids = previousSalarySlipIds(profile);
+  const id = requestedId ?? ids[0];
+  const index = ids.indexOf(id);
+  if (index === -1) {
+    throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No matching previous salary slip is on file.');
+  }
+  const slip = id === 'legacy'
+    ? await EmployeeDetails.findById(profile._id).select('previousSalarySlipMime +previousSalarySlip')
+    : await EmployeePreviousSalarySlip.findOne({ _id: id, userId }).select('mime +content');
+  const mime = slip?.mime ?? slip?.previousSalarySlipMime;
+  const content = slip?.content ?? slip?.previousSalarySlip;
+  const extension = salarySlipExtensions.get(mime);
+  if (!extension || !content?.length) {
+    throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No matching previous salary slip is on file.');
   }
   response.set('Cache-Control', 'private, no-store')
-    .type(profile.previousSalarySlipMime)
-    .attachment(`previous-salary-slip.${extension}`)
-    .send(Buffer.from(profile.previousSalarySlip));
+    .type(mime)
+    .attachment(`previous-salary-slip-${index + 1}.${extension}`)
+    .send(Buffer.from(content));
 }
 
 async function queueOfferLetter(userId, attempt) {
@@ -234,7 +261,7 @@ router.get('/me/offer-letter/pdf', authenticate, requireEmployeeAccount, async (
 });
 
 router.get('/me/previous-salary-slip', authenticate, requireEmployeeAccount, async (request, response) => {
-  await sendPreviousSalarySlip(request.user.id, response);
+  await sendPreviousSalarySlip(request.user.id, request.query.slip, response);
 });
 
 router.use(authenticate, requirePermission('employees.manage'));
@@ -288,10 +315,9 @@ router.get('/:id', async (request, response, next) => {
   } catch (error) { next(error); }
 });
 
-router.post('/', upload.single('previousSalarySlip'), verifyFileSignatures, async (request, response, next) => {
+router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
   try {
     const { offerLetter, ...input } = createEmployeeSchema.parse(employeeFormBody(request));
-    const slip = salarySlipFields(request.file, input.experience);
     const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase() })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
@@ -324,9 +350,12 @@ router.post('/', upload.single('previousSalarySlip'), verifyFileSignatures, asyn
       }], { session });
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details,
-        ...slip,
         ...(offerLetter && { offerLetter, offerLetterPdf, offerLetterEmail: { status: 'pending', attempt: 1 } }),
       }], { session });
+      if (request.files?.length) {
+        await appendPreviousSalarySlips(profile, request.files, session);
+        await profile.save({ session });
+      }
       return { user, profile };
     });
     let employeeDetails = profile;
@@ -359,13 +388,18 @@ router.post('/', upload.single('previousSalarySlip'), verifyFileSignatures, asyn
 router.post('/:id/retry-invitation', async (request, response) => {
   const user = await findEmployee(request.params.id);
   const updated = await User.findOneAndUpdate({
-    _id: user._id, isActive: true, deletedAt: null, employeeInvitePasswordPending: true, 'employeeInvite.status': 'Failed',
+    _id: user._id, isActive: true, deletedAt: null, 'employeeInvite.status': { $nin: ['Pending', 'Sending'] },
   }, {
-    $set: { 'employeeInvite.status': 'Pending', 'employeeInvite.updatedAt': new Date() },
+    $set: {
+      employeeInvitePasswordPending: true,
+      'employeeInvite.status': 'Pending',
+      'employeeInvite.passwordMode': 'direct',
+      'employeeInvite.updatedAt': new Date(),
+    },
     $inc: { 'employeeInvite.attempt': 1 },
     $unset: { 'employeeInvite.reason': '' },
   }, { returnDocument: 'after' }).select('+employeeInvite').lean();
-  if (!updated) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email is not available to retry.');
+  if (!updated) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'A sign-in email is already queued or the employee account is no longer active.');
   try {
     await enqueueEmployeeInvitation(user._id, updated.employeeInvite.attempt);
   } catch (error) {
@@ -381,7 +415,7 @@ router.get('/:id/offer-letter/pdf', async (request, response) => {
 
 router.get('/:id/previous-salary-slip', async (request, response) => {
   const user = await findEmployee(request.params.id, { activeOnly: false });
-  await sendPreviousSalarySlip(user._id, response);
+  await sendPreviousSalarySlip(user._id, request.query.slip, response);
 });
 
 router.post('/:id/offer-letter', async (request, response) => {
@@ -442,10 +476,9 @@ async function saveAndQueueOfferLetter(user, response, update) {
   });
 }
 
-router.patch('/:id', upload.single('previousSalarySlip'), verifyFileSignatures, async (request, response, next) => {
+router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
   try {
     const input = detailsSchema.partial().parse(employeeFormBody(request));
-    const slip = salarySlipFields(request.file, input.experience);
     const { user, details } = await User.db.transaction(async (session) => {
       const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').session(session).lean();
       const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(employeeRole ? { roles: employeeRole._id } : {}) }).select('+passwordHash +employeeInvite').session(session);
@@ -469,12 +502,14 @@ router.patch('/:id', upload.single('previousSalarySlip'), verifyFileSignatures, 
         { upsert: true, new: true, setDefaultsOnInsert: true, session },
       );
       details.details = { ...(details.details || {}), ...profile };
-      if (request.file) details.set(slip);
+      await appendPreviousSalarySlips(details, request.files, session);
       if (input.experience?.years === 0) {
         await EmployeeDetails.updateOne({ _id: details._id }, {
           $unset: { previousSalarySlip: '', previousSalarySlipMime: '' },
         }, { session });
         details.previousSalarySlipMime = undefined;
+        details.previousSalarySlipIds = [];
+        await EmployeePreviousSalarySlip.deleteMany({ userId: user._id }, { session });
       }
       await details.save({ session });
       await user.save({ session });
@@ -498,6 +533,7 @@ router.delete('/:id', async (request, response) => {
 
     const account = { userId: id };
     await EmployeeDetails.deleteMany(account, { session });
+    await EmployeePreviousSalarySlip.deleteMany(account, { session });
     await PasswordResetToken.deleteMany(account, { session });
     await RefreshSession.deleteMany(account, { session });
     await PayrollEmailVerification.deleteOne({ _id: id }, { session });

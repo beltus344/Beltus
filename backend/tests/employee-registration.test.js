@@ -25,7 +25,7 @@ test('employee registration generates unique joining-date IDs for the profile an
     MONGODB_URI: mongoUri,
     JWT_ACCESS_SECRET: 'employee-test-access-secret-with-more-than-32-characters',
     JWT_REFRESH_SECRET: 'employee-test-refresh-secret-with-more-than-32-characters',
-    FRONTEND_ORIGIN: 'https://beltus.in',
+    FRONTEND_ORIGIN: 'http://localhost:3000',
     REDIS_URL: redisUrl || '',
   });
   const { default: mongoose } = await import('mongoose');
@@ -33,7 +33,7 @@ test('employee registration generates unique joining-date IDs for the profile an
   const { app } = await import('../src/app.js');
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
-  const { EmployeeDetails } = await import('../src/models/employee-details.model.js');
+  const { EmployeeDetails, EmployeePreviousSalarySlip } = await import('../src/models/employee-details.model.js');
   const { Counter } = await import('../src/models/counter.model.js');
   const { closeQueues, getQueue, QUEUE_NAMES } = await import('../src/jobs/queues/registry.js');
   const { idempotentJobOptions } = await import('../src/jobs/queues/job-options.js');
@@ -100,13 +100,19 @@ test('employee registration generates unique joining-date IDs for the profile an
       startDate: '2006-11-01', endDate: '2026-11-01',
     };
     const slipBytes = Buffer.from('%PDF-1.4\n% test salary slip\n%%EOF');
-    const withSlip = (profile, bytes = slipBytes) => {
+    const secondSlip = Buffer.from('%PDF-1.4\n% second salary slip\n%%EOF');
+    const withSlip = (profile, ...files) => {
       const form = new FormData();
       form.append('profile', JSON.stringify(profile));
-      form.append('previousSalarySlip', new Blob([bytes], { type: 'application/pdf' }), 'salary-slip.pdf');
+      for (const bytes of files.length ? files : [slipBytes]) {
+        form.append('previousSalarySlip', new Blob([bytes], { type: 'application/pdf' }), 'salary-slip.pdf');
+      }
       return form;
     };
-    const profile = { ...input, employeeId: 'IGNORED-MANUAL-ID', joiningDate: '2026-11-20', offerLetter, experience };
+    const profile = {
+      ...input, employeeId: 'IGNORED-MANUAL-ID', joiningDate: '2026-11-20', offerLetter, experience,
+      address: 'Current address fixture', permanentAddress: 'Permanent address fixture',
+    };
     const invalidUan = await request('/employees', 'POST', { ...profile, uan: '12345678901' });
     assert.equal(invalidUan.status, 422);
     assert.equal((await invalidUan.json()).error.fields[0].field, 'uan');
@@ -122,12 +128,14 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { ...experience, endDate: '2005-01-01' } }))).status, 422);
     assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { years: 0 } }))).status, 422);
     assert.equal((await request('/employees', 'POST', withSlip(profile, 'not a PDF'))).status, 415);
-    const created = await request('/employees', 'POST', withSlip({ ...profile, dob: adultBirthDate }));
+    const created = await request('/employees', 'POST', withSlip({ ...profile, dob: adultBirthDate }, slipBytes, secondSlip));
     assert.equal(created.status, 201);
     const { employee, accountEmailQueued } = (await created.json()).data;
     assert.equal(accountEmailQueued, Boolean(redisUrl));
     assert.equal(employee.employeeId, 'BL-100120NOV26');
     assert.equal(employee.dob, adultBirthDate);
+    assert.equal(employee.address, profile.address);
+    assert.equal(employee.permanentAddress, profile.permanentAddress);
     assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'BL-100120NOV26');
     assert.equal((await Counter.findById('employee-joining-date')).value, 1004);
 
@@ -148,7 +156,7 @@ test('employee registration generates unique joining-date IDs for the profile an
     const signFor = (id) => jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
       subject: String(id), issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
     });
-    const employeeApi = (id, path) => fetch(root + path, { headers: { authorization: `Bearer ${signFor(id)}` } });
+    const employeeApi = (id, path, method = 'GET') => fetch(root + path, { method, headers: { authorization: `Bearer ${signFor(id)}` } });
     assert.equal((await employeeApi(employee.id, adminPdfPath)).status, 403);
     const ownPdf = await employeeApi(employee.id, ownPdfPath);
     assert.equal(ownPdf.status, 200);
@@ -170,6 +178,11 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.deepEqual(employeeMe.experience, experience);
     assert.equal(employeeMe.hasPreviousSalarySlip, true);
     assert.equal(employeeMe.previousSalarySlip, undefined);
+    assert.equal(employeeMe.previousSalarySlipIds.length, 2);
+    assert.deepEqual(employeeMe.previousSalarySlipIds, employee.previousSalarySlipIds);
+    const secondSlipPath = `${slipPath}?slip=${employee.previousSalarySlipIds[1]}`;
+    assert.equal((await employeeApi(otherEmployee._id, secondSlipPath)).status, 404);
+    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, secondSlipPath)).arrayBuffer()), secondSlip);
     assert.equal((await request(slipPath, 'GET', undefined, false)).status, 401);
     assert.equal((await employeeApi(otherEmployee._id, slipPath)).status, 404);
     assert.equal((await employeeApi(otherEmployee._id, adminSlipPath)).status, 403);
@@ -206,7 +219,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(messages.length, 1);
       assert.equal(messages[0].to, input.email);
       assert.match(messages[0].text, /Employee ID: BL-100120NOV26/);
-      assert.match(messages[0].text, /https:\/\/beltus\.in\/login/);
+      assert.ok(messages[0].text.includes('http://localhost:3000/login'));
       assert.ok(!messages[0].text.includes(input.password));
       const offerJob = await queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${employee.id}:1`).jobId);
       assert.deepEqual(await processEmail(offerJob), { delivered: true });
@@ -237,6 +250,11 @@ test('employee registration generates unique joining-date IDs for the profile an
     const updatedEmployee = (await unrelatedUpdate.json()).data.employee;
     assert.equal(updatedEmployee.department, 'Information Technology');
     assert.equal(updatedEmployee.dob, adultBirthDate);
+    assert.equal(updatedEmployee.address, profile.address);
+    assert.equal(updatedEmployee.permanentAddress, profile.permanentAddress);
+    const copiedAddress = await request(path, 'PATCH', { permanentAddress: profile.address });
+    assert.equal(copiedAddress.status, 200);
+    assert.equal((await copiedAddress.json()).data.employee.permanentAddress, profile.address);
     assert.equal(updatedEmployee.uan, '012345678901');
     const clearedUan = await request(path, 'PATCH', { uan: '' });
     assert.equal(clearedUan.status, 200);
@@ -244,14 +262,27 @@ test('employee registration generates unique joining-date IDs for the profile an
     const cleared = await request(path, 'PATCH', { department: '' });
     assert.equal((await cleared.json()).data.employee.department, '');
     assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, slipPath)).arrayBuffer()), slipBytes);
-    const replacement = Buffer.from('%PDF-1.4\n% replacement salary slip\n%%EOF');
-    assert.equal((await request(path, 'PATCH', withSlip({ experience }, replacement))).status, 200);
-    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, slipPath)).arrayBuffer()), replacement);
+    const extraSlip = Buffer.from('%PDF-1.4\n% third salary slip\n%%EOF');
+    const appended = await request(path, 'PATCH', withSlip({}, extraSlip));
+    assert.equal(appended.status, 200);
+    const { previousSalarySlipIds: allSlips } = (await appended.json()).data.employee;
+    assert.equal(allSlips.length, 3);
+    assert.deepEqual(allSlips.slice(0, 2), employee.previousSalarySlipIds);
+    assert.deepEqual(Buffer.from(await (await request(`${adminSlipPath}?slip=${allSlips[2]}`, 'GET')).arrayBuffer()), extraSlip);
+    assert.equal((await request(path, 'PATCH', withSlip({}, extraSlip))).status, 422);
     const clearedExperience = await request(path, 'PATCH', { experience: { years: 0 } });
     assert.equal(clearedExperience.status, 200);
     assert.equal((await clearedExperience.json()).data.employee.hasPreviousSalarySlip, false);
     assert.equal((await employeeApi(employee.id, slipPath)).status, 404);
     assert.equal((await EmployeeDetails.findOne({ userId: employee.id }).select('+previousSalarySlip')).previousSalarySlip, undefined);
+    assert.equal(await EmployeePreviousSalarySlip.countDocuments({ userId: employee.id }), 0);
+    await EmployeeDetails.updateOne({ userId: employee.id }, {
+      $set: { 'details.experience': experience, previousSalarySlip: slipBytes, previousSalarySlipMime: 'application/pdf' },
+    });
+    const legacy = (await (await employeeApi(employee.id, '/auth/me')).json()).data.user.employeeProfile;
+    assert.deepEqual(legacy.previousSalarySlipIds, ['legacy']);
+    assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, `${slipPath}?slip=legacy`)).arrayBuffer()), slipBytes);
+
     assert.deepEqual(Buffer.from(await (await employeeApi(employee.id, ownPdfPath)).arrayBuffer()), savedPdf);
     const existingPath = `/employees/${otherEmployee.id}/offer-letter`;
     const existingOffer = await request(existingPath, 'POST', { ...offerLetter, fullName: 'Another Employee' });
@@ -303,14 +334,43 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(pdfResponse.status, 200);
       assert.deepEqual(messages[1].attachments[0].content, Buffer.from(await pdfResponse.arrayBuffer()));
       assert.match(messages[0].html, /login\?type=employee/);
-      const password = messages[0].html.match(/<code>([a-z0-9]{16})<\/code>/i)?.[1];
+      assert.ok(messages[0].html.includes('src="https://beltus.in/logo.png"'));
+      const password = messages[0].html.match(/<code>([a-z0-9]{8})<\/code>/i)?.[1];
       assert.ok(password);
+      assert.match(password, /[a-z]/i);
+      assert.match(password, /[0-9]/);
       assert.ok(!JSON.stringify(secondJob.data).includes(password));
       const saved = await User.findById(generated.id).select('+passwordHash +employeeInvite').lean();
       assert.ok(saved.passwordHash.startsWith('$2'));
       assert.equal(saved.employeeInvite.status, 'Sent');
       const login = await request('/auth/login', 'POST', { identifier: generated.employeeId, password, loginType: 'employee' }, false);
       assert.equal(login.status, 200);
+
+      const resendPath = `/employees/${generated.id}/retry-invitation`;
+      assert.equal((await employeeApi(otherEmployee._id, resendPath, 'POST')).status, 403);
+      const requests = await Promise.all([request(resendPath, 'POST'), request(resendPath, 'POST')]);
+      assert.deepEqual(requests.map(({ status }) => status).sort(), [200, 409]);
+      const thirdJob = await queue.getJob(idempotentJobOptions('email', `employee-invitation-${generated.id}-3`).jobId);
+      assert.deepEqual(await createEmailProcessor({ sendEmail: async () => {
+        throw new Error('Brevo rejected the email (HTTP 400).');
+      } })(thirdJob), { delivered: false });
+      const afterRejection = await User.findById(generated.id).select('+passwordHash +employeeInvite').lean();
+      assert.equal(afterRejection.passwordHash, saved.passwordHash);
+      assert.equal(afterRejection.employeeInvite.status, 'Failed');
+
+      assert.equal((await request(resendPath, 'POST')).status, 200);
+      const replacementJob = await queue.getJob(idempotentJobOptions('email', `employee-invitation-${generated.id}-4`).jobId);
+      assert.deepEqual(await processEmail(replacementJob), { delivered: true });
+      assert.deepEqual(await processEmail(replacementJob), { delivered: false });
+      const replacementMessage = messages.at(-1);
+      assert.equal(replacementMessage.to, generated.email);
+      assert.ok(replacementMessage.html.includes(generated.employeeId));
+      assert.ok(replacementMessage.html.includes('src="https://beltus.in/logo.png"'));
+      const replacement = replacementMessage.html.match(/<code>([a-z0-9]{8})<\/code>/i)?.[1];
+      assert.ok(replacement);
+      assert.notEqual(replacement, password);
+      assert.equal((await request('/auth/login', 'POST', { identifier: generated.employeeId, password, loginType: 'employee' }, false)).status, 401);
+      assert.equal((await request('/auth/login', 'POST', { identifier: generated.email, password: replacement, loginType: 'employee' }, false)).status, 200);
     });
 
     await t.test('permanent employee deletion releases the email and sequence', async () => {

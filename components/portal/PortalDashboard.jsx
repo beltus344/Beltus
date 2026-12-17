@@ -27,6 +27,7 @@ import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
 const starterContactIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5']);
 const employeeDepartments = ['Information Technology', 'Sales and Marketing'];
+const invitationInProgress = (status) => status === 'Pending' || status === 'Sending';
 const employeeDesignations = [
   'Senior Software Developer',
   'Full Stack Web Developer',
@@ -194,6 +195,7 @@ function readEmployeeForm(form) {
       },
     }),
     address: String(form.get('address')).trim(),
+    permanentAddress: String(form.get('permanentAddress') || '').trim(),
     emergencyName: String(form.get('emergencyName')).trim(),
     emergencyPhone: String(form.get('emergencyPhone')).trim(),
     salary: String(basicSalary),
@@ -218,11 +220,11 @@ function readEmployeeForm(form) {
 }
 
 function employeeRequestBody(payload, form) {
-  const slip = form.get('previousSalarySlip');
-  if (!slip?.name) return JSON.stringify(payload);
+  const slips = form.getAll('previousSalarySlip').filter((file) => file.name);
+  if (!slips.length) return JSON.stringify(payload);
   const body = new FormData();
   body.append('profile', JSON.stringify(payload));
-  body.append('previousSalarySlip', slip);
+  for (const slip of slips) body.append('previousSalarySlip', slip);
   return body;
 }
 
@@ -238,10 +240,53 @@ function experienceRows(experience) {
   ];
 }
 
-function PreviousSalarySlipLink({ employeeId = 'me' }) {
-  return <a className="crm-secondary-button" href={`${apiBase}/employees/${encodeURIComponent(employeeId)}/previous-salary-slip`}>
-    <ArrowDownToLine size={15} /> Download previous salary slip
-  </a>;
+function PreviousSalarySlipLinks({ slipIds = [], employeeId = 'me' }) {
+  if (!slipIds.length) return null;
+  const path = `${apiBase}/employees/${encodeURIComponent(employeeId)}/previous-salary-slip`;
+  return <div className="flex flex-wrap gap-2">
+    {slipIds.map((id, index) => (
+      <a key={id} className="crm-secondary-button" href={`${path}?slip=${encodeURIComponent(id)}`}>
+        <ArrowDownToLine size={15} /> Download previous salary slip{slipIds.length > 1 ? ` ${index + 1}` : ''}
+      </a>
+    ))}
+  </div>;
+}
+
+function PreviousSalarySlipFields({ employee }) {
+  const slipIds = employee?.previousSalarySlipIds ?? [];
+  const availableSlots = 3 - slipIds.length;
+  const [rows, setRows] = useState(availableSlots > 0 ? [0] : []);
+  const nextRow = useRef(1);
+  function addRow() {
+    const id = nextRow.current++;
+    setRows((current) => [...current, id]);
+  }
+  return <div className="crm-form-wide space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-sm font-semibold">Previous salary slips (optional)</span>
+      {rows.length < availableSlots && (
+        <button type="button" className="crm-secondary-button" onClick={addRow}>
+          <Plus size={15} /> Add New
+        </button>
+      )}
+    </div>
+    {rows.map((id, index) => (
+      <div className="flex items-center gap-2" key={id}>
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Upload previous salary slip {slipIds.length + index + 1}</span>
+          <input name="previousSalarySlip" type="file" className="min-w-0 max-w-full" accept="application/pdf,image/jpeg,image/png" />
+        </label>
+        {rows.length > 1 && (
+          <button type="button" className="crm-icon-button" aria-label={`Remove upload field ${index + 1}`}
+            onClick={() => setRows((current) => current.filter((row) => row !== id))}>
+            <X size={16} />
+          </button>
+        )}
+      </div>
+    ))}
+    <p className="text-xs">PDF, JPG, or PNG, up to 8 MB each. Up to three slips per employee.</p>
+    <PreviousSalarySlipLinks slipIds={slipIds} employeeId={employee?.id} />
+  </div>;
 }
 
 function useWorkspaceDrawer() {
@@ -329,6 +374,31 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [ready, setReady] = useState(false);
   const contentRef = useRef(null);
   const workspaceConnection = useRef(null);
+  const hasPendingEmployeeInvitation = data.employees.some((employee) => invitationInProgress(employee.invitationStatus));
+
+  useEffect(() => {
+    if (section !== 'employees' || !hasPendingEmployeeInvitation) return;
+    const controller = new AbortController();
+    let timer;
+    const refreshInvitations = async () => {
+      try {
+        const { employees } = await apiRequest('/employees', { cache: 'no-store', signal: controller.signal });
+        const statuses = new Map(employees.map(({ id, invitationStatus }) => [id, invitationStatus]));
+        if (!controller.signal.aborted) setData((current) => ({
+          ...current,
+          employees: current.employees.map((employee) => invitationInProgress(employee.invitationStatus) && statuses.has(employee.id)
+            ? { ...employee, invitationStatus: statuses.get(employee.id) }
+            : employee),
+        }));
+      } catch { /* Leave the queued status visible until the next check. */ }
+      if (!controller.signal.aborted) timer = setTimeout(refreshInvitations, 4000);
+    };
+    timer = setTimeout(refreshInvitations, 4000);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [section, hasPendingEmployeeInvitation]);
 
   useEffect(() => {
     if (!employeeSuccess) return;
@@ -609,14 +679,15 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     return '';
   };
 
-  const retryEmployeeInvitation = async (employee) => {
+  const resendEmployeeSignIn = async (employee) => {
+    if (!window.confirm(`Send the Employee ID and a new password to ${employee.email}? The new password will replace the current one after the email provider accepts the message.`)) return;
     setOpenEmployeeActions(null);
     try {
       const { invitationStatus } = await apiRequest(`/employees/${employee.id}/retry-invitation`, { method: 'POST' });
       setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? { ...item, invitationStatus } : item) }));
       setEmployeeNotice(`Sign-in email queued for ${employee.employeeId}.`);
     } catch (error) {
-      setEmployeeNotice(error.message || 'Could not retry the sign-in email.');
+      setEmployeeNotice(error.message || 'Could not resend the sign-in email.');
     }
   };
 
@@ -748,7 +819,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
                       <button type="button" role="menuitem" onClick={() => { setSelectedEmployee(employee); setOpenEmployeeActions(null); }}>View Profile</button>
                       <button type="button" role="menuitem" onClick={() => { setEditingEmployee(employee); setShowEmployeeForm(true); setOpenEmployeeActions(null); }}><Pencil size={15} /> Edit Details</button>
                       {employee.status === 'Active' && <button type="button" role="menuitem" onClick={() => { setOfferEmployee(employee); setOpenEmployeeActions(null); }}><FileText size={15} /> Offer letter</button>}
-                      {employee.status === 'Active' && employee.invitationStatus === 'Failed' && <button type="button" role="menuitem" onClick={() => retryEmployeeInvitation(employee)}><Mail size={15} /> Retry sign-in email</button>}
+                      {employee.status === 'Active' && (
+                        <button type="button" role="menuitem" disabled={invitationInProgress(employee.invitationStatus)}
+                          onClick={() => resendEmployeeSignIn(employee)}>
+                          <Mail size={15} /> {invitationInProgress(employee.invitationStatus) ? 'Sign-in email queued' : 'Resend Employee ID & password'}
+                        </button>
+                      )}
                       <button className="warning" type="button" role="menuitem" onClick={() => toggleEmployeeStatus(employee)}><UserX size={15} /> {employee.status === 'Active' ? 'Deactivate Employee' : 'Activate Employee'}</button>
                       <button className="danger" type="button" role="menuitem" onClick={() => deleteEmployee(employee)}><Trash2 size={15} /> Delete Employee</button>
                     </div>}
@@ -833,7 +909,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
         setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? employee : item) }));
       }} />}
-      {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee} onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
+      {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
+        savedDepartments={data.employees.map((employee) => employee.department)}
+        onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
       {selectedEmployee && <EmployeeProfile employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} />}
       {employeeSuccess && (
@@ -885,7 +963,41 @@ function ProfileAvatar({ settings, fallback, large = false }) {
     : <span className={`crm-avatar crm-avatar-orange ${large ? 'large' : ''}`}>{letter}</span>;
 }
 
-function EmployeeForm({ onClose, onSubmit, employee = null }) {
+function EmployeeAddressFields({ employee }) {
+  const [currentAddress, setCurrentAddress] = useState(employee?.address || '');
+  const [permanentAddress, setPermanentAddress] = useState(employee?.permanentAddress || '');
+  const [sameAddress, setSameAddress] = useState(false);
+
+  return (
+    <div className="crm-form-wide crm-form-grid">
+      <label className="!text-[11px] !text-[#36435a]">Current address
+        <textarea name="address" rows={2} maxLength={500} value={currentAddress}
+          onChange={(event) => setCurrentAddress(event.target.value)}
+          placeholder="Street, city, state, PIN code" />
+      </label>
+      <div className="grid gap-1.5">
+        <div className="flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1">
+          <label htmlFor="employee-permanent-address" className="!text-[11px] !text-[#36435a]">Permanent address</label>
+          <label className="!inline-flex items-center gap-1.5 whitespace-nowrap">
+            <input type="checkbox" checked={sameAddress} className="!h-3.5 !w-3.5 !p-0 shrink-0 accent-[#b7502b]"
+              onChange={(event) => {
+                const checked = event.target.checked;
+                if (!checked) setPermanentAddress(currentAddress);
+                setSameAddress(checked);
+              }} />
+            Same as current address
+          </label>
+        </div>
+        <textarea id="employee-permanent-address" name="permanentAddress" rows={2} maxLength={500}
+          readOnly={sameAddress} value={sameAddress ? currentAddress : permanentAddress}
+          onChange={(event) => setPermanentAddress(event.target.value)}
+          placeholder="Street, city, state, PIN code" />
+      </div>
+    </div>
+  );
+}
+
+function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [] }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [joiningDate, setJoiningDate] = useState(employee?.joiningDate || '');
@@ -908,10 +1020,19 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
     Joining date
     <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => setJoiningDate(event.target.value)} />
   </label>;
-  const initialDepartment = employee?.department || '';
+  const initialDepartment = employee?.department?.trim() || '';
   const initialDesignation = employee?.designation || '';
+  const [selectedDepartment, setSelectedDepartment] = useState(initialDepartment ? `department:${initialDepartment}` : '');
+  const [customDepartment, setCustomDepartment] = useState('');
   const [offerEmployment, setOfferEmployment] = useState({ department: initialDepartment, designation: initialDesignation });
   const updateOfferEmployment = (name, value) => setOfferEmployment((current) => ({ ...current, [name]: value }));
+  const departmentOptions = new Map();
+  for (const department of [...employeeDepartments, ...savedDepartments]) {
+    const name = department?.trim();
+    if (name && !departmentOptions.has(name.toLowerCase())) departmentOptions.set(name.toLowerCase(), name);
+  }
+  if (initialDepartment) departmentOptions.set(initialDepartment.toLowerCase(), initialDepartment);
+  const departmentValue = (selection) => selection === 'other' ? customDepartment.trim() : selection.slice('department:'.length);
   const savedUan = /^[0-9]{12}$/.test(employee?.uan || '') ? employee.uan : '';
   const [allowances, setAllowances] = useState(() => (employee?.allowances || []).map((item) => ({ ...item })));
   const [deductions, setDeductions] = useState(() => (employee?.deductions || []).map((item) => ({ ...item })));
@@ -989,7 +1110,8 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
           <label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label>
           <EmployeeBirthDateField savedDate={employee?.dob} />
           <label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
-          <label className="crm-form-wide">Current address<textarea name="address" rows="2" defaultValue={employee?.address || ''} placeholder="Street, city, state, PIN code" /></label></div>
+          <EmployeeAddressFields employee={employee} />
+        </div>
         <div className="crm-form-section-label">EMPLOYMENT DETAILS</div>
         <div className="crm-form-grid">
           {!employee && <div className="crm-form-wide crm-employee-id-row">
@@ -1008,15 +1130,18 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
           {employee && joiningDateField}
           <label>
             Department (optional)
-            <select name="department" defaultValue={initialDepartment}
-              onChange={(event) => updateOfferEmployment('department', event.target.value)}>
+            <select value={selectedDepartment} onChange={(event) => {
+              setSelectedDepartment(event.target.value);
+              updateOfferEmployment('department', departmentValue(event.target.value));
+            }}>
               <option value="">No department</option>
-              {employeeDepartments.map((department) => <option key={department}>{department}</option>)}
-              {initialDepartment && !employeeDepartments.includes(initialDepartment) && (
-                <option value={initialDepartment}>{initialDepartment} (current)</option>
-              )}
+              {Array.from(departmentOptions.values(), (department) => (
+                <option key={department} value={`department:${department}`}>{department}</option>
+              ))}
+              <option value="other">Others</option>
             </select>
           </label>
+          <input type="hidden" name="department" value={departmentValue(selectedDepartment)} />
           <label>
             Designation
             <select name="designation" required defaultValue={initialDesignation}
@@ -1028,6 +1153,15 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
               )}
             </select>
           </label>
+          {selectedDepartment === 'other' && (
+            <label className="crm-form-wide">Department name
+              <input value={customDepartment} maxLength={100} required pattern=".*\S.*" placeholder="Enter a department name"
+                onChange={(event) => {
+                  setCustomDepartment(event.target.value);
+                  updateOfferEmployment('department', event.target.value);
+                }} />
+            </label>
+          )}
           <label>Employment type<select name="employmentType" defaultValue={employee?.employmentType || 'Full-time'}><option>Full-time</option><option>Part-time</option><option>Contract</option><option>Intern</option></select></label>
           <label>Experience
             <select name="experienceYears" value={experienceYears} onChange={(event) => setExperienceYears(event.target.value)}>
@@ -1046,15 +1180,11 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
             <label>Previous job title<input name="previousDesignation" required maxLength={100} defaultValue={employee?.experience?.designation} /></label>
             <label>Start date (optional)<input type="date" name="previousStartDate" defaultValue={employee?.experience?.startDate} /></label>
             <label>End date (optional)<input type="date" name="previousEndDate" defaultValue={employee?.experience?.endDate} /></label>
-            <label className="crm-form-wide">Previous salary slip (optional)
-              <input name="previousSalarySlip" type="file" accept="application/pdf,image/jpeg,image/png" />
-              <small>PDF, JPG, or PNG, up to 8 MB. {employee?.hasPreviousSalarySlip && 'Selecting a file replaces the saved slip.'}</small>
-            </label>
-            {employee?.hasPreviousSalarySlip && <div className="crm-form-wide"><PreviousSalarySlipLink employeeId={employee.id} /></div>}
+            <PreviousSalarySlipFields employee={employee} />
           </div>
         </>}
         {experienceYears === '0' && employee?.hasPreviousSalarySlip && (
-          <p className="crm-private-note">Saving this change removes the previous job details and salary slip.</p>
+          <p className="crm-private-note">Saving this change removes the previous job details and any saved salary slips.</p>
         )}
         <div className="crm-form-section-label">SALARY & PAY COMPONENTS</div>
         <div className="crm-form-grid crm-pay-grid"><label>Monthly basic salary (₹) *<span className="crm-pay-input"><span>₹</span><input name="basicSalary" type="number" min="0" step="0.01" defaultValue={employee?.basicSalary ?? employee?.salary ?? 0} required /></span></label><label>Provident fund (PF) rate (%)<span className="crm-pay-input"><span>%</span><input name="pfRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.pfRate ?? 12} /></span></label><label>ESI rate (%)<span className="crm-pay-input"><span>%</span><input name="esiRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.esiRate ?? 0.75} /></span></label></div>
@@ -1067,10 +1197,10 @@ function EmployeeForm({ onClose, onSubmit, employee = null }) {
         <div className="crm-qualification-table">
           <div className="crm-qualification-head"><span>Qualification</span><span>College/University</span><span>Passing year</span><span>Document</span><span /></div>
           {qualifications.map((row, index) => <div className="crm-qualification-row" key={row.id}>
-            <input name="qualificationName" aria-label={`Qualification ${index + 1}`} defaultValue={row.qualification || ''} placeholder="e.g. Bachelor of Technology" />
-            <input name="qualificationInstitution" aria-label={`College or university ${index + 1}`} defaultValue={row.institution || ''} placeholder="College/University" />
-            <select name="qualificationYear" aria-label={`Passing year ${index + 1}`} defaultValue={row.passingYear || ''}><option value="">Select</option>{Array.from({ length: 61 }, (_, year) => new Date().getFullYear() - year).map((year) => <option key={year} value={year}>{year}</option>)}</select>
-            <div className="crm-qualification-document"><input type="hidden" name="qualificationExistingDocument" value={row.documentName || ''} readOnly /><input type="hidden" name="qualificationDocumentName" value={row.documentName || ''} readOnly /><input type="hidden" name="qualificationDocumentPublicId" value={row.documentPublicId || ''} readOnly /><input type="hidden" name="qualificationDocumentFormat" value={row.documentFormat || ''} readOnly /><input type="hidden" name="qualificationDocumentResourceType" value={row.documentResourceType || ''} readOnly /><input className="crm-qualification-file" aria-label={`Qualification document ${index + 1}`} type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => uploadQualification(row.id, event.target.files?.[0])} />{row.uploading && <small className="crm-qualification-existing">Uploading securely to Cloudinary…</small>}{row.uploadError && <small className="crm-qualification-existing" role="alert">{row.uploadError}</small>}{row.documentName && !row.uploading && !row.uploadError && <small className="crm-qualification-existing">Saved to Cloudinary: {row.documentName}</small>}</div>
+            <label><span className="crm-qualification-label">Qualification</span><input name="qualificationName" aria-label={`Qualification ${index + 1}`} defaultValue={row.qualification || ''} placeholder="e.g. Bachelor of Technology" /></label>
+            <label><span className="crm-qualification-label">College or university</span><input name="qualificationInstitution" aria-label={`College or university ${index + 1}`} defaultValue={row.institution || ''} placeholder="College/University" /></label>
+            <label><span className="crm-qualification-label">Passing year</span><select name="qualificationYear" aria-label={`Passing year ${index + 1}`} defaultValue={row.passingYear || ''}><option value="">Select</option>{Array.from({ length: 61 }, (_, year) => new Date().getFullYear() - year).map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
+            <div className="crm-qualification-document"><span className="crm-qualification-label">Document</span><input type="hidden" name="qualificationExistingDocument" value={row.documentName || ''} readOnly /><input type="hidden" name="qualificationDocumentName" value={row.documentName || ''} readOnly /><input type="hidden" name="qualificationDocumentPublicId" value={row.documentPublicId || ''} readOnly /><input type="hidden" name="qualificationDocumentFormat" value={row.documentFormat || ''} readOnly /><input type="hidden" name="qualificationDocumentResourceType" value={row.documentResourceType || ''} readOnly /><input className="crm-qualification-file" aria-label={`Qualification document ${index + 1}`} type="file" accept="application/pdf,image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => uploadQualification(row.id, event.target.files?.[0])} />{row.uploading && <small className="crm-qualification-existing">Uploading securely to Cloudinary…</small>}{row.uploadError && <small className="crm-qualification-existing" role="alert">{row.uploadError}</small>}{row.documentName && !row.uploading && !row.uploadError && <small className="crm-qualification-existing">Saved to Cloudinary: {row.documentName}</small>}</div>
             <button className="crm-qualification-remove" type="button" onClick={() => setQualifications((items) => items.filter((item) => item.id !== row.id))} aria-label={`Remove qualification ${index + 1}`}><X size={15} /></button>
           </div>)}
           <button className="crm-qualification-add" type="button" onClick={() => setQualifications((items) => [...items, { id: Date.now() + items.length }])} aria-label="Add another qualification"><Plus size={21} /></button>
@@ -1267,13 +1397,14 @@ function EmployeeOverview({ employee, session, settings, onOpenSettings }) {
       ...(profileName !== session.name ? [['Profile name', profileName]] : []),
       ['Work email', session.email], ['Phone number', settings.phone],
       ['Date of birth', employee.dob], ['Gender', employee.gender], ['Current address', employee.address],
+      ['Permanent address', employee.permanentAddress],
       ['Nationality', employee.nationality], ['Religion', employee.religion], ['Category', employee.category], ['Marital status', employee.maritalStatus],
     ]],
     ['Employment details', 'Your role and work information', [
       ['Employee ID', session.employeeId], ['Department', employee.department], ['Designation', employee.designation],
       ['Joining date', employee.joiningDate], ['Employment type', employee.employmentType],
       ...experienceRows(employee.experience),
-    ], employee.hasPreviousSalarySlip && <PreviousSalarySlipLink />],
+    ], <PreviousSalarySlipLinks key="previous-salary-slips" slipIds={employee.previousSalarySlipIds} />],
     ['Compensation', 'Pay details saved on your employee record', [
       ['Monthly basic salary', employee.basicSalary !== undefined ? money(Number(employee.basicSalary) || 0) : 'Not provided'],
       ['PF rate', employee.pfRate !== undefined ? `${employee.pfRate}%` : 'Not provided'],
@@ -1310,6 +1441,6 @@ function EmployeeOverview({ employee, session, settings, onOpenSettings }) {
 function EmployeeProfile({ employee, onClose }) {
   const maskTail = (value) => value ? `•••• ${String(value).slice(-4)}` : 'Not provided';
   const maskPan = (value) => value ? `${String(value).slice(0, 2)}••••${String(value).slice(-3)}` : 'Not provided';
-  const fields = [['Work email', employee.email], ['Phone', employee.phone], ['Date of birth', employee.dob || 'Not provided'], ['Gender', employee.gender], ['Department', employee.department], ['Designation', employee.designation], ['Joining date', employee.joiningDate], ['Employment type', employee.employmentType], ...experienceRows(employee.experience), ['Monthly basic salary', money(Number(employee.basicSalary ?? employee.salary) || 0)], ['PF rate', `${employee.pfRate ?? 0}%`], ['ESI rate', `${employee.esiRate ?? 0}%`], ['Monthly allowances', employee.allowances?.length ? employee.allowances.map((item) => `${item.label}: ${money(item.amount)}`).join(', ') : 'None'], ['Fixed monthly deductions', employee.deductions?.length ? employee.deductions.map((item) => `${item.label}: ${money(item.amount)}`).join(', ') : 'None'], ['Nationality', employee.nationality || 'Not provided'], ['Religion', employee.religion || 'Not provided'], ['Category', employee.category || 'Not provided'], ['Marital status', employee.maritalStatus || 'Not provided'], ['Account holder name', employee.bankAccountHolder || 'Not provided'], ['Bank name', employee.bankName || 'Not provided'], ['IFSC code', employee.ifscCode || 'Not provided'], ['Account no.', maskTail(employee.bankAccountNumber)], ['PAN no.', maskPan(employee.panNumber)], ['PF account number', maskTail(employee.pfAccountNumber)], ['UAN', maskTail(employee.uan)], ['Qualifications', employee.qualifications?.length ? employee.qualifications.map((item) => [item.qualification, item.institution, item.passingYear, item.documentName].filter(Boolean).join(' · ')).join('; ') : 'Not provided'], ['Address', employee.address || 'Not provided'], ['Emergency contact', employee.emergencyName || 'Not provided'], ['Emergency phone', employee.emergencyPhone || 'Not provided']];
-  return <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-profile-modal" role="dialog" aria-modal="true" aria-labelledby="employee-profile-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">EMPLOYEE PROFILE · {employee.employeeId}</div><h2 id="employee-profile-title">{employee.name}</h2><p>{employee.designation} · {employee.department}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close profile"><X size={18} /></button></div><div className="crm-profile-grid">{fields.map(([label, value]) => <div className="crm-profile-field" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><p className="crm-private-note">Bank and statutory identifiers are masked in this view. Employee profiles are stored in MongoDB.</p><div className="crm-profile-access"><span>Account email</span><strong>{employee.email}</strong><small>Password is securely hashed and cannot be viewed or recovered.</small></div><div className="crm-form-actions">{employee.hasPreviousSalarySlip && <PreviousSalarySlipLink employeeId={employee.id} />}<button type="button" className="crm-secondary-button" onClick={onClose}>Close profile</button></div></section></div>;
+  const fields = [['Work email', employee.email], ['Phone', employee.phone], ['Date of birth', employee.dob || 'Not provided'], ['Gender', employee.gender], ['Department', employee.department], ['Designation', employee.designation], ['Joining date', employee.joiningDate], ['Employment type', employee.employmentType], ...experienceRows(employee.experience), ['Monthly basic salary', money(Number(employee.basicSalary ?? employee.salary) || 0)], ['PF rate', `${employee.pfRate ?? 0}%`], ['ESI rate', `${employee.esiRate ?? 0}%`], ['Monthly allowances', employee.allowances?.length ? employee.allowances.map((item) => `${item.label}: ${money(item.amount)}`).join(', ') : 'None'], ['Fixed monthly deductions', employee.deductions?.length ? employee.deductions.map((item) => `${item.label}: ${money(item.amount)}`).join(', ') : 'None'], ['Nationality', employee.nationality || 'Not provided'], ['Religion', employee.religion || 'Not provided'], ['Category', employee.category || 'Not provided'], ['Marital status', employee.maritalStatus || 'Not provided'], ['Account holder name', employee.bankAccountHolder || 'Not provided'], ['Bank name', employee.bankName || 'Not provided'], ['IFSC code', employee.ifscCode || 'Not provided'], ['Account no.', maskTail(employee.bankAccountNumber)], ['PAN no.', maskPan(employee.panNumber)], ['PF account number', maskTail(employee.pfAccountNumber)], ['UAN', maskTail(employee.uan)], ['Qualifications', employee.qualifications?.length ? employee.qualifications.map((item) => [item.qualification, item.institution, item.passingYear, item.documentName].filter(Boolean).join(' · ')).join('; ') : 'Not provided'], ['Current address', employee.address || 'Not provided'], ['Permanent address', employee.permanentAddress || 'Not provided'], ['Emergency contact', employee.emergencyName || 'Not provided'], ['Emergency phone', employee.emergencyPhone || 'Not provided']];
+  return <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-profile-modal" role="dialog" aria-modal="true" aria-labelledby="employee-profile-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">EMPLOYEE PROFILE · {employee.employeeId}</div><h2 id="employee-profile-title">{employee.name}</h2><p>{employee.designation} · {employee.department}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close profile"><X size={18} /></button></div><div className="crm-profile-grid">{fields.map(([label, value]) => <div className="crm-profile-field" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div><p className="crm-private-note">Bank and statutory identifiers are masked in this view. Employee profiles are stored in MongoDB.</p><div className="crm-profile-access"><span>Account email</span><strong>{employee.email}</strong><small>Password is securely hashed and cannot be viewed or recovered.</small></div><div className="crm-form-actions"><PreviousSalarySlipLinks slipIds={employee.previousSalarySlipIds} employeeId={employee.id} /><button type="button" className="crm-secondary-button" onClick={onClose}>Close profile</button></div></section></div>;
 }

@@ -71,7 +71,7 @@ export default function EmployeeBirthDateField({ savedDate = '' }) {
         <input ref={inputRef} id={id} value={text} onChange={(event) => changeDate(event.target.value)}
           onClick={openCalendar} type="text" autoComplete="off" placeholder="DD/MM/YYYY"
           aria-describedby={`${id}-hint`} aria-controls={open ? `${id}-calendar` : undefined}
-          className="w-full !min-h-[42px] !rounded-[10px] !border-[#dce4ef] !pl-3 !pr-11 !text-[13px] !text-[#1f2a3d]" />
+          className="crm-employee-birth-date w-full !min-h-[42px] !rounded-[10px] !border-[#dce4ef] !pl-3 !pr-11 !text-[#1f2a3d]" />
         <button type="button" aria-label="Date of birth calendar" aria-expanded={open}
           onClick={() => { if (open) setOpen(false); else openCalendar(); }}
           className="absolute inset-y-0 right-0 grid w-11 place-items-center rounded-r-[10px] text-[#36435a] hover:bg-orange-50">
