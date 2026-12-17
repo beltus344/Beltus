@@ -79,6 +79,7 @@ export default async function ServicePage({ params }) {
         eyebrow={service.eyebrow}
         title={service.tagline}
         description={service.summary}
+        collapsibleDescription={slug === 'custom-software'}
         breadcrumbs={[
           { name: 'Services', path: '/services' },
           { name: service.shortTitle, path: `/services/${service.slug}`, current: true },

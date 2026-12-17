@@ -165,9 +165,9 @@ export const services = [
     icon: 'Boxes',
     accent: 'teal',
     eyebrow: 'Product Engineering',
-    tagline: 'Software shaped to the way your organisation actually runs.',
+    tagline: 'Custom Software Development Company in Kolkata for Growing Businesses.',
     summary:
-      'Management systems, booking platforms, billing tools and portals — multi-role products with the dashboards, permissions and reporting your operation needs.',
+      'As a dedicated custom software development agency in Kolkata & India, we build multi-role platforms, booking systems, billing tools, and portals with the dashboards, permissions, and reporting your operation needs.',
     intro:
       'Off-the-shelf software forces your process into someone else’s model. We build around yours: the roles, approval chains, records and reports that define how your business works day to day.',
     highlights: [

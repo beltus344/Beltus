@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import Reveal from '@/components/animations/Reveal';
 import NetworkCanvas from '@/components/animations/NetworkCanvas';
+import ExpandableHeroDescription from '@/components/sections/ExpandableHeroDescription';
 
 /**
  * Inner-page hero. Shares the home hero's visual language at a smaller scale.
@@ -10,6 +11,7 @@ export default function PageHero({
   eyebrow,
   title,
   description,
+  collapsibleDescription = false,
   breadcrumbs = [],
   children,
   align = 'left',
@@ -71,9 +73,13 @@ export default function PageHero({
           </Reveal>
           {description ? (
             <Reveal delay={0.12}>
-              <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-mist-300 sm:text-[16.5px]">
-                {description}
-              </p>
+              {collapsibleDescription ? (
+                <ExpandableHeroDescription>{description}</ExpandableHeroDescription>
+              ) : (
+                <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-mist-300 sm:text-[16.5px]">
+                  {description}
+                </p>
+              )}
             </Reveal>
           ) : null}
           {children ? <Reveal delay={0.18}>{children}</Reveal> : null}
