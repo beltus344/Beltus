@@ -15,6 +15,12 @@ const schema = z.object({
   BOOTSTRAP_ADMIN_FIRST_NAME: z.string().trim().min(1).max(80).optional().or(z.literal('')).default(''),
   BOOTSTRAP_ADMIN_LAST_NAME: z.string().trim().min(1).max(80).optional().or(z.literal('')).default(''),
   REDIS_URL: z.string().url().optional().or(z.literal('')).default('redis://127.0.0.1:6379'),
+  ATTENDANCE_REVERSE_GEOCODER_URL: z.string().trim().url().refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+      && url.hostname.replace(/\.$/, '') !== 'nominatim.openstreetmap.org';
+  }, 'Use a private Nominatim-compatible endpoint.').or(z.literal('')).default(''),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_SECRET: z.string().min(32),

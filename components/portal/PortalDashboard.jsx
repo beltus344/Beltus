@@ -22,6 +22,8 @@ import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
+import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
+import AttendanceManagement from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 
 const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
@@ -49,6 +51,8 @@ const sections = [
   { id: 'contacts', label: 'Contacts', icon: Users },
   { id: 'employees', label: 'Employees', icon: UserRoundPlus },
   { id: 'payroll', label: 'Employee Payments', icon: WalletCards },
+  { id: 'attendance-management', label: 'Attendance Management', icon: CalendarDays },
+  { id: 'attendance', label: 'My Attendance', icon: CalendarDays },
   { id: 'my-salary', label: 'My Salary & Payslips', icon: WalletCards },
   { id: 'clients', label: 'Clients', icon: Building2 },
   { id: 'leads', label: 'Sales pipeline', icon: BriefcaseBusiness },
@@ -356,6 +360,20 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [projects, setProjects] = useState([]);
   const [section, setSection] = useState(initialSection);
   const [payrollAccess, setPayrollAccess] = useState(null);
+  const [attendanceAccess, setAttendanceAccess] = useState(null);
+  const attendanceUser = session?.role !== 'client' ? session?.id : null;
+  useEffect(() => {
+    if (!attendanceUser) return;
+    const controller = new AbortController();
+    function readAccess() {
+      apiRequest('/attendance/access', { signal: controller.signal })
+        .then((access) => { if (!controller.signal.aborted) setAttendanceAccess(access); })
+        .catch(() => { if (!controller.signal.aborted) setAttendanceAccess(null); });
+    }
+    readAccess();
+    window.addEventListener('focus', readAccess);
+    return () => { controller.abort(); window.removeEventListener('focus', readAccess); };
+  }, [attendanceUser]);
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [showTaskForm, setShowTaskForm] = useState(false);
@@ -758,6 +776,8 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
         <nav className="crm-nav" aria-label="CRM sections">
           {sections.filter(({ id }) => {
+            if (id === 'attendance-management') return attendanceAccess?.canManage;
+            if (id === 'attendance') return attendanceAccess?.canMark;
             if (session?.quoteClientAdmin) return ['quotes', 'clients', 'settings'].includes(id);
             if (id === 'payroll') return session?.role === 'admin';
             if (id === 'my-salary') return session?.role === 'employee';
@@ -864,6 +884,8 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
             </section>}
           </>}
 
+          {section === 'attendance' && (attendanceAccess?.canMark ? <EmployeeAttendance /> : <p>Attendance access is unavailable.</p>)}
+          {section === 'attendance-management' && (attendanceAccess?.canManage ? <AttendanceManagement /> : <p>Attendance access is unavailable.</p>)}
           {section === 'payroll' && <PayrollWorkspace access={payrollAccess} />}
           {section === 'my-salary' && session?.role === 'employee' && <MySalary />}
           {section === 'analytics' && session?.role === 'admin' && <VisitorAnalytics />}

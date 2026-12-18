@@ -23,6 +23,7 @@ import quoteRoutes from './routes/quote.routes.js';
 import uploadRoutes from './routes/upload.routes.js';
 import payrollRoutes from './routes/payroll.routes.js';
 import projectRoutes from './routes/project.routes.js';
+import attendanceRoutes from './routes/attendance.routes.js';
 import websitePrivacyRoutes from './routes/website-privacy.routes.js';
 
 export const app = express();
@@ -64,5 +65,6 @@ app.use(`${API_PREFIX}/uploads`, uploadRoutes);
 app.use(`${API_PREFIX}/payroll`, payrollRoutes);
 app.use(`${API_PREFIX}/projects`, projectRoutes);
 app.use(`${API_PREFIX}/website`, websitePrivacyRoutes);
+app.use(`${API_PREFIX}/attendance`, attendanceRoutes);
 app.use(notFound);
 app.use(errorHandler);

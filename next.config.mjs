@@ -6,6 +6,9 @@ const nextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   compress: true,
+  outputFileTracingIncludes: {
+    '/api/attendance-vision/*': ['./node_modules/@mediapipe/tasks-vision/wasm/*'],
+  },
   images: {
     formats: ['image/avif', 'image/webp'],
   },

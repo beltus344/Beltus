@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "docker:dev": "BELTUS_DEV_CRM_API_INTERNAL_URL=http://host.docker.internal:4000 docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml up --no-deps --build --watch frontend",
-    "test:frontend": "node --test tests/website-consent.test.mjs",
+    "test:frontend": "node --test tests/*.test.mjs",
     "lint": "eslint --ext .js,.jsx app components data lib redux instrumentation.js instrumentation-client.js proxy.js lib/website-consent-client.mjs sentry.server.config.js sentry.edge.config.js next.config.mjs",
     "backend:dev": "npm --prefix backend run dev",
     "backend:start": "npm --prefix backend start",
@@ -16,6 +16,7 @@
     "backend:db:seed": "npm --prefix backend run db:seed"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.32",
     "@react-email/components": "^1.0.12",
     "@reduxjs/toolkit": "^2.5.0",
     "@sentry/nextjs": "^11.23.0",

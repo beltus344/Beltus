@@ -87,6 +87,16 @@ async function ensureInitialCatalog() {
   }
 }
 
+router.get('/public', async (_request, response) => {
+  const packages = await Package.find({})
+    .select('category name price priceType delivery minimumDuration completionTime support suitableFor note reporting badge features benefits')
+    .sort({ category: 1, createdAt: 1, name: 1, _id: 1 })
+    .lean();
+
+  response.set('Cache-Control', 'no-store');
+  response.json({ ok: true, data: { packages } });
+});
+
 router.get('/', authenticate, async (_request, response) => {
   await ensureInitialCatalog();
   const packages = await Package.find({}).sort({ category: 1, createdAt: 1, name: 1 }).lean();
