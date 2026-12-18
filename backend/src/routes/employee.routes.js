@@ -489,7 +489,7 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
         user.firstName = firstName;
         user.lastName = lastParts.join(' ') || firstName;
       }
-      if (input.email) user.email = input.email;
+      if (input.email) user.email = input.email.toLowerCase();
       if (input.password) {
         user.passwordHash = await bcrypt.hash(input.password, 12);
         user.employeeInvitePasswordPending = false;
@@ -529,7 +529,7 @@ router.delete('/:id', async (request, response) => {
   if (!employeeRole) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
 
   await User.db.transaction(async (session) => {
-    const removed = await User.deleteOne({ _id: id, roles: [employeeRole._id] }, { session });
+    const removed = await User.deleteOne({ _id: id, roles: employeeRole._id, deletedAt: null }, { session });
     if (!removed.deletedCount) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
 
     const account = { userId: id };
