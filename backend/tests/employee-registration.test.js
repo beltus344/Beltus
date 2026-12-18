@@ -72,10 +72,16 @@ test('employee registration generates unique joining-date IDs for the profile an
       email: 'employee@example.invalid',
       password: 'T3stPw!8',
       designation: 'Full Stack Web Developer',
+      department: 'Information Technology',
     };
 
     assert.equal((await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' }, false)).status, 401);
     assert.equal((await request('/employees', 'POST', input)).status, 422);
+    for (const department of [undefined, '', '   ']) {
+      const response = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', department });
+      assert.equal(response.status, 422);
+      assert.equal((await response.json()).error.fields[0].field, 'department');
+    }
     const shortPassword = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', password: 'T3stPw!' });
     assert.equal(shortPassword.status, 422);
     assert.equal((await shortPassword.json()).error.fields[0].field, 'password');
@@ -135,6 +141,7 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal(employee.employeeId, 'BL-100120NOV26');
     assert.equal(employee.dob, adultBirthDate);
     assert.equal(employee.address, profile.address);
+    assert.equal(employee.department, profile.department);
     assert.equal(employee.permanentAddress, profile.permanentAddress);
     assert.equal((await EmployeeDetails.findOne({ userId: employee.id })).employeeId, 'BL-100120NOV26');
     assert.equal((await Counter.findById('employee-joining-date')).value, 1004);
@@ -301,10 +308,12 @@ test('employee registration generates unique joining-date IDs for the profile an
     await t.test('new employees receive a generated password and signed offer letter', { skip: !redisUrl }, async () => {
       const created = await request('/employees', 'POST', {
         name: 'Generated Password', email: 'generated@example.invalid', designation: input.designation, joiningDate: '2027-01-04',
+        department: ' Business Operations ',
         offerLetter: { ...offerLetter, fullName: 'Generated Password' },
       });
       assert.equal(created.status, 201);
       const { employee: generated } = (await created.json()).data;
+      assert.equal(generated.department, 'Business Operations');
       assert.equal(generated.invitationStatus, 'Pending');
       assert.equal(generated.offerLetterEmail.status, 'pending');
       const queue = getQueue(QUEUE_NAMES.email);

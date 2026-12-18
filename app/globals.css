@@ -1034,7 +1034,7 @@
   max-width: 100%;
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 1050px), (max-width: 1440px) and (hover: none) and (pointer: coarse) {
   .crm-employee-actions-menu {
     position: fixed;
     z-index: 45;
@@ -1047,7 +1047,9 @@
   .crm-employee-actions-menu button {
     min-height: 44px;
   }
+}
 
+@media (max-width: 1050px) {
   .crm-package-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
   }
@@ -1075,6 +1077,18 @@
     min-width: 0;
     font-size: 0.75rem;
     overflow-wrap: anywhere;
+  }
+
+  .crm-employees-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .crm-employees-heading > .crm-primary-button {
+    width: auto;
+    white-space: nowrap;
   }
 
   .crm-page-heading h1 {
@@ -1575,5 +1589,529 @@
   .crm-employee-form .crm-form-actions > button {
     min-height: 44px;
     padding-inline: 0.375rem;
+  }
+
+  .crm-profile-modal .crm-contact-form .crm-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crm-profile-modal .crm-form-actions > *,
+  .crm-profile-modal .crm-form-actions a {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
+}
+
+.crm-profile-modal .crm-modal-heading > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crm-profile-modal .crm-modal-heading > .crm-icon-button {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (max-width: 390px) {
+  .crm-profile-modal .crm-profile-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Quote catalogue and editor */
+.crm-quotes-panel {
+  container: quotes / inline-size;
+}
+
+.crm-quote-status-filters {
+  flex-wrap: wrap;
+  overflow: visible;
+  gap: 0.375rem;
+}
+
+.crm-quote-status-filters button {
+  min-height: 36px;
+  padding-inline: 0.625rem;
+  border: 1px solid #ebe8e4;
+  border-radius: 999px;
+}
+
+.crm-quote-status-filters button.active {
+  border-color: #f1d4c2;
+  background: #fff2e9;
+}
+
+.crm-quote-bulk-controls {
+  display: flex;
+  align-items: end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.crm-quote-bulk-controls label,
+.crm-quote-list-controls > label {
+  min-width: 0;
+}
+
+.crm-quote-list-controls select {
+  width: 100%;
+  min-width: 0;
+}
+
+.crm-quote-bulk-controls button {
+  flex: none;
+}
+
+.crm-quote-selection {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.crm-quote-selection span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@container quotes (max-width: 52rem) {
+  .crm-quote-table-wrap {
+    overflow: visible;
+  }
+
+  .crm-quote-table,
+  .crm-quote-table thead,
+  .crm-quote-table tbody,
+  .crm-quote-table thead tr {
+    display: block;
+  }
+
+  .crm-quote-table thead th:not(:first-child) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .crm-quote-table thead th:first-child {
+    display: block;
+    padding: 0;
+    border: 0;
+    font-size: 0.8125rem;
+    letter-spacing: normal;
+  }
+
+  .crm-quote-selection {
+    min-height: 44px;
+  }
+
+  .crm-quote-selection span {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+  }
+
+  .crm-quote-record {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+    padding: 0.875rem;
+    border: 1px solid #ebe8e4;
+    border-radius: 0.75rem;
+  }
+
+  .crm-quote-record td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    font-size: 0.8125rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .crm-quote-record td[data-label]::before {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: #6e6760;
+    font-size: 0.75rem;
+    font-weight: 650;
+    content: attr(data-label);
+  }
+
+  .crm-quote-record-selection {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+  }
+
+  .crm-quote-record-selection .crm-quote-selection {
+    width: 44px;
+    justify-content: center;
+  }
+
+  .crm-quote-record-title,
+  .crm-quote-record-actions {
+    grid-column: 1 / -1;
+  }
+
+  .crm-quote-record .crm-quote-record-title {
+    padding-right: 2.5rem;
+  }
+
+  .crm-quote-record .crm-quote-record-actions {
+    padding-top: 0.625rem;
+    border-top: 1px solid #efedeb;
+  }
+
+  .crm-quote-actions {
+    flex-wrap: wrap;
+  }
+
+  .crm-quote-actions button,
+  .crm-quote-record .crm-quote-status {
+    min-height: 44px;
+  }
+
+  .crm-quote-actions button {
+    min-width: 44px;
+  }
+
+  .crm-quote-record .crm-quote-status {
+    align-items: center;
+    max-width: 100%;
+  }
+
+  .crm-quote-record .crm-quote-status select {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 0.8125rem;
+  }
+
+  .crm-quote-table .crm-empty {
+    display: block;
+  }
+}
+
+@container quotes (max-width: 34rem) {
+  .crm-quotes-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .crm-quote-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+  }
+
+  .crm-quote-filters .crm-search,
+  .crm-quote-filters select,
+  .crm-quote-list-controls select {
+    width: 100%;
+    max-width: none;
+    min-height: 44px;
+  }
+
+  .crm-quote-list-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .crm-quote-bulk-controls label {
+    flex: 1;
+  }
+
+  .crm-quote-bulk-controls button {
+    min-height: 44px;
+  }
+}
+
+.crm-quote-modal label,
+.crm-quote-view-modal .crm-modal-heading > div {
+  min-width: 0;
+}
+
+.crm-quote-view-modal {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1024px), (hover: none) and (pointer: coarse) {
+  .crm-quotes-panel .crm-quote-table .crm-quote-status {
+    min-height: 32px;
+    padding: 0 6px;
+    align-items: center;
+    font-size: 0.75rem;
+  }
+
+  .crm-quotes-panel .crm-quote-table .crm-quote-status select {
+    min-height: 30px;
+    font-size: inherit;
+  }
+}
+
+@media (width > 700px) {
+  .crm-package-heading-actions.crm-quotes-heading-actions {
+    flex-wrap: nowrap;
+  }
+
+  .crm-quotes-heading-actions > button {
+    width: auto;
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 700px) {
+  .crm-package-heading-actions.crm-quotes-heading-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crm-quotes-heading-actions .crm-primary-button {
+    grid-column: 1 / -1;
+  }
+
+  .crm-quote-modal,
+  .crm-quote-view-modal {
+    padding: 1rem;
+  }
+
+  .crm-quote-item,
+  .crm-quote-item-grid,
+  .crm-quote-tax-grid {
+    min-width: 0;
+  }
+
+  .crm-quote-item-grid,
+  .crm-quote-tax-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crm-quote-item-grid > label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .crm-quote-modal .crm-modal-heading {
+    gap: 0.5rem;
+  }
+
+  .crm-quote-modal .crm-icon-button,
+  .crm-quote-view-modal .crm-icon-button {
+    flex: none;
+    width: 44px;
+    height: 44px;
+  }
+
+  .crm-quote-form :is(input:not([type="checkbox"]), select, textarea),
+  .crm-quotes-panel :is(.crm-search input, .crm-quote-filters select, .crm-quote-list-controls select) {
+    font-size: 1rem;
+  }
+
+  .crm-quote-form :is(input:not([type="checkbox"]), select) {
+    min-height: 44px;
+  }
+
+  .crm-quote-view-modal .crm-table {
+    table-layout: fixed;
+  }
+
+  .crm-quote-view-modal .crm-table th:first-child {
+    width: 36%;
+  }
+
+  .crm-quote-view-modal .crm-table th {
+    overflow-wrap: anywhere;
+  }
+}
+
+.crm-responsive-table.crm-blog-table {
+  min-width: 0;
+}
+
+.crm-responsive-table .crm-blog-title-cell {
+  min-width: 0;
+}
+
+@media (max-width: 1050px) {
+  .crm-responsive-table,
+  .crm-responsive-table tbody {
+    display: block;
+  }
+
+  .crm-responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .crm-responsive-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.75rem;
+    padding: 0.875rem;
+    border: 1px solid #ebe8e4;
+    border-radius: 0.75rem;
+  }
+
+  .crm-responsive-table tbody tr + tr {
+    margin-top: 0.75rem;
+  }
+
+  .crm-responsive-table tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .crm-responsive-table tbody td:is(:not([data-label]), [data-label="Email"]) {
+    grid-column: 1 / -1;
+  }
+
+  .crm-responsive-table td[data-label]::before {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: #6e6760;
+    font-size: 0.75rem;
+    font-weight: 650;
+    content: attr(data-label);
+  }
+
+  .crm-responsive-table .crm-actions-cell {
+    width: auto;
+  }
+
+  .crm-responsive-table .crm-blog-row-actions button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (max-width: 1050px), (max-width: 1440px) and (hover: none) and (pointer: coarse) {
+  .crm-employee-directory .crm-search {
+    min-height: 44px;
+  }
+
+  .crm-employee-directory .crm-search input {
+    min-width: 0;
+    font-size: 1rem;
+  }
+
+  .crm-employee-directory .crm-responsive-table {
+    display: block;
+  }
+
+  .crm-employee-directory thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .crm-employee-directory tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19.5rem), 1fr));
+    gap: 0.75rem;
+  }
+
+  .crm-employee-directory .crm-responsive-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr auto auto;
+    align-items: start;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.875rem;
+    border: 1px solid #ebe8e4;
+    border-radius: 0.75rem;
+  }
+
+  .crm-employee-directory .crm-responsive-table tr:has(.crm-empty) {
+    grid-column: 1 / -1;
+    grid-template-rows: auto;
+  }
+
+  .crm-employee-directory .crm-table-person > span:last-child {
+    min-width: 0;
+  }
+
+  .crm-employee-directory .crm-table-person strong {
+    font-size: 0.9375rem;
+  }
+
+  .crm-employee-directory .crm-table-person small,
+  .crm-employee-directory .crm-contact-status {
+    font-size: 0.75rem;
+  }
+
+  .crm-employee-directory tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .crm-employee-directory tbody td:is(:first-child, [data-label="Email"]) {
+    grid-column: 1 / -1;
+  }
+
+  .crm-employee-directory tbody td:first-child:not(.crm-empty) {
+    grid-row: 1;
+    padding-inline-end: calc(44px + 0.5rem);
+  }
+
+  .crm-employee-directory td[data-label]::before {
+    display: block;
+    margin-bottom: 0.25rem;
+    color: #6e6760;
+    font-size: 0.75rem;
+    font-weight: 650;
+    content: attr(data-label);
+  }
+
+  .crm-employee-directory .crm-responsive-table tbody .crm-actions-cell {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    width: auto;
+  }
+
+  .crm-employee-directory .crm-employee-actions-trigger {
+    min-width: 44px;
+    min-height: 44px;
+    border: 1px solid #ebe8e4;
+  }
+
+  .crm-employee-directory .crm-employee-actions-menu svg {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .crm-employees-heading > div {
+    overflow-wrap: anywhere;
+  }
+
+  .crm-employees-heading > .crm-primary-button {
+    padding-inline: clamp(0.625rem, 3vw, 0.875rem);
   }
 }

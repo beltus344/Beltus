@@ -95,6 +95,7 @@ const joiningDateSchema = z.iso.date();
 const createEmployeeSchema = detailsSchema.extend({
   joiningDate: joiningDateSchema,
   address: detailsSchema.shape.address.default(''),
+  department: detailsSchema.shape.department.unwrap().min(1, 'Select or enter a department.'),
   offerLetter: offerLetterSchema.optional(),
 });
 const employeeIdLock = 'employee-id-allocation';

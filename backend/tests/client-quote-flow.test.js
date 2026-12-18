@@ -20,6 +20,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
   const { Quote } = await import('../src/models/quote.model.js');
+  const { Invoice } = await import('../src/models/invoice.model.js');
   const { Package } = await import('../src/models/package.model.js');
   const { closeQueues, getQueue, QUEUE_NAMES } = await import('../src/jobs/queues/registry.js');
   const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
@@ -206,16 +207,32 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.deepEqual(await processEmail(draftJob), { delivered: false });
     assert.deepEqual(await processEmail({ data: { ...draftJob.data, attempt: 2, idempotencyKey: 'draft-2' } }), { delivered: true });
 
-    await t.test('delete removes a quote from MongoDB and keeps quotes linked to invoices', async () => {
+    await t.test('only admins can delete an accepted quote and its invoice', async () => {
       const quotePath = `/quotes/${draft._id}`;
       await expect(quotePath, 'DELETE', employee, undefined, 404);
       await expect(quotePath, 'DELETE', admin);
       assert.equal(await Quote.exists({ _id: draft._id }), null);
 
-      const protectedQuote = primary[0].quote;
-      await expect(`/quotes/${protectedQuote._id}/status`, 'PATCH', admin, { status: 'Accepted' });
-      await expect(`/quotes/${protectedQuote._id}`, 'DELETE', admin, undefined, 409);
-      assert.ok(await Quote.exists({ _id: protectedQuote._id }));
+      const { client, quoteInput } = primary[1];
+      const { quote: billedQuote } = await expect('/quotes', 'POST', employee, {
+        ...quoteInput, sendToClient: false, creationKey: randomUUID(),
+      }, 201);
+      const billedPath = `/quotes/${billedQuote._id}`;
+      await expect(`${billedPath}/status`, 'PATCH', admin, { status: 'Accepted' });
+      assert.ok(await Invoice.exists({ quoteId: billedQuote._id }));
+      await expect(billedPath, 'DELETE', client, undefined, 403);
+      await expect(billedPath, 'DELETE', employee, undefined, 403);
+      await expect(`${billedPath}/status`, 'PATCH', admin, { status: 'Sent' });
+      await expect(billedPath, 'DELETE', employee, undefined, 403);
+      await Quote.updateOne({ _id: billedQuote._id }, { $set: { invoiceEmailSendingAt: new Date() } });
+      await expect(billedPath, 'DELETE', delegated, undefined, 409);
+      assert.ok(await Quote.exists({ _id: billedQuote._id }));
+      assert.ok(await Invoice.exists({ quoteId: billedQuote._id }));
+      await Quote.updateOne({ _id: billedQuote._id }, { $unset: { invoiceEmailSendingAt: 1 } });
+      await expect(billedPath, 'DELETE', delegated);
+      assert.equal(await Quote.exists({ _id: billedQuote._id }), null);
+      assert.equal(await Invoice.exists({ quoteId: billedQuote._id }), null);
+      await expect(`/quotes/portal/${billedQuote._id}/pdf`, 'GET', client, undefined, 404);
     });
 
     const { setName } = await mongoose.connection.db.admin().command({ hello: 1 });

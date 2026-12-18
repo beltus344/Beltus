@@ -59,6 +59,7 @@ function printQuote(quote) {
 
 export default function QuoteManagement({ role = 'admin', clients: adminClients = [], onClientCreated }) {
   const isEmployee = role === 'employee';
+  const isAdmin = role === 'admin';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
   const [quotes, setQuotes] = useState([]);
   const [packages, setPackages] = useState([]);
@@ -203,8 +204,11 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
       setNotice(`${quote.quoteNumber} status changed to ${status}.`);
     } catch (statusError) { setError(statusError.message || 'Could not update quote status.'); }
   };
+  const isBillingRecord = (quote) => Boolean(quote.invoiceNumber || quote.acceptedAt || quote.status === 'Accepted');
+  const canDeleteQuote = (quote) => isAdmin || (isEmployee && editableStatuses.includes(quote.status) && !isBillingRecord(quote));
   const deleteQuote = async (quote) => {
-    if (!window.confirm(`Delete quote ${quote.quoteNumber}? This cannot be undone.`)) return;
+    const linkedInvoice = isBillingRecord(quote) ? ' and any linked invoice' : '';
+    if (!canDeleteQuote(quote) || !window.confirm(`Permanently delete quote ${quote.quoteNumber}${linkedInvoice}?`)) return;
     try { await apiRequest(`/quotes/${quote._id}`, { method: 'DELETE' }); setQuotes((current) => current.filter((item) => item._id !== quote._id)); setNotice(`${quote.quoteNumber} was deleted.`); }
     catch (deleteError) { setError(deleteError.message || 'Could not delete this quote.'); }
   };
@@ -218,7 +222,15 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
   };
   const applyBulkAction = async () => {
     if (!selectedIds.length || !bulkAction) return;
-    if (bulkAction === 'delete' && !window.confirm(`Delete ${selectedIds.length} selected quote(s)? This cannot be undone.`)) return;
+    if (bulkAction === 'delete') {
+      const selected = quotes.filter(({ _id }) => selectedIds.includes(_id));
+      if (selected.some((quote) => !canDeleteQuote(quote))) {
+        setError('Your selection includes quotes you cannot delete. Deselect them and try again.');
+        return;
+      }
+      const linkedInvoices = selected.some(isBillingRecord) ? ' and any linked invoices' : '';
+      if (!window.confirm(`Permanently delete ${selectedIds.length} selected quote(s)${linkedInvoices}?`)) return;
+    }
     setError(''); setNotice('');
     const actionResults = await Promise.allSettled(selectedIds.map((id) => bulkAction === 'delete'
       ? apiRequest(`/quotes/${id}`, { method: 'DELETE' })
@@ -244,22 +256,45 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
   const countFor = (status) => status === 'All' ? quotes.length : quotes.filter((quote) => quote.status === status).length;
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>Create, send, and track client quotations from one place.</p></div><div className="crm-package-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={16} /> Create quote</button></div></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>Create, send, and track client quotations from one place.</p></div><div className="crm-package-heading-actions crm-quotes-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={16} /> Create quote</button></div></div>
     {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
     {error && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
     <section className="crm-panel crm-full-panel crm-quotes-panel">
-      <div className="crm-quote-status-filters">{['All', ...(isEmployee ? ['Draft', 'Sent'] : statuses)].map((status) => <button key={status} type="button" className={statusFilter === status ? 'active' : ''} onClick={() => setStatusFilter(status)}>{status} <span>{countFor(status)}</span></button>)}</div>
-            <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2><p>{loading ? 'Loading quotes…' : 'Quotes are stored in MongoDB and update automatically when a client responds.'}</p></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search quotes…" aria-label="Search quotes" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
-      <div className="crm-quote-list-controls"><label>Bulk actions<select value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}><option value="">Choose action</option>{editableStatuses.map((status) => <option key={status} value={status}>Set {status}</option>)}<option value="delete">Delete selected</option></select></label><button className="crm-secondary-button" type="button" disabled={!selectedIds.length || !bulkAction} onClick={() => void applyBulkAction()}>Apply{selectedIds.length ? ` (${selectedIds.length})` : ''}</button><label>Date created<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}><option value="all">All dates</option><option value="30days">Last 30 days</option><option value="month">This month</option><option value="year">This year</option></select></label></div>
-      {loading ? <div className="crm-quote-empty">Loading quotes…</div> : <div className="crm-table-wrap crm-quote-table-wrap" role="region" tabIndex={0} aria-label="Quotes and invoices table"><table className="crm-table crm-quote-table"><thead><tr><th><input type="checkbox" aria-label="Select visible quotes" checked={filteredQuotes.length > 0 && filteredQuotes.every((quote) => selectedIds.includes(quote._id))} onChange={(event) => selectVisible(event.target.checked)} /></th><th>QUOTE / INVOICE</th><th>CLIENT</th><th>CREATED / SENT BY</th><th>STATUS</th><th>CREATED / VALID</th><th className="crm-table-amount">TOTAL</th><th>ACTIONS</th></tr></thead><tbody>{filteredQuotes.length ? filteredQuotes.map((quote) => <tr key={quote._id}>
-        <td><input type="checkbox" checked={selectedIds.includes(quote._id)} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></td>
-        <td><strong className="crm-quote-number">{quote.status === 'Accepted' ? quote.invoiceNumber || quote.quoteNumber : quote.quoteNumber}</strong><small>{quote.status === 'Accepted' ? `Invoice · ${quote.title}` : quote.title}</small></td>
-        <td><strong>{quote.clientCompany || quote.clientName}</strong><small>{[quote.clientCode, quote.clientEmail].filter(Boolean).join(' · ')}</small>{quote.quoteDelivery && <small>Email: {quote.quoteDelivery.status}</small>}</td>
-        <td><strong>{senderName(quote)}</strong><small>{senderEmail(quote)}</small></td>
-        <td><label className={`crm-quote-status status-${quote.status.toLowerCase()}`}>{isEmployee && !editableStatuses.includes(quote.status) ? <span>{quote.status}</span> : <select value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select>}</label></td>
-        <td><time dateTime={quote.createdDate}>{dateLabel(quote.createdDate)}</time><small>Valid until <time dateTime={quote.validUntil}>{dateLabel(quote.validUntil)}</time></small></td><td className="crm-table-amount"><strong>{money(quote.total)}</strong></td>
-        <td><div className="crm-quote-actions"><button type="button" onClick={() => setViewingQuote(quote)} title="View quote" aria-label={`View ${quote.quoteNumber}`}><Eye size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <button type="button" onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}<button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.quoteNumber}`}><Printer size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <><button type="button" onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email ${quote.quoteNumber}`}><Mail size={15} /></button><button className="delete" type="button" onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button></>}</div></td>
-      </tr>) : <tr><td colSpan="8" className="crm-empty">{quotes.length ? 'No quotes match these filters.' : 'No quotes yet. Create a quote to start a client proposal.'}</td></tr>}</tbody></table></div>}
+      <div className="crm-quote-status-filters">{['All', ...(isEmployee ? ['Draft', 'Sent'] : statuses)].map((status) => <button key={status} type="button" className={statusFilter === status ? 'active' : ''} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status} <span>{countFor(status)}</span></button>)}</div>
+            <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search quotes…" aria-label="Search quotes" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
+      <div className="crm-quote-list-controls">
+        <div className="crm-quote-bulk-controls">
+          <label>Bulk actions<select value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}>
+            <option value="">Choose action</option>
+            {editableStatuses.map((status) => <option key={status} value={status}>Set {status}</option>)}
+            <option value="delete">Delete selected</option>
+          </select></label>
+          <button className="crm-secondary-button" type="button" disabled={!selectedIds.length || !bulkAction} onClick={() => void applyBulkAction()}>
+            Apply{selectedIds.length ? ` (${selectedIds.length})` : ''}
+          </button>
+        </div>
+        <label>Date created<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}>
+          <option value="all">All dates</option><option value="30days">Last 30 days</option><option value="month">This month</option><option value="year">This year</option>
+        </select></label>
+      </div>
+      {loading ? <div className="crm-quote-empty">Loading quotes…</div> : <div className="crm-table-wrap crm-quote-table-wrap">
+        <table className="crm-table crm-quote-table" role="table" aria-label="Quotes and invoices">
+          <thead role="rowgroup"><tr role="row">
+            <th role="columnheader" scope="col"><label className="crm-quote-selection">
+              <input type="checkbox" checked={filteredQuotes.length > 0 && filteredQuotes.every((quote) => selectedIds.includes(quote._id))} onChange={(event) => selectVisible(event.target.checked)} />
+              <span>Select visible quotes</span>
+            </label></th>
+            <th role="columnheader" scope="col">QUOTE / INVOICE</th><th role="columnheader" scope="col">CLIENT</th><th role="columnheader" scope="col">CREATED / SENT BY</th><th role="columnheader" scope="col">STATUS</th><th role="columnheader" scope="col">CREATED / VALID</th><th role="columnheader" scope="col" className="crm-table-amount">TOTAL</th><th role="columnheader" scope="col">ACTIONS</th>
+          </tr></thead>
+          <tbody role="rowgroup">{filteredQuotes.length ? filteredQuotes.map((quote) => <tr key={quote._id} role="row" className="crm-quote-record">
+        <td role="cell" className="crm-quote-record-selection"><label className="crm-quote-selection"><input type="checkbox" checked={selectedIds.includes(quote._id)} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></label></td>
+        <td role="cell" className="crm-quote-record-title"><strong className="crm-quote-number">{quote.status === 'Accepted' ? quote.invoiceNumber || quote.quoteNumber : quote.quoteNumber}</strong><small>{quote.status === 'Accepted' ? `Invoice · ${quote.title}` : quote.title}</small></td>
+        <td role="cell" data-label="Client"><strong>{quote.clientCompany || quote.clientName}</strong><small>{[quote.clientCode, quote.clientEmail].filter(Boolean).join(' · ')}</small>{quote.quoteDelivery && <small>Email: {quote.quoteDelivery.status}</small>}</td>
+        <td role="cell" data-label="Created / sent by"><strong>{senderName(quote)}</strong><small>{senderEmail(quote)}</small></td>
+        <td role="cell" data-label="Status"><label className={`crm-quote-status status-${quote.status.toLowerCase()}`}>{isEmployee && !editableStatuses.includes(quote.status) ? <span>{quote.status}</span> : <select value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select>}</label></td>
+        <td role="cell" data-label="Created / valid"><time dateTime={quote.createdDate}>{dateLabel(quote.createdDate)}</time><small>Valid until <time dateTime={quote.validUntil}>{dateLabel(quote.validUntil)}</time></small></td><td role="cell" data-label="Total" className="crm-table-amount"><strong>{money(quote.total)}</strong></td>
+        <td role="cell" className="crm-quote-record-actions"><div className="crm-quote-actions"><button type="button" onClick={() => setViewingQuote(quote)} title="View quote" aria-label={`View ${quote.quoteNumber}`}><Eye size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <button type="button" onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}<button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.quoteNumber}`}><Printer size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <><button type="button" onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email ${quote.quoteNumber}`}><Mail size={15} /></button></>}{canDeleteQuote(quote) && <button className="delete" type="button" onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}</div></td>
+      </tr>) : <tr role="row"><td role="cell" colSpan="8" className="crm-empty">{quotes.length ? 'No quotes match these filters.' : 'No quotes yet. Create a quote to start a client proposal.'}</td></tr>}</tbody></table></div>}
     </section>
 
     {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-quote-modal" role="dialog" aria-modal={!showClientForm} aria-labelledby="quote-form-title">

@@ -143,48 +143,51 @@ async function validateEmployeePackageDefaults(request, input, currentQuote = nu
 }
 
 async function ensureInvoiceForQuote(quote) {
-  let invoice = await Invoice.findOne({ quoteId: quote._id });
-  if (!invoice) {
-    const counter = await Counter.findOneAndUpdate({ _id: 'invoice' }, { $inc: { value: 1 } }, { upsert: true, new: true });
-    const invoiceNumber = `INV-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
-    try {
-      invoice = await Invoice.create({
+  if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'This quote is no longer available.');
+  // Write the invoice and its quote together so deletion cannot leave an orphan invoice.
+  const invoice = await Quote.db.transaction(async (session) => {
+    const current = await Quote.findById(quote._id).session(session);
+    if (!current) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'This quote is no longer available.');
+    let invoice = await Invoice.findOne({ quoteId: current._id }).session(session);
+    if (!invoice) {
+      if (current.status !== 'Accepted') throw new HttpError(409, 'QUOTE_UPDATED', 'Refresh the quote before generating an invoice.');
+      const counter = await Counter.findOneAndUpdate({ _id: 'invoice' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after', session });
+      const invoiceNumber = `INV-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
+      [invoice] = await Invoice.create([{
         invoiceNumber,
-        quoteId: quote._id,
-        quoteNumber: quote.quoteNumber,
-        title: quote.title,
-        description: quote.description,
-        clientId: quote.clientId,
-        clientName: quote.clientName,
-        clientCompany: quote.clientCompany,
-        clientEmail: quote.clientEmail,
-        items: quote.items.map((item) => item.toObject ? item.toObject() : item),
-        currency: quote.currency,
-        taxRate: quote.taxRate,
-        pricesIncludeTax: quote.pricesIncludeTax,
-        discountType: quote.discountType,
-        discountValue: quote.discountValue,
-        subtotal: quote.subtotal,
-        taxTotal: quote.taxTotal,
-        discountTotal: quote.discountTotal,
-        total: quote.total,
-        issuedAt: quote.acceptedAt || new Date(),
-        acceptedAt: quote.acceptedAt || new Date(),
-        terms: quote.terms,
-        sentByName: quote.sentByName,
-        sentByEmail: quote.sentByEmail,
-        sentByRole: quote.sentByRole,
-      });
-    } catch (error) {
-      if (error?.code !== 11000) throw error;
-      invoice = await Invoice.findOne({ quoteId: quote._id });
-      if (!invoice) throw error;
+        quoteId: current._id,
+        quoteNumber: current.quoteNumber,
+        title: current.title,
+        description: current.description,
+        clientId: current.clientId,
+        clientName: current.clientName,
+        clientCompany: current.clientCompany,
+        clientEmail: current.clientEmail,
+        items: current.items.map((item) => item.toObject ? item.toObject() : item),
+        currency: current.currency,
+        taxRate: current.taxRate,
+        pricesIncludeTax: current.pricesIncludeTax,
+        discountType: current.discountType,
+        discountValue: current.discountValue,
+        subtotal: current.subtotal,
+        taxTotal: current.taxTotal,
+        discountTotal: current.discountTotal,
+        total: current.total,
+        issuedAt: current.acceptedAt || new Date(),
+        acceptedAt: current.acceptedAt || new Date(),
+        terms: current.terms,
+        sentByName: current.sentByName,
+        sentByEmail: current.sentByEmail,
+        sentByRole: current.sentByRole,
+      }], { session });
     }
-  }
-  if (quote.invoiceNumber !== invoice.invoiceNumber) {
-    quote.invoiceNumber = invoice.invoiceNumber;
-    await quote.save();
-  }
+    if (current.invoiceNumber !== invoice.invoiceNumber) {
+      current.invoiceNumber = invoice.invoiceNumber;
+      await current.save({ session });
+    }
+    return invoice;
+  });
+  quote.invoiceNumber = invoice.invoiceNumber;
   return invoice;
 }
 
@@ -458,15 +461,25 @@ router.patch('/:id/status', async (request, response) => {
 
 router.delete('/:id', async (request, response) => {
   const id = idSchema.parse(request.params.id);
-  const quote = await findAccessibleQuote(request, id);
-  assertEmployeeQuoteEditable(request, quote);
-  if (quote.status === 'Accepted' || await Invoice.exists({ quoteId: id })) {
-    throw new HttpError(409, 'QUOTE_HAS_INVOICE', 'This quote is linked to an invoice or an acceptance. Keep it as part of the billing record.');
-  }
-  const removed = await Quote.deleteOne({
-    ...quoteOwnerQuery(request, id), status: quote.status, updatedAt: quote.updatedAt, 'quoteDelivery.status': { $ne: 'Sending' },
+  const filter = quoteOwnerQuery(request, id);
+  await Quote.db.transaction(async (session) => {
+    const quote = await Quote.findOne(filter).session(session);
+    if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found or is not assigned to your account.');
+    const invoice = await Invoice.exists({ quoteId: id }).session(session);
+    const isBillingRecord = Boolean(invoice || quote.invoiceNumber || quote.acceptedAt || quote.status === 'Accepted');
+    if (isBillingRecord && request.quoteRole !== 'admin') {
+      throw new HttpError(403, 'QUOTE_BILLING_ADMIN_ONLY', 'Only Admin can delete a billing record.');
+    }
+    assertEmployeeQuoteEditable(request, quote);
+    const invoiceEmailCutoff = new Date(Date.now() - 120_000);
+    const removed = await Quote.deleteOne({
+      ...filter, status: quote.status, updatedAt: quote.updatedAt,
+      'quoteDelivery.status': { $ne: 'Sending' },
+      $or: [{ invoiceEmailSendingAt: null }, { invoiceEmailSendingAt: { $lt: invoiceEmailCutoff } }],
+    }, { session });
+    if (!removed.deletedCount) throw new HttpError(409, 'QUOTE_UPDATED', 'Wait for delivery to finish, then refresh this quote.');
+    if (invoice) await Invoice.deleteOne({ _id: invoice._id }, { session });
   });
-  if (!removed.deletedCount) throw new HttpError(409, 'QUOTE_UPDATED', 'Wait for delivery to finish, then refresh this quote.');
   response.json({ ok: true, data: { deleted: true } });
 });
 
