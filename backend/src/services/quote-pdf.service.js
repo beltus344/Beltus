@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const logoPath = fileURLToPath(new URL('../../../public/logo.png', import.meta.url));
+const clientPayslipPath = fileURLToPath(new URL('../../../public/client_payslip.png', import.meta.url));
 const money = (amount) => `INR ${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(amount) || 0)}`;
 const dateLabel = (value) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
 
@@ -25,6 +26,8 @@ export function generateQuotePdf(quote) {
     doc.on('error', reject);
 
     try {
+      const drawTemplate = () => { if (existsSync(clientPayslipPath)) doc.image(clientPayslipPath, 0, 0, { width: doc.page.width, height: doc.page.height }); };
+      drawTemplate();
       const left = 48;
       const right = doc.page.width - 48;
       const contentWidth = right - left;
@@ -74,10 +77,11 @@ export function generateQuotePdf(quote) {
         doc.text('AMOUNT', columns.amount, y + 8, { width: 53, align: 'right' });
         y += 25;
       };
-      const newPage = () => { doc.addPage(); y = 48; drawTableHeader(); };
+      const newPage = () => { doc.addPage(); drawTemplate(); y = 48; drawTableHeader(); };
       drawTableHeader();
       for (const item of quote.items) {
-        const itemText = `${item.packageName ? `${item.packageName}\n` : ''}${item.title}${item.description ? `\n${item.description}` : ''}`;
+        const packageDetails = [item.packageNote && `Note: ${item.packageNote}`, item.packageDelivery && `Delivery time: ${item.packageDelivery}`, item.packageSupport && `Include Support: ${item.packageSupport}`, item.packageMinimumDuration && `Minimum Duration: ${item.packageMinimumDuration}`].filter(Boolean).join('\n');
+        const itemText = `${item.packageName ? `${item.packageName}\n` : ''}${item.title}${item.description ? `\n${item.description}` : ''}${packageDetails ? `\n${packageDetails}` : ''}`;
         const textHeight = doc.font('Helvetica').fontSize(8).heightOfString(itemText, { width: 270, lineGap: 2 });
         const rowHeight = Math.max(33, textHeight + 17);
         if (y + rowHeight > doc.page.height - 145) newPage();
@@ -105,7 +109,7 @@ export function generateQuotePdf(quote) {
       totalLine('TOTAL DUE', money(quote.total), true);
 
       if (quote.terms) {
-        if (y + 70 > doc.page.height - 40) { doc.addPage(); y = 48; }
+        if (y + 70 > doc.page.height - 40) { doc.addPage(); drawTemplate(); y = 48; }
         y += 10;
         doc.fillColor('#383430').font('Helvetica-Bold').fontSize(9).text(isInvoice ? 'Payment terms & conditions' : 'Payment terms & conditions', left, y);
         y += 15;

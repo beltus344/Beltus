@@ -21,6 +21,10 @@ const itemSchema = z.object({
   description: z.string().trim().max(1000).default(''),
   packageId: idSchema.nullable().optional().default(null),
   packageName: z.string().trim().max(120).optional().default(''),
+  packageNote: z.string().trim().max(500).optional().default(''),
+  packageDelivery: z.string().trim().max(80).optional().default(''),
+  packageSupport: z.string().trim().max(100).optional().default(''),
+  packageMinimumDuration: z.string().trim().max(80).optional().default(''),
   quantity: z.coerce.number().min(0.01).max(1000000),
   adjustmentPercent: z.coerce.number().min(-100).max(1000).default(0),
   rate: z.coerce.number().min(0).max(1000000000),
@@ -88,8 +92,7 @@ async function senderDetails(request) {
 function calculateTotals(input) {
   const items = input.items.map((item) => {
     const grossAmount = Math.max(0, item.quantity * item.rate * (1 + item.adjustmentPercent / 100));
-    const amount = input.pricesIncludeTax && item.taxable && input.taxRate > 0
-      ? grossAmount / (1 + input.taxRate / 100) : grossAmount;
+    const amount = grossAmount;
     return { ...item, amount: Math.round(amount * 100) / 100 };
   });
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
@@ -98,7 +101,8 @@ function calculateTotals(input) {
     ? subtotal * Math.min(input.discountValue, 100) / 100
     : input.discountType === 'fixed' ? input.discountValue : 0);
   const taxableDiscount = subtotal ? discountTotal * taxableSubtotal / subtotal : 0;
-  const taxTotal = taxableSubtotal ? (taxableSubtotal - taxableDiscount) * input.taxRate / 100 : 0;
+  const taxTotal = input.pricesIncludeTax && taxableSubtotal
+    ? (taxableSubtotal - taxableDiscount) * input.taxRate / 100 : 0;
   return {
     items,
     subtotal: Math.round(subtotal * 100) / 100,

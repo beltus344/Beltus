@@ -54,10 +54,16 @@ async function findActiveAccount(id, roleName) {
 async function quoteMessage(quote, client) {
   const pdf = await generateQuotePdf(quote);
   const link = escape(new URL('/login', env.FRONTEND_ORIGIN).href);
+  const packageRows = quote.items.flatMap((item) => [
+    item.packageNote && ['Package note', item.packageNote],
+    item.packageDelivery && ['Delivery time', item.packageDelivery],
+    item.packageSupport && ['Include Support', item.packageSupport],
+    item.packageMinimumDuration && ['Minimum Duration', item.packageMinimumDuration],
+  ].filter(Boolean).map(([label, value]) => `<br><strong>${label}:</strong> ${escape(value)}`)).join('');
   return {
     to: client.email, subject: `Quote ${quote.quoteNumber}: ${quote.title}`,
     html: brandedEmail(`<p>Dear ${escape(quote.clientName)},</p><p>Your Beltus quote is attached as a PDF. You can also view it in the <a href="${link}">Client Portal</a>.</p>
-      <p><strong>Client ID</strong> ${escape(client.employeeId)}<br><strong>Quote</strong> ${escape(quote.title)}<br><strong>Reference</strong> ${escape(quote.quoteNumber)}<br><strong>Quote date</strong> ${dateLabel.format(quote.createdDate)}<br><strong>Valid until</strong> ${dateLabel.format(quote.validUntil)}</p>`),
+      <p><strong>Client ID</strong> ${escape(client.employeeId)}<br><strong>Quote</strong> ${escape(quote.title)}<br><strong>Reference</strong> ${escape(quote.quoteNumber)}<br><strong>Quote date</strong> ${dateLabel.format(quote.createdDate)}<br><strong>Valid until</strong> ${dateLabel.format(quote.validUntil)}${packageRows}</p>`),
     attachments: [{ filename: `Beltus-${quote.quoteNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
   };
 }

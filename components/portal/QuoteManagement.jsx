@@ -28,12 +28,14 @@ function totalsFor(form) {
     const rate = Number(item.rate || 0);
     const qty = Number(item.quantity || 0);
     const amount = Math.max(0, qty * rate * (1 + Number(item.adjustmentPercent || 0) / 100));
-    return { ...item, amount: form.pricesIncludeTax && item.taxable && Number(form.taxRate) > 0 ? amount / (1 + Number(form.taxRate) / 100) : amount };
+    return { ...item, amount };
   });
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
+  const rate = Number(form.taxRate) || 0;
   const taxable = items.filter((item) => item.taxable).reduce((sum, item) => sum + item.amount, 0);
   const discount = Math.min(subtotal, form.discountType === 'percent' ? subtotal * Math.min(Number(form.discountValue) || 0, 100) / 100 : form.discountType === 'fixed' ? Number(form.discountValue) || 0 : 0);
-  const tax = taxable ? (taxable - (subtotal ? discount * taxable / subtotal : 0)) * (Number(form.taxRate) || 0) / 100 : 0;
+  const taxableDiscount = subtotal ? discount * taxable / subtotal : 0;
+  const tax = form.pricesIncludeTax && taxable ? (taxable - taxableDiscount) * rate / 100 : 0;
   return { items, subtotal, discount, tax, total: subtotal - discount + tax };
 }
 
@@ -163,7 +165,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
       return;
     }
     const rate = Number(String(plan.price).replace(/[^\d.]/g, '')) || 0;
-    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, title: plan.name, description: (plan.features || []).join(', '), rate: String(rate) } : item) }));
+    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join(', '), rate: String(rate) } : item) }));
   };
 
   const openCreate = () => { creationKey.current = null; setCreatedClient(null); setError(''); setEditingQuote(null); setForm(defaultForm()); setShowForm(true); };
@@ -319,7 +321,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
         {form.items.map((item, index) => <div className="crm-quote-item crm-form-wide" key={index}><div className="crm-quote-item-title"><strong>Item {index + 1}</strong><button type="button" onClick={() => removeItem(index)} disabled={form.items.length === 1} aria-label={`Remove item ${index + 1}`}><X size={15} /></button></div>
           {packages.length > 0 && <label className="crm-form-wide">{isEmployee ? 'Choose an Admin package' : 'Start from a package'}<select value={item.packageId || ''} onChange={(event) => choosePackage(index, event.target.value)}><option value="">Choose a package (optional)</option>{packages.map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.price}</option>)}</select></label>}
           <div className="crm-quote-item-grid"><label>Item title<input required value={item.title} onChange={(event) => updateItem(index, 'title', event.target.value)} placeholder="Service or deliverable" /></label><label>Qty<input type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></label><label>Adjust (%)<input type="number" min="-100" max="1000" step="0.01" value={item.adjustmentPercent} onChange={(event) => updateItem(index, 'adjustmentPercent', event.target.value)} /></label><label>Rate (₹)<input type="number" min="0" step="0.01" required value={item.rate} onChange={(event) => updateItem(index, 'rate', event.target.value)} /></label><strong className="crm-quote-line-total">{money(totalsFor(form).items[index]?.amount || 0)}</strong></div>
-          <label className="crm-form-wide">Description <span>(optional)</span><textarea rows="2" maxLength="1000" value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" /></label><label className="crm-quote-taxable"><input type="checkbox" checked={item.taxable} onChange={(event) => updateItem(index, 'taxable', event.target.checked)} /> Taxable</label>
+          <label className="crm-form-wide">Description <span>(optional)</span><textarea rows="2" maxLength="1000" value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" /></label>
         </div>)}
         <div className="crm-quote-tax-grid crm-form-wide"><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={setField} readOnly={isEmployee} /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust this for this quote."}</small></label><label>Discount<select name="discountType" value={form.discountType} onChange={setField}><option value="none">No discount</option><option value="percent">Percentage (%)</option><option value="fixed">Fixed amount (₹)</option></select></label><label>Discount value<input name="discountValue" type="number" min="0" step="0.01" value={form.discountValue} onChange={setField} disabled={form.discountType === 'none'} /></label><label className="crm-quote-check"><input name="pricesIncludeTax" type="checkbox" checked={form.pricesIncludeTax} onChange={setField} /> Prices include tax</label></div>
         <div className="crm-quote-totals crm-form-wide"><div><span>Subtotal</span><strong>{money(totals.subtotal)}</strong></div><div><span>Discount</span><strong>− {money(totals.discount)}</strong></div><div><span>Tax</span><strong>{money(totals.tax)}</strong></div><div className="grand-total"><span>Total due</span><strong>{money(totals.total)}</strong></div></div>
