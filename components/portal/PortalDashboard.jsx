@@ -986,7 +986,7 @@ function ProfileAvatar({ settings, fallback, large = false }) {
     : <span className={`crm-avatar crm-avatar-orange ${large ? 'large' : ''}`}>{letter}</span>;
 }
 
-function EmployeeAddressFields({ employee }) {
+function EmployeeAddressFields({ employee, onAddressChange }) {
   const [currentAddress, setCurrentAddress] = useState(employee?.address || '');
   const [permanentAddress, setPermanentAddress] = useState(employee?.permanentAddress || '');
   const [sameAddress, setSameAddress] = useState(false);
@@ -995,7 +995,11 @@ function EmployeeAddressFields({ employee }) {
     <div className="crm-form-wide crm-form-grid">
       <label className="!text-[11px] !text-[#36435a]">Current address
         <textarea name="address" rows={2} maxLength={500} value={currentAddress}
-          onChange={(event) => setCurrentAddress(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            setCurrentAddress(value);
+            onAddressChange(value.trim() || sameAddress ? value : permanentAddress);
+          }}
           placeholder="Street, city, state, PIN code" />
       </label>
       <div className="grid gap-1.5">
@@ -1006,6 +1010,7 @@ function EmployeeAddressFields({ employee }) {
               onChange={(event) => {
                 const checked = event.target.checked;
                 if (!checked) setPermanentAddress(currentAddress);
+                if (checked && !currentAddress.trim()) onAddressChange('');
                 setSameAddress(checked);
               }} />
             Same as current address
@@ -1013,7 +1018,10 @@ function EmployeeAddressFields({ employee }) {
         </div>
         <textarea id="employee-permanent-address" name="permanentAddress" rows={2} maxLength={500}
           readOnly={sameAddress} value={sameAddress ? currentAddress : permanentAddress}
-          onChange={(event) => setPermanentAddress(event.target.value)}
+          onChange={(event) => {
+            setPermanentAddress(event.target.value);
+            if (!currentAddress.trim()) onAddressChange(event.target.value);
+          }}
           placeholder="Street, city, state, PIN code" />
       </div>
     </div>
@@ -1041,14 +1049,24 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
   const nextId = idPreview?.joiningDate === joiningDate ? idPreview.employeeId : '';
   const joiningDateField = <label className={employee ? 'crm-form-wide' : undefined}>
     Joining date
-    <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => setJoiningDate(event.target.value)} />
+    <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => {
+      setJoiningDate(event.target.value);
+      updateOfferField('joiningDate', event.target.value);
+    }} />
   </label>;
   const initialDepartment = employee?.department?.trim() || '';
   const initialDesignation = employee?.designation || '';
   const [selectedDepartment, setSelectedDepartment] = useState(initialDepartment ? `department:${initialDepartment}` : '');
   const [customDepartment, setCustomDepartment] = useState('');
-  const [offerEmployment, setOfferEmployment] = useState({ department: initialDepartment, designation: initialDesignation });
-  const updateOfferEmployment = (name, value) => setOfferEmployment((current) => ({ ...current, [name]: value }));
+  const [offerFields, setOfferFields] = useState({ monthlySalary: '0', annualCtc: '0' });
+  function updateOfferField(name, value) {
+    if (employee) return;
+    setOfferFields((current) => {
+      if (name !== 'monthlySalary') return { ...current, [name]: value };
+      const monthlyPaise = Math.round(Number(value) * 100);
+      return { ...current, monthlySalary: value, annualCtc: value === '' ? '' : String(monthlyPaise * 12 / 100) };
+    });
+  }
   const departmentOptions = new Map();
   for (const department of [...employeeDepartments, ...savedDepartments]) {
     const name = department?.trim();
@@ -1128,12 +1146,13 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
         {submitError && <div className="crm-employee-notice" role="alert">{submitError}</div>}
         <div className="crm-form-section-label">PERSONAL DETAILS</div>
         <div className="crm-form-grid">
-          <label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records" /></label>
+          <label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records"
+            onChange={(event) => updateOfferField('fullName', event.target.value)} /></label>
           <label>Work email<input name="email" required type="email" defaultValue={employee?.email || ''} placeholder="name@company.in" /></label>
           <label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label>
           <EmployeeBirthDateField savedDate={employee?.dob} />
           <label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
-          <EmployeeAddressFields employee={employee} />
+          <EmployeeAddressFields employee={employee} onAddressChange={(value) => updateOfferField('address', value)} />
         </div>
         <div className="crm-form-section-label">EMPLOYMENT DETAILS</div>
         <div className="crm-form-grid">
@@ -1155,7 +1174,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
             {employee ? 'Department (optional)' : 'Department'}
             <select required={!employee} value={selectedDepartment} onChange={(event) => {
               setSelectedDepartment(event.target.value);
-              updateOfferEmployment('department', departmentValue(event.target.value));
+              updateOfferField('department', departmentValue(event.target.value));
             }}>
               <option value="" disabled={!employee}>{employee ? 'No department' : 'Select department'}</option>
               {Array.from(departmentOptions.values(), (department) => (
@@ -1168,7 +1187,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
           <label>
             Designation
             <select name="designation" required defaultValue={initialDesignation}
-              onChange={(event) => updateOfferEmployment('designation', event.target.value)}>
+              onChange={(event) => updateOfferField('designation', event.target.value)}>
               <option value="">Select designation</option>
               {employeeDesignations.map((designation) => <option key={designation}>{designation}</option>)}
               {initialDesignation && !employeeDesignations.includes(initialDesignation) && (
@@ -1181,7 +1200,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
               <input value={customDepartment} maxLength={100} required pattern=".*\S.*" placeholder="Enter a department name"
                 onChange={(event) => {
                   setCustomDepartment(event.target.value);
-                  updateOfferEmployment('department', event.target.value);
+                  updateOfferField('department', event.target.value);
                 }} />
             </label>
           )}
@@ -1210,7 +1229,18 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
           <p className="crm-private-note">Saving this change removes the previous job details and any saved salary slips.</p>
         )}
         <div className="crm-form-section-label">SALARY & PAY COMPONENTS</div>
-        <div className="crm-form-grid crm-pay-grid"><label>Monthly basic salary (₹) *<span className="crm-pay-input"><span>₹</span><input name="basicSalary" type="number" min="0" step="0.01" defaultValue={employee?.basicSalary ?? employee?.salary ?? 0} required /></span></label><label>Provident fund (PF) rate (%)<span className="crm-pay-input"><span>%</span><input name="pfRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.pfRate ?? 12} /></span></label><label>ESI rate (%)<span className="crm-pay-input"><span>%</span><input name="esiRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.esiRate ?? 0.75} /></span></label></div>
+        <div className="crm-form-grid crm-pay-grid">
+          <label>Monthly basic salary (₹) *<span className="crm-pay-input"><span>₹</span>
+            <input name="basicSalary" type="number" min="0" step="0.01" defaultValue={employee?.basicSalary ?? employee?.salary ?? 0}
+              onChange={(event) => updateOfferField('monthlySalary', event.target.value)} required />
+          </span></label>
+          <label>Provident fund (PF) rate (%)<span className="crm-pay-input"><span>%</span>
+            <input name="pfRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.pfRate ?? 0} />
+          </span></label>
+          <label>ESI rate (%)<span className="crm-pay-input"><span>%</span>
+            <input name="esiRate" type="number" min="0" max="100" step="0.01" defaultValue={employee?.esiRate ?? 0} />
+          </span></label>
+        </div>
         <div className="crm-pay-components-grid">{renderComponents('Monthly allowances (HRA, DA, etc.)', allowances, setAllowances, 'allowanceLabel', 'allowance')}{renderComponents('Fixed monthly deductions', deductions, setDeductions, 'deductionLabel', 'deduction')}</div>
         {sectionHeading(Users, 'RELIGION & CATEGORY')}
         <div className="crm-form-grid crm-form-grid-four"><label>Nationality<select name="nationality" defaultValue={employee?.nationality || 'INDIAN'}><option>INDIAN</option><option>Other</option></select></label><label>Religion<select name="religion" defaultValue={employee?.religion || ''}><option value="">Select</option><option>Hindu</option><option>Muslim</option><option>Christian</option><option>Sikh</option><option>Buddhist</option><option>Jain</option><option>Other</option><option>Prefer not to say</option></select></label><label>Category<select name="category" defaultValue={employee?.category || ''}><option value="">Select</option><option>General</option><option>OBC</option><option>SC</option><option>ST</option><option>EWS</option><option>Other</option><option>Prefer not to say</option></select></label><label>Marital status<select name="maritalStatus" defaultValue={employee?.maritalStatus || ''}><option value="">Select</option><option>Single</option><option>Married</option><option>Divorced</option><option>Widowed</option><option>Other</option><option>Prefer not to say</option></select></label></div>
@@ -1237,8 +1267,8 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
         </label></div> : <p className="crm-field-help">A password will be generated automatically and emailed to the employee’s registered work address along with their employee ID.</p>}
         {!employee && <>
           <div className="crm-form-section-label">OFFER LETTER</div>
-          <p className="crm-field-help">Enter the terms to print on the signed offer letter. Creating the account publishes the PDF to the employee portal and queues the email.</p>
-          <OfferLetterFields employment={offerEmployment} onEmploymentChange={updateOfferEmployment} />
+          <p className="crm-field-help">Review the employee details, then choose the issue date and probation period. Annual CTC is 12 × monthly salary. Creating the account publishes the PDF to the employee portal and queues the email.</p>
+          <OfferLetterFields values={offerFields} onFieldChange={updateOfferField} />
         </>}
         <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={onClose} disabled={submitting}>Cancel</button><button className="crm-primary-button" type="submit" disabled={submitting}><UserRoundPlus size={15} /> {submitting ? 'Saving…' : employee ? 'Save details' : 'Create employee'}</button></div>
       </form>

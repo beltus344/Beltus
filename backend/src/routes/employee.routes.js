@@ -66,8 +66,8 @@ const detailsSchema = z.object({
   emergencyName: z.string().max(160).optional().default(''),
   emergencyPhone: z.string().max(40).optional().default(''),
   basicSalary: z.coerce.number().min(0).max(100000000).default(0),
-  pfRate: z.coerce.number().min(0).max(100).default(12),
-  esiRate: z.coerce.number().min(0).max(100).default(0.75),
+  pfRate: z.coerce.number().min(0).max(100),
+  esiRate: z.coerce.number().min(0).max(100),
   allowances: z.array(z.object({ label: z.string().max(100), amount: z.coerce.number().min(0) })).max(30).default([]),
   deductions: z.array(z.object({ label: z.string().max(100), amount: z.coerce.number().min(0) })).max(30).default([]),
   nationality: z.string().max(60).optional().default('INDIAN'),
@@ -94,6 +94,8 @@ const detailsSchema = z.object({
 });
 const joiningDateSchema = z.iso.date();
 const createEmployeeSchema = detailsSchema.extend({
+  pfRate: detailsSchema.shape.pfRate.default(0),
+  esiRate: detailsSchema.shape.esiRate.default(0),
   joiningDate: joiningDateSchema,
   address: detailsSchema.shape.address.default(''),
   department: detailsSchema.shape.department.unwrap().min(1, 'Select or enter a department.'),

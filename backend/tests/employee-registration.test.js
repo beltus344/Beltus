@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { latestEmployeeBirthDate } from '../src/config/employee-birth-date.mjs';
 
@@ -12,6 +14,15 @@ if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
 if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) {
   throw new Error('Use a disposable loopback Redis server for this test.');
 }
+
+test('the API ships the original signed offer letter template inside its own source directory', async () => {
+  const bundled = await readFile(new URL('../src/templates/offer-letter.png', import.meta.url));
+  const original = new URL('../../public/offer%20Letter.png', import.meta.url);
+  assert.ok(bundled.length > 0);
+  if (existsSync(original)) {
+    assert.ok(bundled.equals(await readFile(original)), 'Update the bundled offer letter when the public template changes.');
+  }
+});
 
 test('the employee birth-date cutoff follows Kolkata midnight and handles leap day', () => {
   assert.equal(latestEmployeeBirthDate(new Date('2026-12-16T18:29:59Z')), '2008-12-16');
@@ -31,6 +42,7 @@ test('employee registration generates unique joining-date IDs for the profile an
   const { default: mongoose } = await import('mongoose');
   const { default: jwt } = await import('jsonwebtoken');
   const { app } = await import('../src/app.js');
+  const { redis } = await import('../src/config/redis.js');
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
   const { EmployeeDetails, EmployeePreviousSalarySlip } = await import('../src/models/employee-details.model.js');
@@ -140,6 +152,8 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal(accountEmailQueued, Boolean(redisUrl));
     assert.equal(employee.employeeId, 'BL-100120NOV26');
     assert.equal(employee.dob, adultBirthDate);
+    assert.equal(employee.pfRate, 0);
+    assert.equal(employee.esiRate, 0);
     assert.equal(employee.address, profile.address);
     assert.equal(employee.department, profile.department);
     assert.equal(employee.permanentAddress, profile.permanentAddress);
@@ -252,10 +266,12 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal(savedUan.status, 200);
     assert.equal((await savedUan.json()).data.employee.uan, '012345678901');
     assert.equal((await request(path, 'PATCH', { dob: underageBirthDate })).status, 422);
-    assert.equal((await request(path, 'PATCH', { department: 'Information Technology' })).status, 200);
+    assert.equal((await request(path, 'PATCH', { department: 'Information Technology', pfRate: 12, esiRate: 0.75 })).status, 200);
     const unrelatedUpdate = await request(path, 'PATCH', { phone: '+91 00000 00000' });
     const updatedEmployee = (await unrelatedUpdate.json()).data.employee;
     assert.equal(updatedEmployee.department, 'Information Technology');
+    assert.equal(updatedEmployee.pfRate, 12);
+    assert.equal(updatedEmployee.esiRate, 0.75);
     assert.equal(updatedEmployee.dob, adultBirthDate);
     assert.equal(updatedEmployee.address, profile.address);
     assert.equal(updatedEmployee.permanentAddress, profile.permanentAddress);
@@ -411,6 +427,7 @@ test('employee registration generates unique joining-date IDs for the profile an
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await closeQueues();
+    if (redis && redis.status !== 'wait') await redis.quit();
     await mongoose.disconnect();
   }
 });

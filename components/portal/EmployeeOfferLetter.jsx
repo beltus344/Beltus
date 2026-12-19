@@ -21,25 +21,25 @@ export function readOfferLetter(form) {
   };
 }
 
-export function OfferLetterFields({ values = {}, employment, onEmploymentChange }) {
-  const employmentField = (name) => employment
-    ? { value: employment[name], onChange: (event) => onEmploymentChange(name, event.target.value) }
+export function OfferLetterFields({ values = {}, onFieldChange }) {
+  const field = (name) => onFieldChange
+    ? { value: values[name] ?? '', onChange: (event) => onFieldChange(name, event.target.value) }
     : { defaultValue: values[name] };
   return <>
     <div className="crm-form-grid">
       <label>Issue date<input name="offer-issueDate" type="date" defaultValue={values.issueDate} required /></label>
-      <label>Joining date<input name="offer-joiningDate" type="date" defaultValue={values.joiningDate} required /></label>
-      <label className="crm-form-wide">Employee full name<input name="offer-fullName" maxLength={160} defaultValue={values.fullName} required /></label>
-      <label className="crm-form-wide">Employee address<textarea name="offer-address" rows={2} maxLength={500} defaultValue={values.address} required /></label>
-      <label>Designation<input name="offer-designation" maxLength={100} {...employmentField('designation')} required /></label>
-      <label>Department<input name="offer-department" maxLength={100} {...employmentField('department')} required /></label>
+      <label>Joining date<input name="offer-joiningDate" type="date" {...field('joiningDate')} required /></label>
+      <label className="crm-form-wide">Employee full name<input name="offer-fullName" maxLength={160} {...field('fullName')} required /></label>
+      <label className="crm-form-wide">Employee address<textarea name="offer-address" rows={2} maxLength={500} {...field('address')} required /></label>
+      <label>Designation<input name="offer-designation" maxLength={100} {...field('designation')} required /></label>
+      <label>Department<input name="offer-department" maxLength={100} {...field('department')} required /></label>
       <label>Probation period<select name="offer-probationMonths" defaultValue={values.probationMonths || ''} required>
         <option value="">Select a duration</option>
         <option value="3">3 months</option>
         <option value="6">6 months</option>
       </select></label>
-      <label>Monthly salary (₹)<input name="offer-monthlySalary" type="number" min="0" max="999999999.99" step="0.01" defaultValue={values.monthlySalary} required /></label>
-      <label>Annual CTC (₹)<input name="offer-annualCtc" type="number" min="0" max="999999999.99" step="0.01" defaultValue={values.annualCtc} required /></label>
+      <label>Monthly salary (₹)<input name="offer-monthlySalary" type="number" min="0" max="999999999.99" step="0.01" {...field('monthlySalary')} required /></label>
+      <label>Annual CTC (₹)<input name="offer-annualCtc" type="number" min="0" max="999999999.99" step="0.01" {...field('annualCtc')} required /></label>
     </div>
   </>;
 }

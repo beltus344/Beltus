@@ -2,8 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { buffer } from 'node:stream/consumers';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
+import { HttpError } from '../utils/http-error.js';
 
-const templatePath = new URL('../../../public/offer%20Letter.png', import.meta.url);
+// Backend-only deployments ship src without the frontend's public directory.
+const bundledTemplate = new URL('../templates/offer-letter.png', import.meta.url);
 const amount = z.number().min(0).max(999999999.99).multipleOf(0.01);
 const singleLine = (max) => z.string().trim().min(1).max(max).regex(/^[^\r\n]+$/);
 
@@ -38,7 +40,12 @@ function drawRupee(doc, x, y, scale) {
 
 export async function generateOfferLetterPdf(input) {
   const letter = offerLetterSchema.parse(input);
-  const template = await readFile(templatePath);
+  const template = await readFile(bundledTemplate).catch((cause) => {
+    const error = new HttpError(503, 'OFFER_LETTER_TEMPLATE_UNAVAILABLE',
+      'The offer letter template could not be loaded. Check the backend deployment.');
+    error.cause = cause;
+    throw error;
+  });
   const standard = await renderLetter(letter, template, 1);
   if (standard.fits) return standard.pdf;
   const compact = await renderLetter(letter, template, 0.78);
