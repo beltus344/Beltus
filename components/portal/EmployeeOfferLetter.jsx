@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Download, Eye, Mail, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { offerLetterValues, updateOfferLetterField } from '@/lib/employee-offer.mjs';
 
 const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
 
@@ -21,19 +22,19 @@ export function readOfferLetter(form) {
   };
 }
 
-export function OfferLetterFields({ values = {}, onFieldChange }) {
-  const field = (name) => onFieldChange
-    ? { value: values[name] ?? '', onChange: (event) => onFieldChange(name, event.target.value) }
-    : { defaultValue: values[name] };
+export function OfferLetterFields({ values, onFieldChange, disabled = false }) {
+  const field = (name) => ({
+    value: values[name] ?? '', disabled, onChange: (event) => onFieldChange(name, event.target.value),
+  });
   return <>
     <div className="crm-form-grid">
-      <label>Issue date<input name="offer-issueDate" type="date" defaultValue={values.issueDate} required /></label>
+      <label>Issue date<input name="offer-issueDate" type="date" {...field('issueDate')} required /></label>
       <label>Joining date<input name="offer-joiningDate" type="date" {...field('joiningDate')} required /></label>
       <label className="crm-form-wide">Employee full name<input name="offer-fullName" maxLength={160} {...field('fullName')} required /></label>
       <label className="crm-form-wide">Employee address<textarea name="offer-address" rows={2} maxLength={500} {...field('address')} required /></label>
       <label>Designation<input name="offer-designation" maxLength={100} {...field('designation')} required /></label>
       <label>Department<input name="offer-department" maxLength={100} {...field('department')} required /></label>
-      <label>Probation period<select name="offer-probationMonths" defaultValue={values.probationMonths || ''} required>
+      <label>Probation period<select name="offer-probationMonths" {...field('probationMonths')} required>
         <option value="">Select a duration</option>
         <option value="3">3 months</option>
         <option value="6">6 months</option>
@@ -75,46 +76,73 @@ function PdfActions({ path, employeeId }) {
   </>;
 }
 
+function deliveryMessage({ employee, emailWorkerOnline }) {
+  const delivery = employee.offerLetterEmail;
+  switch (delivery?.status) {
+    case 'pending': return emailWorkerOnline === false
+      ? 'Email queued. The email worker is offline. Retry the email or check the server email settings.'
+      : 'Offer letter saved. Email queued.';
+    case 'sending': return 'Sending the saved PDF…';
+    case 'sent': return delivery.sentAt
+      ? `The email provider accepted the offer letter on ${new Date(delivery.sentAt).toLocaleString('en-IN')}.`
+      : 'The email provider accepted the offer letter.';
+    case 'failed': return delivery.lastError || 'Email failed. Use Resend PDF to try again.';
+    default: return 'Offer letter saved.';
+  }
+}
+
 export function OfferLetterModal({ employee, onClose, onSaved }) {
-  const [record, setRecord] = useState(employee);
+  const [result, setResult] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [reload, setReload] = useState(0);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const path = `/employees/${employee.id}/offer-letter`;
-  const [emailWorkerOnline, setEmailWorkerOnline] = useState();
-  const pending = Boolean(record.offerLetter && record.offerLetterEmail?.status === 'pending');
+  const employeePath = `/employees/${employee.id}`;
+  const path = `${employeePath}/offer-letter`;
+  const record = result?.employee;
+  const status = record?.offerLetterEmail?.status;
+  const sending = status === 'sending';
+  const saved = record && offerLetterValues(record);
+  const values = draft ?? saved;
+  const changed = Boolean(draft && Object.keys(saved).some((key) => draft[key] !== saved[key]));
 
   useEffect(() => {
-    if (!pending) return;
+    if (busy || (record && status !== 'pending' && status !== 'sending')) return;
     const controller = new AbortController();
-    const refreshDelivery = async () => {
+    let timer;
+    const refresh = async () => {
       try {
-        const result = await apiRequest(`/employees/${employee.id}`, { signal: controller.signal, cache: 'no-store' });
+        const fresh = await apiRequest(employeePath, { signal: controller.signal, cache: 'no-store' });
         if (!controller.signal.aborted) {
-          setRecord(result.employee);
-          setEmailWorkerOnline(result.emailWorkerOnline);
+          setResult(fresh);
+          setLoadError('');
         }
-      } catch {
-        // Check again on the next interval while delivery is queued.
+      } catch (requestError) {
+        if (controller.signal.aborted) return;
+        setLoadError(requestError.message || 'Could not load the offer letter.');
+        if (record) timer = setTimeout(refresh, 4000);
       }
     };
-    void refreshDelivery();
-    const timer = setInterval(refreshDelivery, 4000);
+    timer = setTimeout(refresh, record ? 4000 : 0);
     return () => {
       controller.abort();
-      clearInterval(timer);
+      clearTimeout(timer);
     };
-  }, [employee.id, pending]);
+  }, [employeePath, record, status, busy, reload]);
 
   const submit = async (body) => {
+    if (busy || sending) return;
     setBusy(true);
     setError('');
     try {
-      const result = await apiRequest(body ? path : `${path}/resend`, {
+      const updated = await apiRequest(body ? path : `${path}/resend`, {
         method: 'POST', ...(body && { body: JSON.stringify(body) }),
       });
-      setRecord(result.employee);
-      setEmailWorkerOnline(result.emailWorkerOnline);
-      onSaved(result.employee);
+      setResult(updated);
+      setDraft(null);
+      setLoadError('');
+      onSaved(updated.employee);
     } catch (requestError) {
       setError(requestError.fields?.[0]?.message || requestError.message);
     } finally {
@@ -127,29 +155,34 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
       <div className="crm-modal-heading">
         <div>
           <h2 id="employee-offer-letter-title">Offer letter</h2>
-          <p>{employee.name} · {employee.employeeId}</p>
-          <p>The PDF will appear in the employee portal and be emailed to {employee.email}.</p>
+          <p>{record?.name ?? employee.name} · {employee.employeeId}</p>
+          {record && <p>The PDF will appear in the employee portal and be emailed to {record.email}.</p>}
         </div>
-        <button className="crm-icon-button" type="button" onClick={() => { onSaved(record); onClose(); }} disabled={busy} aria-label="Close offer letter"><X size={18} /></button>
+        <button className="crm-icon-button" type="button" onClick={() => { if (record) onSaved(record); onClose(); }} disabled={busy} aria-label="Close offer letter"><X size={18} /></button>
       </div>
-      <form className="crm-contact-form" onSubmit={(event) => {
+      {loadError ? <div role="alert">
+        <p>{loadError}</p>
+        <button type="button" className="crm-secondary-button" onClick={() => {
+          setLoadError('');
+          setReload((current) => current + 1);
+        }}>Try again</button>
+      </div> : !record && <p role="status">Loading offer letter…</p>}
+      {record && <form className="crm-contact-form" onSubmit={(event) => {
         event.preventDefault();
         void submit(readOfferLetter(new FormData(event.currentTarget)));
       }}>
-        <OfferLetterFields values={record.offerLetter} />
+        <OfferLetterFields values={values} disabled={busy} onFieldChange={(name, value) => {
+          setDraft((current) => updateOfferLetterField(current ?? saved, name, value));
+        }} />
         {error && <p role="alert">{error}</p>}
-        {record.offerLetter && <p role="status">
-          {pending
-            ? emailWorkerOnline === false ? 'Offer letter saved. The email is waiting for the background worker.' : 'Offer letter saved. Email queued.'
-            : record.offerLetterEmail?.status === 'sent'
-              ? 'Offer letter accepted by the email provider.' : record.offerLetterEmail?.lastError || 'Offer letter saved.'}
-        </p>}
+        {!busy && record.offerLetter && <p role={status === 'failed' ? 'alert' : 'status'}>{deliveryMessage(result)}</p>}
+        {record.offerLetter && changed && <p>Use Generate and send to include your changes in the PDF.</p>}
         <div className="crm-form-actions">
-          {record.offerLetter && <button type="button" className="crm-secondary-button" onClick={() => submit()} disabled={busy}>{pending ? 'Retry queued email' : 'Resend PDF'}</button>}
-          <button type="submit" className="crm-primary-button" disabled={busy || pending}><Mail size={16} /> {busy ? 'Saving…' : 'Generate and send'}</button>
+          {record.offerLetter && <button type="button" className="crm-secondary-button" onClick={() => submit()} disabled={busy || sending || changed}>{status === 'pending' ? 'Retry queued email' : 'Resend PDF'}</button>}
+          <button type="submit" className="crm-primary-button" disabled={busy || sending}><Mail size={16} /> {busy ? 'Sending…' : 'Generate and send'}</button>
         </div>
-      </form>
-      {record.offerLetter && <PdfActions path={`${path}/pdf`} employeeId={employee.employeeId} />}
+      </form>}
+      {record?.offerLetter && <PdfActions path={`${path}/pdf`} employeeId={record.employeeId} />}
     </section>
   </div>;
 }

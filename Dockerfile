@@ -17,6 +17,7 @@ COPY --chown=node:node backend/src/config/sentry-privacy.mjs ./backend/src/confi
 COPY --chown=node:node backend/src/config/website-privacy.mjs ./backend/src/config/website-privacy.mjs
 COPY --chown=node:node backend/src/config/blog-content.mjs ./backend/src/config/blog-content.mjs
 COPY --chown=node:node backend/src/config/employee-birth-date.mjs ./backend/src/config/employee-birth-date.mjs
+COPY --chown=node:node backend/src/config/employee-id.mjs ./backend/src/config/employee-id.mjs
 COPY --chown=node:node proxy.js ./proxy.js
 COPY --chown=node:node AGENTS.md jsconfig.json next.config.mjs postcss.config.js tailwind.config.js instrumentation*.js sentry.*.config.js ./
 RUN chown node:node /app /app/backend /app/backend/src /app/backend/src/config

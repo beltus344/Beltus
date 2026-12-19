@@ -3,8 +3,7 @@ import { env } from '../../config/env.js';
 import { mailer } from '../../config/email.js';
 import { User } from '../../models/user.model.js';
 import { PasswordResetToken } from '../../models/password-reset-token.model.js';
-import { EmployeeDetails } from '../../models/employee-details.model.js';
-import { offerLetterFilename } from '../../services/offer-letter.service.js';
+import { deliverOfferLetter } from '../../services/offer-letter-delivery.service.js';
 import { deliverClientEmail } from '../../services/client-quote-delivery.service.js';
 import { deliverPayrollPayslip } from '../../services/payroll-delivery.service.js';
 import { emailJobSchema } from '../queues/email.queue.js';
@@ -14,12 +13,13 @@ function requiredMailer() {
   return mailer;
 }
 
-export function createEmailProcessor({ sendEmail = (message) => requiredMailer().sendMail(message), findUser = (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).lean(), saveResetToken = (record) => PasswordResetToken.create(record), clearResetTokens = (userId) => PasswordResetToken.deleteMany({ userId }), findEmployee = async (id) => {
-  const user = await User.findOne({ _id: id, deletedAt: null, isActive: true }).lean();
-  if (!user) return null;
-  const profile = await EmployeeDetails.findOne({ userId: id }).select('+offerLetterPdf');
-  return profile ? { user, profile } : null;
-}, updateOfferLetterStatus = (userId, status, attempt) => EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': { $ne: 'sent' } }, { $set: Object.fromEntries(Object.entries(status).map(([key, value]) => [`offerLetterEmail.${key}`, value])) }) } = {}) {
+export function createEmailProcessor({
+  sendEmail = (message) => requiredMailer().sendMail(message),
+  findUser = (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).lean(),
+  saveResetToken = (record) => PasswordResetToken.create(record),
+  clearResetTokens = (userId) => PasswordResetToken.deleteMany({ userId }),
+  findEmployee, updateOfferLetterStatus,
+} = {}) {
   return async function processEmail(job) {
     const data = emailJobSchema.parse(job.data);
     if (data.template === 'client-quote' || data.template === 'client-invitation' || data.template === 'employee-invitation') return deliverClientEmail(data, sendEmail);
@@ -43,37 +43,8 @@ export function createEmailProcessor({ sendEmail = (message) => requiredMailer()
       return { delivered: true };
     }
     if (data.template === 'employee-offer-letter') {
-      if (!data.attempt) return { delivered: false };
-      const record = await findEmployee(data.userId);
-      if (!record) {
-        await updateOfferLetterStatus(data.userId, {
-          status: 'failed', lastError: 'The employee account was unavailable for delivery.',
-        }, data.attempt);
-        return { delivered: false };
-      }
-      const { user, profile } = record;
-      if (!profile?.offerLetter || !profile.offerLetterPdf?.length ||
-          profile.offerLetterEmail?.attempt !== data.attempt || profile.offerLetterEmail.status === 'sent') {
-        return { delivered: false };
-      }
-      const { fullName } = profile.offerLetter;
-      try {
-        await sendEmail({
-          to: user.email,
-          subject: `Official Offer Letter – ${fullName}`,
-          text: `Dear ${fullName},\n\nPlease find your offer of employment from BELTUS INDIA PRIVATE LIMITED attached. You can also view and download the letter from your Employee Portal.\n\nPlease review and sign the letter to confirm your acceptance. We look forward to welcoming you.\n\nBest regards,\nHuman Resources\nBELTUS INDIA PRIVATE LIMITED`,
-          attachments: [{ filename: offerLetterFilename(user.employeeId), content: Buffer.from(profile.offerLetterPdf), contentType: 'application/pdf' }],
-        });
-      } catch {
-        const finalAttempt = (job.attemptsMade || 0) + 1 >= (job.opts?.attempts || 1);
-        await updateOfferLetterStatus(data.userId, {
-          status: finalAttempt ? 'failed' : 'pending',
-          lastError: finalAttempt ? 'Offer letter email delivery failed. Retry from the employee profile.' : '',
-        }, data.attempt);
-        throw new Error('Offer letter email delivery failed.');
-      }
-      await updateOfferLetterStatus(data.userId, { status: 'sent', sentAt: new Date(), lastError: '' }, data.attempt);
-      return { delivered: true };
+      const finalAttempt = (job.attemptsMade || 0) + 1 >= (job.opts?.attempts || 1);
+      return deliverOfferLetter(data, sendEmail, { finalAttempt, findEmployee, updateOfferLetterStatus });
     }
     if (data.template === 'password-reset') {
       const user = await findUser(data.userId);

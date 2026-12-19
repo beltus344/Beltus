@@ -12,7 +12,7 @@ const singleLine = (max) => z.string().trim().min(1).max(max).regex(/^[^\r\n]+$/
 export const offerLetterSchema = z.object({
   issueDate: z.iso.date(),
   fullName: singleLine(160),
-  address: z.string().trim().min(1).max(500).transform((value) => value.replace(/\s+/g, ' ')),
+  address: z.string().trim().min(1).max(500),
   designation: singleLine(100),
   department: singleLine(100),
   joiningDate: z.iso.date(),
@@ -80,7 +80,7 @@ async function renderLetter(letter, template, scale) {
   doc.y = 136;
   paragraph(`Date: ${dateLabel(letter.issueDate)}`, { bold: true, gap: 10 });
   paragraph('To,', { bold: true, gap: 1 });
-  paragraph(`${letter.fullName}\n${letter.address}`, { gap: 11 });
+  paragraph(`${letter.fullName}\n${letter.address.replace(/\s+/g, ' ')}`, { gap: 11 });
   paragraph(`Subject: Offer of Employment – ${letter.designation}`, { bold: true, size: 13, gap: 11 });
   paragraph(`Dear ${letter.fullName},`);
   richParagraph([

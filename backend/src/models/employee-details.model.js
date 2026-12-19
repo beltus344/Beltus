@@ -12,8 +12,9 @@ const employeeDetailsSchema = new mongoose.Schema({
   offerLetter: mongoose.Schema.Types.Mixed,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {
-    status: { type: String, enum: ['pending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },
+    status: { type: String, enum: ['pending', 'sending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },
     attempt: { type: Number, min: 0, default: 0 },
+    startedAt: { type: Date, default: null },
     sentAt: { type: Date, default: null },
     lastError: { type: String, maxlength: 300, default: '' },
   },

@@ -23,6 +23,8 @@ import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
+import { updateOfferLetterField } from '@/lib/employee-offer.mjs';
+import { employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
 import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
 import AttendanceManagement from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
@@ -189,6 +191,9 @@ function readEmployeeForm(form) {
     department: String(form.get('department')).trim(),
     designation: String(form.get('designation') || '').trim(),
     joiningDate: String(form.get('joiningDate')),
+    ...(form.has('employeeId') && !form.has('autoEmployeeId') && {
+      employeeId: String(form.get('employeeId')).trim().toUpperCase(),
+    }),
     employmentType: String(form.get('employmentType')),
     ...(years != null && years !== '' && {
       experience: {
@@ -618,10 +623,13 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     const emailNotice = accountEmailQueued
       ? 'The sign-in email is queued for the registered work address.'
       : 'The sign-in email is pending and will be queued by the email worker.';
-    const offerNotice = employee.offerLetterEmail?.status === 'failed'
-      ? ' The offer letter is available in the employee portal. Retry the email from Offer letter.'
-      : ' The offer letter is available in the employee portal and queued for email.';
-    setEmployeeNotice(`Created ${employee.employeeId}. ${emailNotice}${offerNotice}`);
+    const offerNotice = {
+      failed: 'Open Offer letter to review the email failure and retry.',
+      sent: 'The email provider accepted the offer letter.',
+      sending: 'The offer letter email is being sent.',
+      pending: 'The offer letter email is queued.',
+    }[employee.offerLetterEmail?.status];
+    setEmployeeNotice(`Created ${employee.employeeId}. ${emailNotice} The offer letter is available in the employee portal. ${offerNotice || ''}`);
     return '';
   };
 
@@ -678,6 +686,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (!editingEmployee) return;
     const form = new FormData(event.currentTarget);
     const updates = readEmployeeForm(form);
+    if (updates.employeeId === editingEmployee.employeeId) delete updates.employeeId;
     if (updates.dob === event.currentTarget.elements.namedItem('dob').dataset.initialDate) delete updates.dob;
     if (updates.uan === event.currentTarget.elements.namedItem('uan').defaultValue) delete updates.uan;
     const password = String(form.get('password') || '');
@@ -690,7 +699,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       return message;
     }
     setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === editingEmployee.id ? employee : item) }));
-    setEmployeeNotice(`Updated ${editingEmployee.employeeId}.`);
+    setEmployeeNotice(employee.employeeId === editingEmployee.employeeId
+      ? `Updated ${employee.employeeId}.`
+      : `Employee ID changed to ${employee.employeeId}. The employee can now sign in with this ID or their work email.`);
     setEditingEmployee(null);
     setShowEmployeeForm(false);
     setEmployeeQuery('');
@@ -721,11 +732,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   };
 
   const deleteEmployee = (employee) => {
-    if (!window.confirm(`Permanently delete the employee account for ${employee.name} (${employee.employeeId})? This deletes their profile, sign-in data, and offer letter. Payroll history is kept.`)) return;
+    if (!window.confirm(`Permanently delete ${employee.name} (${employee.employeeId})? This removes their account, documents, attendance, payroll history and payslips. Their email and employee number will be available again. This cannot be undone.`)) return;
     apiRequest(`/employees/${employee.id}`, { method: 'DELETE' })
-      .then(() => {
+      .then(({ fileCleanupFailed }) => {
         setData((current) => ({ ...current, employees: current.employees.filter((item) => item.id !== employee.id) }));
-        setEmployeeNotice(`Deleted ${employee.employeeId}.`);
+        setEmployeeNotice(`Deleted ${employee.employeeId}.${fileCleanupFailed ? ' Some Cloudinary files could not be removed. Check file storage.' : ''}`);
         setOpenEmployeeActions(null);
       }).catch((error) => setEmployeeNotice(error.message || 'Could not delete employee.'));
   };
@@ -930,7 +941,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         </section>
       </div>}
       {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
-        setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? employee : item) }));
+        setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? { ...item, ...employee } : item) }));
       }} />}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
         savedDepartments={data.employees.map((employee) => employee.department)}
@@ -1031,9 +1042,14 @@ function EmployeeAddressFields({ employee, onAddressChange }) {
 function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [] }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const errorRef = useRef(null);
+  useEffect(() => {
+    if (submitError) errorRef.current?.focus();
+  }, [submitError]);
   const [joiningDate, setJoiningDate] = useState(employee?.joiningDate || '');
   const [experienceYears, setExperienceYears] = useState(String(employee?.experience?.years ?? ''));
   const [idPreview, setIdPreview] = useState(null);
+  const [customId, setCustomId] = useState(null);
   useEffect(() => {
     if (employee || !joiningDate) return;
     const controller = new AbortController();
@@ -1046,12 +1062,23 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
     });
     return () => controller.abort();
   }, [employee, joiningDate]);
-  const nextId = idPreview?.joiningDate === joiningDate ? idPreview.employeeId : '';
-  const joiningDateField = <label className={employee ? 'crm-form-wide' : undefined}>
+  const savedSequence = employeeSequence(employee?.employeeId);
+  const suggestedId = employee
+    ? joiningDate && joiningDate !== employee.joiningDate && Number.isSafeInteger(savedSequence)
+      ? formatEmployeeId(savedSequence, joiningDate) : employee.employeeId
+    : idPreview?.joiningDate === joiningDate ? idPreview.employeeId : '';
+  const shownId = customId ?? suggestedId;
+  const automatic = !employee && customId === null;
+  const idError = automatic || (employee && shownId === employee.employeeId && joiningDate === employee.joiningDate)
+    ? '' : employeeIdError(shownId, joiningDate);
+  const joiningDateField = <label>
     Joining date
     <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => {
-      setJoiningDate(event.target.value);
-      updateOfferField('joiningDate', event.target.value);
+      const date = event.target.value;
+      const sequence = employeeSequence(customId);
+      if (date && Number.isSafeInteger(sequence)) setCustomId(formatEmployeeId(sequence, date));
+      setJoiningDate(date);
+      updateOfferField('joiningDate', date);
     }} />
   </label>;
   const initialDepartment = employee?.department?.trim() || '';
@@ -1061,11 +1088,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
   const [offerFields, setOfferFields] = useState({ monthlySalary: '0', annualCtc: '0' });
   function updateOfferField(name, value) {
     if (employee) return;
-    setOfferFields((current) => {
-      if (name !== 'monthlySalary') return { ...current, [name]: value };
-      const monthlyPaise = Math.round(Number(value) * 100);
-      return { ...current, monthlySalary: value, annualCtc: value === '' ? '' : String(monthlyPaise * 12 / 100) };
-    });
+    setOfferFields((current) => updateOfferLetterField(current, name, value));
   }
   const departmentOptions = new Map();
   for (const department of [...employeeDepartments, ...savedDepartments]) {
@@ -1103,6 +1126,11 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
     }
   };
   const handleSubmit = async (event) => {
+    if (idError || submitting) {
+      event.preventDefault();
+      if (idError) event.currentTarget.elements.namedItem('employeeId').focus();
+      return;
+    }
     if (qualifications.some((item) => item.uploading)) {
       event.preventDefault();
       setSubmitError('Wait for qualification uploads to finish before saving.');
@@ -1143,7 +1171,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
     <section className="crm-modal crm-employee-modal" role="dialog" aria-modal="true" aria-labelledby="add-employee-title">
       <div className="crm-modal-heading"><div><div className="crm-eyebrow">TEAM & ACCESS</div><h2 id="add-employee-title">{employee ? 'Edit employee details' : 'Create employee profile'}</h2><p>{employee ? `Update ${employee.employeeId}'s profile and pay details.` : 'The employee ID is generated from the joining date.'}</p></div><button className="crm-icon-button" type="button" onClick={onClose} aria-label="Close"><X size={18} /></button></div>
       <form className="crm-contact-form crm-employee-form" onSubmit={handleSubmit} data-open-picker-on-tab={employee ? undefined : true}>
-        {submitError && <div className="crm-employee-notice" role="alert">{submitError}</div>}
+        {submitError && <div ref={errorRef} tabIndex={-1} className="crm-employee-notice" role="alert">{submitError}</div>}
         <div className="crm-form-section-label">PERSONAL DETAILS</div>
         <div className="crm-form-grid">
           <label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records"
@@ -1156,20 +1184,32 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
         </div>
         <div className="crm-form-section-label">EMPLOYMENT DETAILS</div>
         <div className="crm-form-grid">
-          {!employee && <div className="crm-form-wide crm-employee-id-row">
+          <div className="crm-form-wide crm-employee-id-row">
             {joiningDateField}
-            <label>
-              Employee ID
-              <input readOnly value={nextId} aria-describedby="employee-id-format"
-                placeholder={joiningDate ? 'Assigned when you save' : 'Select a joining date'} />
-            </label>
+            <div className="crm-employee-id-field">
+              <label>Employee ID
+                <input name="employeeId" value={shownId} maxLength={32} required={!automatic}
+                  autoComplete="off" spellCheck={false} aria-invalid={Boolean(idError)}
+                  aria-describedby={idError ? 'employee-id-format employee-id-error' : 'employee-id-format'}
+                  onChange={(event) => {
+                    setSubmitError('');
+                    setCustomId(event.target.value.trim().toUpperCase());
+                  }}
+                  placeholder={joiningDate ? 'Assigned when you save' : 'Select a joining date'} />
+              </label>
+              {automatic && <input type="hidden" name="autoEmployeeId" value="true" />}
+              {customId !== null && <button type="button" onClick={() => { setSubmitError(''); setCustomId(null); }}>
+                {employee ? 'Reset employee ID' : 'Use automatic ID'}
+              </button>}
+              {idError && <small role="alert" id="employee-id-error">{idError}</small>}
+              {employee && !idError && shownId !== employee.employeeId && <small>This will change the employee’s sign-in ID.</small>}
+            </div>
             <div className="crm-employee-id-example" id="employee-id-format">
               <span>Employee ID format</span>
               <code>BL-1001DAYMONTHYEAR</code>
               <small>20 Nov 2026 → BL-100120NOV26</small>
             </div>
-          </div>}
-          {employee && joiningDateField}
+          </div>
           <label>
             {employee ? 'Department (optional)' : 'Department'}
             <select required={!employee} value={selectedDepartment} onChange={(event) => {
