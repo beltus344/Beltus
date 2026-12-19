@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema({
   clientInvitePasswordPending: { type: Boolean, select: false },
   employeeInvite: { type: mongoose.Schema.Types.Mixed, select: false },
   employeeInvitePasswordPending: { type: Boolean, select: false },
+  employeeEmailTypoConfirmed: { type: Boolean, select: false },
   clientProfile: { type: mongoose.Schema.Types.Mixed, default: {} },
   roles: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Role' }],
   isActive: { type: Boolean, default: true },

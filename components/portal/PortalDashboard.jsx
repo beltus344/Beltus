@@ -25,6 +25,7 @@ import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
 import { updateOfferLetterField } from '@/lib/employee-offer.mjs';
 import { compareEmployeeIds, employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
+import { employeeEmailSuggestion } from '@/backend/src/config/employee-email.mjs';
 import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
 import AttendanceManagement from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
@@ -33,6 +34,12 @@ const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/
 const starterContactIds = new Set(['c1', 'c2', 'c3', 'c4', 'c5']);
 const employeeDepartments = ['Information Technology', 'Sales and Marketing'];
 const invitationInProgress = (status) => status === 'Pending' || status === 'Sending';
+function employeeEmailNotice(status) {
+  if (status === 'Sent') return 'The email provider accepted the sign-in details.';
+  if (status === 'Failed') return 'Sign-in email failed. Check the work email and resend from Actions.';
+  if (status === 'Needs review') return 'Sign-in email delivery is unconfirmed. Check the provider before resending.';
+  return status === 'Sending' ? 'Sending sign-in details.' : 'Sign-in email pending.';
+}
 const employeeDesignations = [
   'Senior Software Developer',
   'Full Stack Web Developer',
@@ -47,6 +54,19 @@ const employeeDesignations = [
   'Project Manager',
   'Human Resources',
 ];
+
+const cleanTitle = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
+
+function employmentOptions(names, current) {
+  const options = new Map();
+  for (const value of names) {
+    const name = cleanTitle(value);
+    if (name && !options.has(name.toLowerCase())) options.set(name.toLowerCase(), name);
+  }
+  if (current) options.set(current.toLowerCase(), current);
+  return Array.from(options.values());
+}
+
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'packages', label: 'Packages', icon: CircleDollarSign },
@@ -185,11 +205,12 @@ function readEmployeeForm(form) {
   return {
     name: String(form.get('name')).trim(),
     email: String(form.get('email')).trim().toLowerCase(),
+    ...(form.has('confirmWorkEmail') && { confirmWorkEmail: String(form.get('confirmWorkEmail')).trim() }),
     phone: String(form.get('phone')).trim(),
     dob: String(form.get('dob')),
     gender: String(form.get('gender')),
     department: String(form.get('department')).trim(),
-    designation: String(form.get('designation') || '').trim(),
+    designation: cleanTitle(form.get('customDesignation') ?? form.get('designation')),
     joiningDate: String(form.get('joiningDate')),
     ...(form.has('employeeId') && !form.has('autoEmployeeId') && {
       employeeId: String(form.get('employeeId')).trim().toUpperCase(),
@@ -401,6 +422,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const employeeRequest = useRef(null);
   const [employeeListLoading, setEmployeeListLoading] = useState(false);
   const [employeeListError, setEmployeeListError] = useState('');
+  const [savedDesignations, setSavedDesignations] = useState([]);
   const hasPendingEmployeeInvitation = data.employees.some((employee) => invitationInProgress(employee.invitationStatus));
 
   const refreshEmployees = useCallback(async () => {
@@ -409,9 +431,10 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     employeeRequest.current = controller;
     setEmployeeListLoading(true);
     try {
-      const { employees } = await apiRequest('/employees', { cache: 'no-store', signal: controller.signal });
+      const { employees, designations = [] } = await apiRequest('/employees', { cache: 'no-store', signal: controller.signal });
       if (controller.signal.aborted) return;
       setData((current) => ({ ...current, employees }));
+      setSavedDesignations(designations);
       setEmployeeListError('');
     } catch {
       if (!controller.signal.aborted) setEmployeeListError('Could not refresh employees. The list may be out of date.');
@@ -633,15 +656,14 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       setEmployeeNotice(message);
       return message;
     }
-    const { employee, accountEmailQueued } = result;
+    const { employee } = result;
+    setSavedDesignations((names) => employmentOptions([...names, employee.designation]));
     updateEmployeeRows((rows) => [employee, ...rows.filter((item) => item.id !== employee.id)]);
     setShowEmployeeForm(false);
     setEmployeeQuery('');
     setSection('employees');
     setEmployeeSuccess({ title: 'Employee account created', employee });
-    const emailNotice = accountEmailQueued
-      ? 'The sign-in email is queued for the registered work address.'
-      : 'The sign-in email is pending and will be queued by the email worker.';
+    const emailNotice = employeeEmailNotice(employee.invitationStatus);
     const offerNotice = {
       failed: 'Open Offer letter to review the email failure and retry.',
       sent: 'The email provider accepted the offer letter.',
@@ -719,6 +741,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       return message;
     }
     const { employee, releasedEmployeeNumber } = result;
+    setSavedDesignations((names) => employmentOptions([...names, employee.designation]));
     updateEmployeeRows((rows) => rows.map((item) => item.id === editingEmployee.id ? employee : item));
     const notice = employee.employeeId === editingEmployee.employeeId
       ? `Updated ${employee.employeeId}.`
@@ -737,9 +760,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (!window.confirm(`Send the Employee ID and a new password to ${employee.email}? The new password will replace the current one after the email provider accepts the message.`)) return;
     setOpenEmployeeActions(null);
     try {
-      const { invitationStatus } = await apiRequest(`/employees/${employee.id}/retry-invitation`, { method: 'POST' });
+      const { invitationStatus } = await apiRequest(`/employees/${employee.id}/retry-invitation`, {
+        method: 'POST', body: { retryPending: employee.invitationStatus === 'Pending' },
+      });
       updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id ? { ...item, invitationStatus } : item));
-      setEmployeeNotice(`Sign-in email queued for ${employee.employeeId}.`);
+      setEmployeeNotice(`${employee.employeeId} · ${employeeEmailNotice(invitationStatus)}`);
     } catch (error) {
       setEmployeeNotice(error.message || 'Could not resend the sign-in email.');
     }
@@ -892,9 +917,9 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
                       <button type="button" role="menuitem" onClick={() => { setEditingEmployee(employee); setShowEmployeeForm(true); setOpenEmployeeActions(null); }}><Pencil size={15} /> Edit Details</button>
                       {employee.status === 'Active' && <button type="button" role="menuitem" onClick={() => { setOfferEmployee(employee); setOpenEmployeeActions(null); }}><FileText size={15} /> Offer letter</button>}
                       {employee.status === 'Active' && (
-                        <button type="button" role="menuitem" disabled={invitationInProgress(employee.invitationStatus)}
+                        <button type="button" role="menuitem" disabled={employee.invitationStatus === 'Sending'}
                           onClick={() => resendEmployeeSignIn(employee)}>
-                          <Mail size={15} /> {invitationInProgress(employee.invitationStatus) ? 'Sign-in email queued' : 'Resend Employee ID & password'}
+                          <Mail size={15} /> {employee.invitationStatus === 'Pending' ? 'Retry queued sign-in email' : 'Resend Employee ID & password'}
                         </button>
                       )}
                       <button className="warning" type="button" role="menuitem" onClick={() => toggleEmployeeStatus(employee)}><UserX size={15} /> {employee.status === 'Active' ? 'Deactivate Employee' : 'Activate Employee'}</button>
@@ -982,10 +1007,10 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       </div>}
       {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
         updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id
-          ? { ...item, offerLetter: employee.offerLetter, offerLetterEmail: employee.offerLetterEmail } : item));
+          ? { ...item, offerLetter: employee.offerLetter, offerLetterUpdates: employee.offerLetterUpdates, offerLetterEmail: employee.offerLetterEmail } : item));
       }} />}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
-        employees={data.employees}
+        employees={data.employees} savedDesignations={savedDesignations}
         onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
       {selectedEmployee && <EmployeeProfile employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} />}
@@ -1080,8 +1105,10 @@ function EmployeeAddressFields({ employee, onAddressChange }) {
   );
 }
 
-function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
+function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], savedDesignations = [] }) {
   const [submitting, setSubmitting] = useState(false);
+  const [workEmail, setWorkEmail] = useState(employee?.email || '');
+  const suggestedEmail = employeeEmailSuggestion(workEmail);
   const [submitError, setSubmitError] = useState('');
   const errorRef = useRef(null);
   useEffect(() => {
@@ -1126,20 +1153,20 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
     }} />
   </label>;
   const initialDepartment = employee?.department?.trim() || '';
-  const initialDesignation = employee?.designation || '';
+  const initialDesignation = cleanTitle(employee?.designation);
   const [selectedDepartment, setSelectedDepartment] = useState(initialDepartment ? `department:${initialDepartment}` : '');
   const [customDepartment, setCustomDepartment] = useState('');
+  const [selectedDesignation, setSelectedDesignation] = useState(initialDesignation);
+  const [customDesignation, setCustomDesignation] = useState('');
   const [offerFields, setOfferFields] = useState({ monthlySalary: '0', annualCtc: '0' });
   function updateOfferField(name, value) {
     if (employee) return;
     setOfferFields((current) => updateOfferLetterField(current, name, value));
   }
-  const departmentOptions = new Map();
-  for (const department of [...employeeDepartments, ...employees.map((item) => item.department)]) {
-    const name = department?.trim();
-    if (name && !departmentOptions.has(name.toLowerCase())) departmentOptions.set(name.toLowerCase(), name);
-  }
-  if (initialDepartment) departmentOptions.set(initialDepartment.toLowerCase(), initialDepartment);
+  const departmentOptions = employmentOptions([...employeeDepartments, ...employees.map((item) => item.department)], initialDepartment);
+  const designationOptions = employmentOptions([
+    ...employeeDesignations, ...savedDesignations, ...employees.map((item) => item.designation),
+  ], initialDesignation);
   const departmentValue = (selection) => selection === 'other' ? customDepartment.trim() : selection.slice('department:'.length);
   const savedUan = /^[0-9]{12}$/.test(employee?.uan || '') ? employee.uan : '';
   const [allowances, setAllowances] = useState(() => (employee?.allowances || []).map((item) => ({ ...item })));
@@ -1220,7 +1247,18 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
         <div className="crm-form-grid">
           <label>Full legal name<input name="name" required autoFocus defaultValue={employee?.name || ''} placeholder="As shown on official records"
             onChange={(event) => updateOfferField('fullName', event.target.value)} /></label>
-          <label>Work email<input name="email" required type="email" defaultValue={employee?.email || ''} placeholder="name@company.in" /></label>
+          <div>
+            <label>Work email<input name="email" required type="email" value={workEmail} onChange={(event) => setWorkEmail(event.target.value)}
+              aria-describedby={suggestedEmail ? 'work-email-warning' : undefined} placeholder="name@company.in" /></label>
+            {suggestedEmail && <div id="work-email-warning" className="mt-2 break-words text-sm text-[#96391c]" role="alert">
+              Did you mean <strong>{suggestedEmail}</strong>? The ID, password and offer letter go to the work email.
+              <button type="button" className="crm-secondary-button my-2" onClick={() => setWorkEmail(suggestedEmail)}>Use @gmail.com</button>
+              <label>To keep the original address, re-enter it after verifying it with the employee
+                <input key={workEmail} name="confirmWorkEmail" required type="email" autoComplete="off"
+                  onChange={(event) => event.target.setCustomValidity(event.target.value.trim().toLowerCase() === workEmail.trim().toLowerCase() ? '' : 'The email addresses must match.')} />
+              </label>
+            </div>}
+          </div>
           <label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label>
           <EmployeeBirthDateField savedDate={employee?.dob} />
           <label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
@@ -1264,7 +1302,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
               updateOfferField('department', departmentValue(event.target.value));
             }}>
               <option value="" disabled={!employee}>{employee ? 'No department' : 'Select department'}</option>
-              {Array.from(departmentOptions.values(), (department) => (
+              {departmentOptions.map((department) => (
                 <option key={department} value={`department:${department}`}>{department}</option>
               ))}
               <option value="other">Others</option>
@@ -1273,13 +1311,14 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
           <input type="hidden" name="department" value={departmentValue(selectedDepartment)} />
           <label>
             Designation
-            <select name="designation" required defaultValue={initialDesignation}
-              onChange={(event) => updateOfferField('designation', event.target.value)}>
+            <select name="designation" required value={selectedDesignation} onChange={(event) => {
+              const value = event.target.value;
+              setSelectedDesignation(value);
+              updateOfferField('designation', value === 'other' ? cleanTitle(customDesignation) : value);
+            }}>
               <option value="">Select designation</option>
-              {employeeDesignations.map((designation) => <option key={designation}>{designation}</option>)}
-              {initialDesignation && !employeeDesignations.includes(initialDesignation) && (
-                <option value={initialDesignation}>{initialDesignation} (current)</option>
-              )}
+              {designationOptions.map((name) => <option key={name}>{name}</option>)}
+              <option value="other">Others</option>
             </select>
           </label>
           {selectedDepartment === 'other' && (
@@ -1289,6 +1328,16 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
                   setCustomDepartment(event.target.value);
                   updateOfferField('department', event.target.value);
                 }} />
+            </label>
+          )}
+          {selectedDesignation === 'other' && (
+            <label className="crm-form-wide">Designation name
+              <input name="customDesignation" value={customDesignation} required maxLength={100} pattern=".*\S.*"
+                placeholder="Enter a designation" onChange={(event) => {
+                  setCustomDesignation(event.target.value);
+                  updateOfferField('designation', cleanTitle(event.target.value));
+                }} />
+              <small>Saving this employee adds the designation to the list.</small>
             </label>
           )}
           <label>Employment type<select name="employmentType" defaultValue={employee?.employmentType || 'Full-time'}><option>Full-time</option><option>Part-time</option><option>Contract</option><option>Intern</option></select></label>

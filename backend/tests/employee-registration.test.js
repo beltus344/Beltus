@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { latestEmployeeBirthDate } from '../src/config/employee-birth-date.mjs';
+import { employeeEmailSuggestion } from '../src/config/employee-email.mjs';
 
 const mongoUri = process.env.EMPLOYEE_TEST_MONGO_URI;
 const redisUrl = process.env.EMPLOYEE_TEST_REDIS_URL;
@@ -14,6 +15,13 @@ if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
 if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) {
   throw new Error('Use a disposable loopback Redis server for this test.');
 }
+
+test('work email suggests Gmail for lookalike domains without rewriting normal addresses', () => {
+  assert.equal(employeeEmailSuggestion(' Sample+work@GMAI.com '), 'sample+work@gmail.com');
+  assert.equal(employeeEmailSuggestion('employee@gmial.com'), 'employee@gmail.com');
+  assert.equal(employeeEmailSuggestion('employee@gmail.com'), '');
+  assert.equal(employeeEmailSuggestion('employee@company.in'), '');
+});
 
 test('the API ships the original signed offer letter template inside its own source directory', async () => {
   const bundled = await readFile(new URL('../src/templates/offer-letter.png', import.meta.url));
@@ -160,11 +168,19 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { ...experience, endDate: '2005-01-01' } }))).status, 422);
     assert.equal((await request('/employees', 'POST', withSlip({ ...profile, experience: { years: 0 } }))).status, 422);
     assert.equal((await request('/employees', 'POST', withSlip(profile, 'not a PDF'))).status, 415);
+    const typo = { ...profile, email: 'sample@gmai.com' };
+    const blocked = await request('/employees', 'POST', typo);
+    assert.equal(blocked.status, 422);
+    assert.equal((await blocked.json()).error.code, 'EMPLOYEE_EMAIL_CHECK');
+    assert.equal(await User.exists({ email: typo.email }), null);
+    assert.equal(posted.length, 0);
     const created = await request('/employees', 'POST', withSlip({ ...profile, dob: adultBirthDate }, slipBytes, secondSlip));
     assert.equal(created.status, 201);
     const { employee, accountEmailQueued } = (await created.json()).data;
     assert.equal(accountEmailQueued, Boolean(redisUrl));
     assert.equal(employee.employeeId, 'BL-100120NOV26');
+    assert.equal((await request(`/employees/${employee.id}`, 'PATCH', { email: typo.email, confirmWorkEmail: 'other@gmai.com' })).status, 422);
+    assert.equal((await User.findById(employee.id)).email, input.email);
     assert.equal(employee.dob, adultBirthDate);
     assert.equal(employee.pfRate, 0);
     assert.equal(employee.esiRate, 0);
@@ -287,6 +303,19 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.equal((await login.json()).data.user.employeeId, 'BL-100120NOV26');
 
     const path = `/employees/${employee.id}`;
+    await t.test('designation options retain saved job titles across role changes and exclude failed submissions', async () => {
+      const list = async () => (await (await request('/employees', 'GET')).json()).data.designations;
+      assert.deepEqual(await list(), [input.designation]);
+      const update = await request(path, 'PATCH', { designation: '  Product   Designer  ' });
+      assert.equal(update.status, 200);
+      assert.equal((await update.json()).data.employee.designation, 'Product Designer');
+      assert.equal((await request(path, 'PATCH', { designation: 'product designer' })).status, 200);
+      assert.equal((await request(path, 'PATCH', { designation: '   ' })).status, 422);
+      assert.equal((await request(path, 'PATCH', { designation: input.designation })).status, 200);
+      const rejected = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', designation: 'Unused title' });
+      assert.equal(rejected.status, 409);
+      assert.deepEqual((await list()).sort(), [input.designation, 'Product Designer'].sort());
+    });
     assert.equal((await request(path, 'PATCH', { uan: '12345678901A' })).status, 422);
     const savedUan = await request(path, 'PATCH', { uan: '012345678901' });
     assert.equal(savedUan.status, 200);
@@ -500,6 +529,45 @@ test('employee registration generates unique joining-date IDs for the profile an
     });
 
 
+    await t.test('API sends the sign-in details and saved PDF without a worker and can recover a pending invitation', { skip: !!redisUrl }, async () => {
+      posted.length = 0;
+      const address = 'offline-invite@example.invalid';
+      const response = await request('/employees', 'POST', {
+        name: 'Offline Test', email: address, designation: input.designation, joiningDate: '2027-01-04',
+        department: input.department, offerLetter: { ...offerLetter, fullName: 'Offline Test' },
+      });
+      assert.equal(response.status, 201);
+      const { employee: created } = (await response.json()).data;
+      assert.equal(created.invitationStatus, 'Sent');
+      assert.equal(created.offerLetterEmail.status, 'sent');
+      assert.equal(posted.length, 2);
+      for (const message of posted) assert.equal(message.to[0].email, address);
+      assert.ok(posted[0].htmlContent.includes('https://beltus.in/login?type=employee'));
+      assert.ok(posted[0].htmlContent.includes(created.employeeId));
+      const password = posted[0].htmlContent.match(/<code>([a-z0-9]{8})<\/code>/i)?.[1];
+      assert.ok(password && !JSON.stringify(created).includes(password));
+      const login = await request('/auth/login', 'POST', { identifier: created.employeeId, password, loginType: 'employee' }, false);
+      assert.equal(login.status, 200);
+      const saved = await request(`/employees/${created.id}/offer-letter/pdf`, 'GET');
+      assert.deepEqual(Buffer.from(posted[1].attachment[0].content, 'base64'), Buffer.from(await saved.arrayBuffer()));
+      const retryPath = `/employees/${created.id}/retry-invitation`;
+      await User.updateOne({ _id: created.id }, { $set: {
+        'employeeInvite.status': 'Pending', 'employeeInvite.attempt': 2, employeeInvitePasswordPending: true,
+      } });
+      const retry = await request(retryPath, 'POST', { retryPending: true });
+      assert.equal((await retry.json()).data.invitationStatus, 'Sent');
+      assert.equal(posted.length, 3);
+      const delayed = await createEmailProcessor()({ data: {
+        template: 'employee-invitation', userId: created.id, attempt: 2, idempotencyKey: 'delayed',
+      } });
+      assert.equal(delayed.delivered, false);
+      assert.equal(posted.length, 3);
+      await User.updateOne({ _id: created.id }, { $set: { email: 'legacy@gmai.com' } });
+      assert.equal((await request(retryPath, 'POST')).status, 409);
+      assert.equal((await request(`/employees/${created.id}/offer-letter/resend`, 'POST')).status, 409);
+      assert.equal(posted.length, 3);
+    });
+
     await t.test('new employees receive a generated password and signed offer letter', { skip: !redisUrl }, async () => {
       const created = await request('/employees', 'POST', {
         name: 'Generated Password', email: 'generated@example.invalid', designation: input.designation, joiningDate: '2027-01-04',
@@ -575,6 +643,72 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.notEqual(replacement, password);
       assert.equal((await request('/auth/login', 'POST', { identifier: generated.employeeId, password, loginType: 'employee' }, false)).status, 401);
       assert.equal((await request('/auth/login', 'POST', { identifier: generated.email, password: replacement, loginType: 'employee' }, false)).status, 200);
+    });
+
+    await t.test('profile edits refresh the next letter and generation publishes the exact email attachment to its owner', async () => {
+      const response = await request('/employees', 'POST', {
+        ...input, email: 'offer-before@example.invalid', joiningDate: offerLetter.joiningDate,
+        basicSalary: 45000, address: 'Home address', offerLetter,
+      });
+      assert.equal(response.status, 201);
+      const created = (await response.json()).data.employee;
+      const employeePath = `/employees/${created.id}`;
+      const letterPath = `${employeePath}/offer-letter`;
+      const read = async () => (await (await request(employeePath, 'GET')).json()).data.employee;
+      const portalPdf = async () => Buffer.from(await (await employeeApi(created.id, ownPdfPath)).arrayBuffer());
+      const original = await portalPdf();
+      assert.deepEqual((await read()).offerLetterUpdates, {});
+
+      const changes = {
+        name: 'Revised Employee', email: 'offer-after@example.invalid', joiningDate: '2027-05-02',
+        department: 'Product', designation: 'Product Designer', address: '', permanentAddress: 'New address',
+        basicSalary: 35000.11,
+      };
+      posted.length = 0;
+      const edit = await request(employeePath, 'PATCH', changes);
+      assert.equal(edit.status, 200);
+      const fresh = await read();
+      assert.deepEqual(fresh.offerLetterUpdates, {
+        fullName: changes.name, address: changes.permanentAddress, department: changes.department,
+        designation: changes.designation, joiningDate: changes.joiningDate, monthlySalary: changes.basicSalary,
+      });
+      assert.deepEqual(fresh.offerLetter, offerLetter);
+      assert.equal((await request(`${letterPath}/resend`, 'POST')).status, 409);
+      assert.deepEqual(await portalPdf(), original);
+      assert.equal(posted.length, 0);
+
+      // Older records must also pick up corrections made before profile tracking was added.
+      await EmployeeDetails.updateOne({ userId: created.id }, { $unset: { offerLetterProfile: 1 } });
+      assert.deepEqual((await read()).offerLetterUpdates, fresh.offerLetterUpdates);
+      const revised = { ...offerLetter, ...fresh.offerLetterUpdates, annualCtc: 420001.32 };
+      const sent = await request(letterPath, 'POST', { ...revised, email: 'override@example.invalid' });
+      assert.equal(sent.status, 200);
+      const result = (await sent.json()).data.employee;
+      assert.deepEqual(result.offerLetter, revised);
+      assert.deepEqual(result.offerLetterUpdates, {});
+      if (redisUrl) {
+        const queue = getQueue(QUEUE_NAMES.email);
+        const job = (attempt) => queue.getJob(idempotentJobOptions('email', `employee-offer-letter:${created.id}:${attempt}`).jobId);
+        const process = createEmailProcessor({ sendEmail: async (message) => posted.push(message) });
+        assert.deepEqual(await process(await job(1)), { delivered: false });
+        assert.deepEqual(await process(await job(2)), { delivered: true });
+      }
+      assert.equal((await read()).offerLetterEmail.status, 'sent');
+      assert.equal(posted.length, 1);
+      const message = posted[0];
+      assert.equal(redisUrl ? message.to : message.to[0].email, changes.email);
+      assert.ok(message.subject.includes(changes.name));
+      const attachment = redisUrl ? message.attachments[0].content : Buffer.from(message.attachment[0].content, 'base64');
+      assert.ok(!attachment.equals(original));
+      assert.deepEqual(await portalPdf(), attachment);
+      assert.deepEqual(Buffer.from(await (await request(`${letterPath}/pdf`, 'GET')).arrayBuffer()), attachment);
+      assert.equal((await employeeApi(otherEmployee.id, `${letterPath}/pdf`)).status, 403);
+      assert.ok((await (await employeeApi(created.id, '/employees/me/offer-letter')).json()).data.available);
+      assert.equal((await request(employeePath, 'PATCH', { phone: '+91 00000 11111' })).status, 200);
+      const afterPhoneEdit = await read();
+      assert.equal(afterPhoneEdit.basicSalary, changes.basicSalary);
+      assert.equal(afterPhoneEdit.permanentAddress, changes.permanentAddress);
+      assert.deepEqual(afterPhoneEdit.offerLetterUpdates, {});
     });
 
     await t.test('permanent employee deletion releases the email and sequence', async () => {

@@ -1,5 +1,5 @@
 import bcrypt from 'bcrypt';
-import { env } from '../config/env.js';
+import { unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
 import { mailer } from '../config/email.js';
 import { logger } from '../config/logger.js';
 import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
@@ -57,7 +57,7 @@ async function dispatchPending(delivery, id, attempt) {
       await enqueueEmail(job);
       return;
     } catch (error) {
-      logger.warn('Client email could not be queued', { code: error.code || 'UNKNOWN' });
+      logger.warn('Email could not be queued', { template: job.template, code: error.code || 'UNKNOWN' });
       if (!mailer) return;
     }
   }
@@ -66,13 +66,18 @@ async function dispatchPending(delivery, id, attempt) {
     return await delivery.model.findById(id).select(`+${delivery.field}`);
   } catch (error) {
     // The account or quote is already saved. A pending job can still be picked up by the worker.
-    logger.warn('Client email delivery status unavailable', { code: error.code || 'UNKNOWN' });
+    logger.warn('Email delivery status unavailable', { template: job.template, code: error.code || 'UNKNOWN' });
   }
 }
 
 export async function dispatchClientInvitation(userId, attempt) {
   const user = await dispatchPending(inviteDelivery, userId, attempt);
   return user?.clientInvite?.status || 'Pending';
+}
+
+export async function dispatchEmployeeInvitation(userId, attempt) {
+  const user = await dispatchPending(employeeInviteDelivery, userId, attempt);
+  return user?.employeeInvite?.status || 'Pending';
 }
 
 export async function dispatchQuoteEmail(quote) {
@@ -86,7 +91,8 @@ function brandedEmail(content) {
 export async function findActiveAccount(id, roleName, session = null) {
   const role = await Role.findOne({ name: roleName }).select('_id').session(session).lean();
   if (!role) return null;
-  return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null }).select('email employeeId firstName').session(session).lean();
+  return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null })
+    .select('email employeeId firstName employeeEmailTypoConfirmed').session(session).lean();
 }
 
 export async function generateClientPdf(record) {
@@ -113,7 +119,7 @@ async function quoteMessage(quote, client) {
 }
 
 function directInvitationMessage(account, role, password) {
-  const login = role === 'Client' ? clientLoginUrl : new URL('/login?type=employee', env.FRONTEND_ORIGIN).href;
+  const login = role === 'Client' ? clientLoginUrl : 'https://beltus.in/login?type=employee';
   return {
     to: account.email,
     subject: `Your Beltus ${role} Portal sign-in details`,
@@ -166,6 +172,9 @@ export async function deliverClientEmail(job, sendEmail) {
     const client = await findActiveAccount(isQuote ? record.clientId : id, delivery.role || 'Client');
     if (!client || (isQuote && record.clientEmail !== client.email)) {
       return finish('Failed', 'The active client or registered email does not match this delivery.');
+    }
+    if (delivery === employeeInviteDelivery && unconfirmedEmployeeEmail(client)) {
+      return finish('Failed', 'Check the work email in Edit employee before resending.');
     }
     if (isQuote) message = await quoteMessage(record, client);
     else {

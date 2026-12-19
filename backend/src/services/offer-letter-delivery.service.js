@@ -1,5 +1,6 @@
 import { EmployeeDetails } from '../models/employee-details.model.js';
 import { User } from '../models/user.model.js';
+import { unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
 import { offerLetterFilename } from './offer-letter.service.js';
 
 export const offerLetterTimeoutCutoff = () => new Date(Date.now() - 5 * 60_000);
@@ -13,7 +14,7 @@ async function claimOfferLetter(userId, attempt) {
     $set: { 'offerLetterEmail.status': 'sending', 'offerLetterEmail.startedAt': new Date() },
   }, { returnDocument: 'after' }).select('offerLetter offerLetterEmail +offerLetterPdf');
   if (!profile) return null;
-  const user = await User.findOne({ _id: userId, isActive: true, deletedAt: null }).select('employeeId email').lean();
+  const user = await User.findOne({ _id: userId, isActive: true, deletedAt: null }).select('employeeId email employeeEmailTypoConfirmed').lean();
   return { user, profile };
 }
 
@@ -43,6 +44,10 @@ export async function deliverOfferLetter({ userId, attempt }, sendEmail, {
   }
   const { user, profile } = record;
   const finish = (status) => updateOfferLetterStatus(userId, status, attempt);
+  if (unconfirmedEmployeeEmail(user)) {
+    await finish({ status: 'failed', lastError: 'Check the work email in Edit employee before resending.' });
+    return { delivered: false };
+  }
   if (!user?.email || !profile.offerLetter || !profile.offerLetterPdf?.length) {
     await finish({
       status: 'failed', lastError: !user?.email ? 'The employee account is unavailable for delivery.'

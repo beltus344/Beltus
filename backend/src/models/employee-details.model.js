@@ -10,6 +10,7 @@ const employeeDetailsSchema = new mongoose.Schema({
   previousSalarySlipMime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
   previousSalarySlipIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'EmployeePreviousSalarySlip' }],
   offerLetter: mongoose.Schema.Types.Mixed,
+  offerLetterProfile: mongoose.Schema.Types.Mixed,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {
     status: { type: String, enum: ['pending', 'sending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },
@@ -21,6 +22,20 @@ const employeeDetailsSchema = new mongoose.Schema({
 }, { timestamps: true, collection: 'employee_details' });
 
 export const EmployeeDetails = mongoose.models.EmployeeDetails || mongoose.model('EmployeeDetails', employeeDetailsSchema);
+
+// A title remains reusable even after its last employee changes roles.
+const designationSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  name: { type: String, required: true, maxlength: 100 },
+}, { collection: 'employee_designations', versionKey: false });
+
+export const EmployeeDesignation = mongoose.models.EmployeeDesignation || mongoose.model('EmployeeDesignation', designationSchema);
+
+export function rememberDesignation(name, session) {
+  return EmployeeDesignation.updateOne(
+    { _id: name.toLowerCase() }, { $setOnInsert: { name } }, { session, upsert: true },
+  );
+}
 
 const previousSalarySlipSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },

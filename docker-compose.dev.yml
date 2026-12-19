@@ -105,6 +105,10 @@ services:
           initial_sync: true
           path: backend/src/config/employee-id.mjs
           target: /app/backend/src/config/employee-id.mjs
+        - action: sync
+          initial_sync: true
+          path: backend/src/config/employee-email.mjs
+          target: /app/backend/src/config/employee-email.mjs
         - action: rebuild
           path: package.json
         - action: rebuild

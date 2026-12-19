@@ -21,6 +21,31 @@ export const offerLetterSchema = z.object({
   probationMonths: z.union([z.literal(3), z.literal(6)]),
 });
 
+// Keep the profile values at issue time separate from the signed letter. An admin
+// can override a field in the letter until its source in the profile changes.
+export function offerProfile(name, details = {}) {
+  const salary = details.basicSalary ?? details.salary;
+  return {
+    fullName: name?.trim() || '',
+    joiningDate: (details.joiningDate || '').slice(0, 10),
+    address: details.address?.trim() || details.permanentAddress?.trim() || '',
+    designation: details.designation?.trim() || '',
+    department: details.department?.trim() || '',
+    monthlySalary: salary == null || salary === '' ? null : Number(salary),
+  };
+}
+
+export function offerProfileUpdates(letter, original, current) {
+  if (!letter) return {};
+  const updates = {};
+  for (const [key, value] of Object.entries(current)) {
+    // Older letters have no profile snapshot. Prefer populated profile fields.
+    if (original ? original[key] === value : value === '' || value == null) continue;
+    if (value !== letter[key]) updates[key] = value ?? '';
+  }
+  return updates;
+}
+
 const dateLabel = (date) => date.split('-').reverse().join('/');
 const salaryFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 

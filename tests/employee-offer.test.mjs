@@ -29,3 +29,27 @@ test('missing offer fields fall back to profile values and CTC follows monthly c
   assert.equal(edited.annualCtc, '300000.12');
   assert.equal(updateOfferLetterField(edited, 'monthlySalary', '').annualCtc, '');
 });
+
+test('employee edits update only the linked fields of the next offer', () => {
+  const offerLetter = {
+    fullName: 'Old name', address: 'Original address', designation: 'Previous role',
+    department: 'Support', joiningDate: '2027-01-04', issueDate: '2026-12-18',
+    probationMonths: 6, monthlySalary: 40000, annualCtc: 515000,
+  };
+  const record = { ...employee, offerLetter };
+  const updates = {
+    fullName: 'New name', address: 'New address', joiningDate: '2027-03-01',
+    designation: 'Sales Lead', department: 'Sales', monthlySalary: 35000.11,
+  };
+  assert.deepEqual(offerLetterValues({ ...record, offerLetterUpdates: updates }), {
+    ...updates, monthlySalary: '35000.11', annualCtc: '420001.32', issueDate: '2026-12-18', probationMonths: '6',
+  });
+  const partial = offerLetterValues({ ...record, offerLetterUpdates: { department: '', address: '' } });
+  assert.equal(partial.department, '');
+  assert.equal(partial.address, '');
+  assert.equal(partial.annualCtc, '515000');
+  assert.equal(partial.fullName, 'Old name');
+  const zero = offerLetterValues({ ...record, offerLetterUpdates: { monthlySalary: 0 } });
+  assert.equal(zero.monthlySalary, '0');
+  assert.equal(zero.annualCtc, '0');
+});

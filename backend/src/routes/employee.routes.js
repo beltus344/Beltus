@@ -7,7 +7,9 @@ import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { employeeSequence, formatEmployeeId } from '../config/employee-id.mjs';
 import { chooseEmployeeId, employeeIdTransaction } from '../services/employee-id.service.js';
 import { removeDeletedEmployeeConflicts, removeEmployeeFiles, removeEmployeeRecords, syncEmployeeId } from '../services/employee-records.service.js';
-import { EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds } from '../models/employee-details.model.js';
+import {
+  EmployeeDesignation, EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds, rememberDesignation,
+} from '../models/employee-details.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
@@ -15,7 +17,11 @@ import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { mailer } from '../config/email.js';
 import { logger } from '../config/logger.js';
 import { latestEmployeeBirthDate } from '../config/employee-birth-date.mjs';
-import { generateOfferLetterPdf, offerLetterFilename, offerLetterSchema } from '../services/offer-letter.service.js';
+import { employeeEmailSuggestion, unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
+import { dispatchEmployeeInvitation } from '../services/client-quote-delivery.service.js';
+import {
+  generateOfferLetterPdf, offerLetterFilename, offerLetterSchema, offerProfile, offerProfileUpdates,
+} from '../services/offer-letter.service.js';
 import { deliverOfferLetter, offerLetterTimeoutCutoff, unconfirmedDelivery } from '../services/offer-letter-delivery.service.js';
 import { readEmployeeBirthdays } from '../services/employee-birthday.service.js';
 
@@ -47,6 +53,7 @@ const detailsSchema = z.object({
   employeeId: z.string().trim().toUpperCase().max(32).optional(),
   name: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254),
+  confirmWorkEmail: z.string().trim().toLowerCase().max(254).optional(),
   password: z.string().min(8, 'Use at least 8 characters.').max(128).optional(),
   phone: z.string().trim().max(40).optional().default(''),
   dob: z.string()
@@ -57,7 +64,7 @@ const detailsSchema = z.object({
     .optional(),
   gender: z.string().max(40).optional().default(''),
   department: z.string().trim().max(100).optional(),
-  designation: z.string().trim().min(1).max(100),
+  designation: z.string().trim().min(1, 'Select or enter a designation.').max(100).transform((name) => name.replace(/\s+/g, ' ')),
   joiningDate: z.string().max(20).optional().default(''),
   employmentType: z.string().max(40).optional().default('Full-time'),
   experience: experienceSchema.optional(),
@@ -134,11 +141,27 @@ async function appendPreviousSalarySlips(profile, files, session) {
 }
 
 function profileFields(input) {
-  return Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'password', 'status', 'employeeId'].includes(key)));
+  return Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'confirmWorkEmail', 'password', 'status', 'employeeId'].includes(key)));
+}
+
+function checkWorkEmail({ email, confirmWorkEmail }) {
+  const suggestion = employeeEmailSuggestion(email);
+  if (suggestion && confirmWorkEmail !== email.toLowerCase()) {
+    throw new HttpError(422, 'EMPLOYEE_EMAIL_CHECK', `Did you mean ${suggestion}? Check the work email before sending sign-in details and the offer letter.`);
+  }
+  return Boolean(suggestion);
+}
+
+function checkRecipient(user) {
+  if (unconfirmedEmployeeEmail(user)) {
+    throw new HttpError(409, 'EMPLOYEE_EMAIL_CHECK', 'Check the work email in Edit employee before resending.');
+  }
 }
 
 function formatEmployee(user, detailsRecord) {
   const details = detailsRecord?.details ?? user.employeeProfile;
+  const name = detailsRecord?.name || `${user.firstName} ${user.lastName}`.trim();
+  const offerLetter = detailsRecord?.offerLetter ?? details?.offerLetter;
   const slipIds = previousSalarySlipIds(detailsRecord);
   const delivery = detailsRecord?.offerLetterEmail;
   const stalled = delivery?.status === 'sending' && delivery.startedAt < offerLetterTimeoutCutoff();
@@ -146,11 +169,12 @@ function formatEmployee(user, detailsRecord) {
     ...(details || {}),
     id: String(user._id),
     employeeId: user.employeeId,
-    name: detailsRecord?.name || `${user.firstName} ${user.lastName}`.trim(),
+    name,
     email: user.email,
     hasPreviousSalarySlip: slipIds.length > 0,
     previousSalarySlipIds: slipIds,
-    offerLetter: detailsRecord?.offerLetter ?? details?.offerLetter,
+    offerLetter,
+    offerLetterUpdates: offerProfileUpdates(offerLetter, detailsRecord?.offerLetterProfile, offerProfile(name, details)),
     ...(user.employeeInvite?.status && { invitationStatus: user.employeeInvite.status }),
     offerLetterEmail: stalled ? { status: 'failed', attempt: delivery.attempt, lastError: unconfirmedDelivery }
       : delivery || { status: 'not-sent', attempt: 0, sentAt: null, lastError: '' },
@@ -174,7 +198,7 @@ async function findEmployee(id, { activeOnly = true } = {}) {
   const role = await Role.findOne({ name: 'Employee' }).select('_id').lean();
   const user = role && /^[a-f\d]{24}$/i.test(id) && await User.findOne({
     _id: id, roles: role._id, deletedAt: null, ...(activeOnly && { isActive: true }),
-  }).lean();
+  }).select('+employeeInvite +employeeEmailTypoConfirmed').lean();
   if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', activeOnly ? 'An active employee account was not found.' : 'Employee account was not found.');
   return user;
 }
@@ -246,13 +270,6 @@ function offerLetterWorkerOnline(record) {
   return record?.offerLetterEmail?.status === 'pending' ? emailWorkerOnline() : undefined;
 }
 
-function enqueueEmployeeInvitation(userId, attempt) {
-  return enqueueEmail({
-    template: 'employee-invitation', userId: String(userId), attempt,
-    idempotencyKey: `employee-invitation-${userId}-${attempt}`,
-  });
-}
-
 router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (request, response) => {
   const profile = await EmployeeDetails.exists({ userId: request.user.id, offerLetterPdf: { $exists: true } });
   response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { available: Boolean(profile) } });
@@ -270,13 +287,19 @@ router.use(authenticate, requirePermission('employees.manage'));
 
 router.get('/', async (_request, response) => {
   const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
-  if (!employeeRole) return response.json({ ok: true, data: { employees: [] } });
+  if (!employeeRole) return response.json({ ok: true, data: { employees: [], designations: [] } });
   const users = await User.find({ roles: employeeRole._id, deletedAt: null }).select('+employeeInvite').sort({ createdAt: -1 }).lean();
   const userIds = users.map((user) => user._id);
-  const details = await EmployeeDetails.find({ userId: { $in: userIds } }).lean();
+  const [details, designations] = await Promise.all([
+    EmployeeDetails.find({ userId: { $in: userIds } }).lean(),
+    EmployeeDesignation.distinct('name'),
+  ]);
   const detailsByUserId = new Map(details.map((item) => [String(item.userId), item]));
   response.set('Cache-Control', 'private, no-store');
-  response.json({ ok: true, data: { employees: users.map((user) => formatEmployee(user, detailsByUserId.get(String(user._id)))) } });
+  response.json({ ok: true, data: {
+    employees: users.map((user) => formatEmployee(user, detailsByUserId.get(String(user._id)))),
+    designations,
+  } });
 });
 
 router.get('/next-id', async (request, response) => {
@@ -300,6 +323,7 @@ router.get('/:id', async (request, response, next) => {
 router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
   try {
     const { offerLetter, ...input } = createEmployeeSchema.parse(employeeFormBody(request));
+    const employeeEmailTypoConfirmed = checkWorkEmail(input);
     const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase(), deletedAt: null })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
@@ -321,6 +345,7 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
       const [user] = await User.create([{
         employeeId,
         email: input.email,
+        employeeEmailTypoConfirmed,
         passwordHash,
         ...(automaticPassword && {
           employeeInvite: { status: 'Pending', attempt: 1, passwordMode: 'direct', updatedAt: new Date() },
@@ -332,22 +357,31 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
       }], { session });
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details,
-        ...(offerLetter && { offerLetter, offerLetterPdf, offerLetterEmail: { status: 'pending', attempt: 1 } }),
+        ...(offerLetter && {
+          offerLetter, offerLetterPdf, offerLetterProfile: offerProfile(input.name, details),
+          offerLetterEmail: { status: 'pending', attempt: 1 },
+        }),
       }], { session });
       if (request.files?.length) {
         await appendPreviousSalarySlips(profile, request.files, session);
         await profile.save({ session });
       }
+      await rememberDesignation(input.designation, session);
       return { user, profile, files };
     });
     if (!await removeEmployeeFiles(files)) logger.warn('Some previous employee files could not be removed.');
     let employeeDetails = profile;
     const userId = String(user._id);
     let accountEmailQueued = false;
+    let invitationStatus;
     try {
-      if (automaticPassword) await enqueueEmployeeInvitation(userId, 1);
-      else await enqueueEmail({ template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
-      accountEmailQueued = true;
+      if (automaticPassword) {
+        invitationStatus = await dispatchEmployeeInvitation(userId, 1);
+        accountEmailQueued = invitationStatus === 'Pending';
+      } else {
+        await enqueueEmail({ template: 'employee-account-created', userId, idempotencyKey: `employee-account-created:${userId}` });
+        accountEmailQueued = true;
+      }
     } catch (error) {
       logger.warn('Employee account email was not queued', { code: error.code || 'UNKNOWN' });
     }
@@ -355,7 +389,9 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
       await dispatchOfferLetter(user._id, 1, { preferWorker: true });
       employeeDetails = await EmployeeDetails.findOne({ userId: user._id });
     }
-    response.status(201).json({ ok: true, data: { employee: formatEmployee(user, employeeDetails), accountEmailQueued } });
+    const employee = formatEmployee(user, employeeDetails);
+    if (invitationStatus) employee.invitationStatus = invitationStatus;
+    response.status(201).json({ ok: true, data: { employee, accountEmailQueued } });
   } catch (error) {
     if (error?.code === 11000 && (error.keyPattern?.employeeId || error.keyValue?.employeeId)) {
       return next(new HttpError(409, 'EMPLOYEE_ID_EXISTS', 'That employee ID was already assigned. Try creating the employee again.'));
@@ -370,8 +406,13 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
 
 router.post('/:id/retry-invitation', async (request, response) => {
   const user = await findEmployee(request.params.id);
+  checkRecipient(user);
+  if (user.employeeInvite?.status === 'Pending' && request.body?.retryPending === true) {
+    const invitationStatus = await dispatchEmployeeInvitation(user._id, user.employeeInvite.attempt);
+    return response.json({ ok: true, data: { invitationStatus } });
+  }
   const updated = await User.findOneAndUpdate({
-    _id: user._id, isActive: true, deletedAt: null, 'employeeInvite.status': { $nin: ['Pending', 'Sending'] },
+    _id: user._id, email: user.email, isActive: true, deletedAt: null, 'employeeInvite.status': { $nin: ['Pending', 'Sending'] },
   }, {
     $set: {
       employeeInvitePasswordPending: true,
@@ -383,12 +424,8 @@ router.post('/:id/retry-invitation', async (request, response) => {
     $unset: { 'employeeInvite.reason': '' },
   }, { returnDocument: 'after' }).select('+employeeInvite').lean();
   if (!updated) throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'A sign-in email is already queued or the employee account is no longer active.');
-  try {
-    await enqueueEmployeeInvitation(user._id, updated.employeeInvite.attempt);
-  } catch (error) {
-    logger.warn('Employee sign-in email will be retried by the worker', { code: error.code || 'UNKNOWN' });
-  }
-  response.json({ ok: true, data: { invitationStatus: 'Pending' } });
+  const invitationStatus = await dispatchEmployeeInvitation(user._id, updated.employeeInvite.attempt);
+  response.json({ ok: true, data: { invitationStatus } });
 });
 
 router.get('/:id/offer-letter/pdf', async (request, response) => {
@@ -403,19 +440,27 @@ router.get('/:id/previous-salary-slip', async (request, response) => {
 
 router.post('/:id/offer-letter', async (request, response) => {
   const user = await findEmployee(request.params.id);
+  checkRecipient(user);
   const offerLetter = offerLetterSchema.parse(request.body);
   const offerLetterPdf = await generateOfferLetterPdf(offerLetter);
-  await EmployeeDetails.updateOne({ userId: user._id }, {
+  const profile = await EmployeeDetails.findOneAndUpdate({ userId: user._id }, {
     $setOnInsert: {
       employeeId: user.employeeId, email: user.email,
       name: `${user.firstName} ${user.lastName}`.trim(), details: user.employeeProfile || {},
     },
-  }, { upsert: true });
-  await saveAndSendOfferLetter(user, response, { offerLetter, offerLetterPdf });
+  }, { upsert: true, returnDocument: 'after' }).select('name details').lean();
+  await saveAndSendOfferLetter(user, response, {
+    offerLetter, offerLetterPdf, offerLetterProfile: offerProfile(profile.name, profile.details),
+  });
 });
 
 router.post('/:id/offer-letter/resend', async (request, response) => {
   const user = await findEmployee(request.params.id);
+  checkRecipient(user);
+  const profile = await EmployeeDetails.findOne({ userId: user._id }).lean();
+  if (Object.keys(formatEmployee(user, profile).offerLetterUpdates).length) {
+    throw new HttpError(409, 'OFFER_LETTER_OUTDATED', 'Employee details changed. Use Generate and send to update the PDF.');
+  }
   await saveAndSendOfferLetter(user, response, {});
 });
 
@@ -470,7 +515,10 @@ async function saveAndSendOfferLetter(user, response, update) {
 
 router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
   try {
-    const input = editEmployeeSchema.parse(employeeFormBody(request));
+    const body = employeeFormBody(request);
+    const parsed = editEmployeeSchema.parse(body);
+    // A partial Zod schema can still supply creation defaults for omitted fields.
+    const input = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(body, key)));
     const transaction = input.employeeId !== undefined || input.joiningDate || input.email
       ? employeeIdTransaction : (work) => User.db.transaction(work);
     const { user, details, files, releasedEmployeeNumber } = await transaction(async (session) => {
@@ -499,7 +547,10 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
         user.firstName = firstName;
         user.lastName = lastParts.join(' ') || firstName;
       }
-      if (input.email) user.email = input.email.toLowerCase();
+      if (input.email) {
+        user.employeeEmailTypoConfirmed = checkWorkEmail(input);
+        user.email = input.email.toLowerCase();
+      }
       if (input.password) {
         user.passwordHash = await bcrypt.hash(input.password, 12);
         user.employeeInvitePasswordPending = false;
@@ -532,6 +583,7 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
       }
       await details.save({ session });
       await user.save({ session });
+      if (input.designation) await rememberDesignation(input.designation, session);
       const releasedEmployeeNumber = Number.isSafeInteger(sequence) && sequence !== employeeSequence(user.employeeId)
         ? sequence : undefined;
       return { user, details, files, releasedEmployeeNumber };

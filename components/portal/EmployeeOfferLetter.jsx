@@ -103,9 +103,10 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
   const record = result?.employee;
   const status = record?.offerLetterEmail?.status;
   const sending = status === 'sending';
-  const saved = record && offerLetterValues(record);
-  const values = draft ?? saved;
-  const changed = Boolean(draft && Object.keys(saved).some((key) => draft[key] !== saved[key]));
+  const initial = record && offerLetterValues(record);
+  const values = draft ?? initial;
+  const profileChanged = Object.keys(record?.offerLetterUpdates ?? {}).length > 0;
+  const changed = profileChanged || Boolean(draft && Object.keys(initial).some((key) => draft[key] !== initial[key]));
 
   useEffect(() => {
     if (busy || (record && status !== 'pending' && status !== 'sending')) return;
@@ -155,7 +156,7 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
       <div className="crm-modal-heading">
         <div>
           <h2 id="employee-offer-letter-title">Offer letter</h2>
-          <p>{record?.name ?? employee.name} · {employee.employeeId}</p>
+          <p>{record?.name ?? employee.name} · {record?.employeeId ?? employee.employeeId}</p>
           {record && <p>The PDF will appear in the employee portal and be emailed to {record.email}.</p>}
         </div>
         <button className="crm-icon-button" type="button" onClick={() => { if (record) onSaved(record); onClose(); }} disabled={busy} aria-label="Close offer letter"><X size={18} /></button>
@@ -172,11 +173,14 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         void submit(readOfferLetter(new FormData(event.currentTarget)));
       }}>
         <OfferLetterFields values={values} disabled={busy} onFieldChange={(name, value) => {
-          setDraft((current) => updateOfferLetterField(current ?? saved, name, value));
+          setDraft((current) => updateOfferLetterField(current ?? initial, name, value));
         }} />
         {error && <p role="alert">{error}</p>}
-        {!busy && record.offerLetter && <p role={status === 'failed' ? 'alert' : 'status'}>{deliveryMessage(result)}</p>}
-        {record.offerLetter && changed && <p>Use Generate and send to include your changes in the PDF.</p>}
+        {!busy && record.offerLetter && !changed && <p role={status === 'failed' ? 'alert' : 'status'}>{deliveryMessage(result)}</p>}
+        {record.offerLetter && changed && <p className="crm-form-wide" role="status">
+          {profileChanged && 'The form includes updated employee details. '}
+          The current PDF still shows the previous version. Use <strong>Generate and send</strong> to replace it in the employee portal and email the updated PDF.
+        </p>}
         <div className="crm-form-actions">
           {record.offerLetter && <button type="button" className="crm-secondary-button" onClick={() => submit()} disabled={busy || sending || changed}>{status === 'pending' ? 'Retry queued email' : 'Resend PDF'}</button>}
           <button type="submit" className="crm-primary-button" disabled={busy || sending}><Mail size={16} /> {busy ? 'Sending…' : 'Generate and send'}</button>
