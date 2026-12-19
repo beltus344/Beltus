@@ -51,14 +51,13 @@ function toForm(quote) {
   };
 }
 
-export default function QuoteManagement({ role = 'admin', clients: adminClients = [], onClientCreated }) {
+export default function QuoteManagement({ role = 'admin', onClientCreated }) {
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
   const [quotes, setQuotes] = useState([]);
   const [packages, setPackages] = useState([]);
-  const [employeeClients, setEmployeeClients] = useState(null);
-  const clients = isEmployee ? employeeClients || [] : adminClients;
+  const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -99,29 +98,25 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
         const quoteResult = await quoteRequest;
         setQuotes(quoteResult.quotes || []);
       } else {
-        const employeeClientRequest = isEmployee ? apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
-          setEmployeeClients(null);
+        const clientRequest = apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
           setError('Could not load clients for quotes. Select Refresh to try again.');
-          return null;
-        }) : null;
-        const [quoteResult, packageResult, employeeClientResult] = await Promise.all([
+          return { clients: [] };
+        });
+        const [quoteResult, packageResult, clientResult] = await Promise.all([
           quoteRequest,
           apiRequest('/packages', { cache: 'no-store' }).catch(() => ({ packages: [] })),
-          employeeClientRequest,
+          clientRequest,
         ]);
         setQuotes(quoteResult.quotes || []);
         setPackages(packageResult.packages || []);
-        if (employeeClientResult) setEmployeeClients((current) => {
-          const loaded = employeeClientResult.clients || [];
-          return [...loaded, ...(current || []).filter(({ id }) => !loaded.some((client) => client.id === id))];
-        });
+        setClients(clientResult.clients || []);
       }
     } catch (loadError) { if (!silent) setError(loadError.message || 'Could not load quotes from the CRM backend.'); }
     finally {
       quoteRefreshInFlight.current = false;
       if (!silent) setLoading(false);
     }
-  }, [isEmployee]);
+  }, []);
   useEffect(() => {
     void loadQuotes();
     const interval = window.setInterval(() => {
@@ -129,6 +124,17 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
     }, 5000);
     return () => window.clearInterval(interval);
   }, [loadQuotes]);
+
+  // Keep older quotes searchable even when their account is no longer eligible for a new quote.
+  const filterClients = useMemo(() => {
+    const options = new Map(clients.map((client) => [client.id, client]));
+    for (const quote of quotes) {
+      if (quote.clientId && !options.has(quote.clientId)) {
+        options.set(quote.clientId, { id: quote.clientId, name: quote.clientName, company: quote.clientCompany });
+      }
+    }
+    return Array.from(options.values());
+  }, [clients, quotes]);
 
   const filteredQuotes = useMemo(() => quotes.filter((quote) => {
     const matchesStatus = statusFilter === 'All' || quote.status === statusFilter;
@@ -176,7 +182,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
   const addClientToQuote = async (formData) => {
     const result = await apiRequest('/clients', { method: 'POST', body: { ...clientFormPayload(formData), sendInvitation: true } });
     const client = result.client;
-    if (isEmployee) setEmployeeClients((current) => [client, ...(current || []).filter(({ id }) => id !== client.id)]);
+    setClients((current) => [client, ...current.filter(({ id }) => id !== client.id)]);
     onClientCreated?.(client);
     setForm((current) => ({ ...current, clientId: client.id }));
     setCreatedClient(client);
@@ -315,12 +321,12 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
   const countFor = (status) => status === 'All' ? quotes.length : quotes.filter((quote) => quote.status === status).length;
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>{isAdmin ? 'Send a quote, then issue an invoice here or wait for client acceptance.' : 'Create and track client quotations and invoices.'}</p></div><div className="crm-package-heading-actions crm-quotes-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={16} /> Create quote</button></div></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>{isAdmin ? 'Send a quote, then issue an invoice here or wait for client acceptance.' : 'Create and track client quotations and invoices.'}</p></div><div className="crm-package-heading-actions crm-quotes-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate} disabled={loading}><Plus size={16} /> Create quote</button></div></div>
     {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
     {error && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
     <section className="crm-panel crm-full-panel crm-quotes-panel">
       <div className="crm-quote-status-filters">{filterStatuses.map((status) => <button key={status} type="button" className={statusFilter === status ? 'active' : ''} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status} <span>{countFor(status)}</span></button>)}</div>
-      <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Quote, invoice or client" aria-label="Search quotes, invoices or clients" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
+      <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Quote, invoice or client" aria-label="Search quotes, invoices or clients" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{filterClients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
       <div className="crm-quote-list-controls">
         <div className="crm-quote-bulk-controls">
           <label>Bulk actions<select value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}>

@@ -13,13 +13,13 @@ export async function registeredClientPhone(userId, session = null) {
   return user?.clientProfile?.phone ?? '';
 }
 
-export async function getOrCreateClientDetails(user) {
+export async function getOrCreateClientDetails(user, name = clientName(user)) {
   return ClientDetails.findOneAndUpdate(
     { userId: user._id },
     { $setOnInsert: {
       clientId: user.employeeId,
       email: user.email,
-      name: clientName(user),
+      name,
       details: user.clientProfile || {},
     } },
     { upsert: true, new: true, setDefaultsOnInsert: true },

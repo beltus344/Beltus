@@ -664,9 +664,12 @@ test('employee registration generates unique joining-date IDs for the profile an
         department: 'Product', designation: 'Product Designer', address: '', permanentAddress: 'New address',
         basicSalary: 35000.11,
       };
+      const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
+      await PasswordResetToken.create({ userId: created.id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60000) });
       posted.length = 0;
       const edit = await request(employeePath, 'PATCH', changes);
       assert.equal(edit.status, 200);
+      assert.equal(await PasswordResetToken.exists({ userId: created.id }), null);
       const fresh = await read();
       assert.deepEqual(fresh.offerLetterUpdates, {
         fullName: changes.name, address: changes.permanentAddress, department: changes.department,

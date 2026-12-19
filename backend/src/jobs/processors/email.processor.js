@@ -54,6 +54,7 @@ export function createEmailProcessor({
       await clearResetTokens(user._id);
       await saveResetToken({
         userId: user._id,
+        email: user.email,
         tokenHash: createHash('sha256').update(token).digest('hex'),
         expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       });

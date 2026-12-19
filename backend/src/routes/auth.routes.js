@@ -9,6 +9,7 @@ import { User } from '../models/user.model.js';
 import { EmployeeDetails, previousSalarySlipIds } from '../models/employee-details.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
+import { revokePreviousAccess } from '../services/account-access.service.js';
 import { getOrCreateClientDetails } from '../services/client-details.service.js';
 import { HttpError } from '../utils/http-error.js';
 
@@ -66,7 +67,7 @@ async function safeUser(user) {
     employeeId: user.employeeId,
     email: user.email,
     profileImage: user.profileImage || null,
-    name: `${user.firstName} ${user.lastName}`.trim(),
+    name: clientDetails?.name || `${user.firstName} ${user.lastName}`.trim(),
     role,
     ...(quoteClientAdmin && { quoteClientAdmin: true }),
     ...(role === 'client' ? {
@@ -126,6 +127,7 @@ router.post('/forgot-password', async (request, response, next) => {
       await PasswordResetToken.deleteMany({ userId: user._id });
       await PasswordResetToken.create({
         userId: user._id,
+        email: user.email,
         tokenHash: hashToken(token),
         expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       });
@@ -162,10 +164,7 @@ router.post('/reset-password', async (request, response, next) => {
       { $set: { passwordHash: await bcrypt.hash(password, 12) }, $unset: { clientInvitePasswordPending: '', employeeInvitePasswordPending: '' } },
     );
     if (!updated.matchedCount) throw new HttpError(400, 'INVALID_RESET_TOKEN', 'This reset link is invalid or expired. Request a new password reset link.');
-    await Promise.all([
-      PasswordResetToken.deleteMany({ userId: reset.userId }),
-      RefreshSession.updateMany({ userId: reset.userId, revokedAt: null }, { $set: { revokedAt: new Date() } }),
-    ]);
+    await revokePreviousAccess(reset.userId);
     response.json({ ok: true, data: { passwordChanged: true } });
   } catch (error) { next(error); }
 });
@@ -197,9 +196,10 @@ router.get('/me', authenticate, async (request, response, next) => {
     if (profile.role === 'employee') {
       const employeeDetails = await EmployeeDetails.findOne({ userId: user._id }).lean();
       const slipIds = previousSalarySlipIds(employeeDetails);
+      profile.name = employeeDetails?.name || profile.name;
       profile.employeeProfile = {
         ...(employeeDetails?.details || user.employeeProfile || {}),
-        name: employeeDetails?.name || profile.name,
+        name: profile.name,
         hasPreviousSalarySlip: slipIds.length > 0,
         previousSalarySlipIds: slipIds,
       };

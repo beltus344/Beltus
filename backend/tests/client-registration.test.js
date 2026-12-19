@@ -8,7 +8,7 @@ if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
   throw new Error('Use a disposable loopback MongoDB server for this test.');
 }
 
-test('employees can register client logins while client management remains restricted', { skip: !mongoUri }, async () => {
+test('employees can register client logins while client management remains restricted', { skip: !mongoUri }, async (t) => {
   Object.assign(process.env, {
     NODE_ENV: 'test',
     MONGODB_URI: mongoUri,
@@ -23,6 +23,8 @@ test('employees can register client logins while client management remains restr
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
   const { ClientDetails } = await import('../src/models/client-details.model.js');
+  const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
+  const { RefreshSession } = await import('../src/models/refresh-session.model.js');
 
   await mongoose.connect(mongoUri, { dbName: `client_registration_test_${randomUUID().replaceAll('-', '')}` });
   const server = app.listen(0, '127.0.0.1');
@@ -44,7 +46,7 @@ test('employees can register client logins while client management remains restr
     ]);
     const input = {
       name: 'Client Fixture', company: 'Fixture Company', email: 'new-client@example.invalid',
-      password: 'client-test-initial-password', service: 'Web development', notes: 'Test registration',
+      password: 'client-test-initial-password', phone: '+91 90000 12345', service: 'Web development', notes: 'Test registration',
     };
     const api = `http://127.0.0.1:${server.address().port}/api/v1`;
     const request = (path, method, user, body) => fetch(api + path, {
@@ -93,6 +95,59 @@ test('employees can register client logins while client management remains restr
     assert.equal(list.status, 200);
     assert.ok((await list.json()).data.clients.some(({ id }) => id === created.id));
     assert.equal((await request('/clients', 'POST', admin, { ...input, email: 'admin-created@example.invalid' })).status, 201);
+
+    const path = `/clients/${created.id}`;
+    const update = async (changes) => {
+      const response = await request(path, 'PATCH', admin, changes);
+      assert.equal(response.status, 200);
+      return (await response.json()).data.client;
+    };
+    await t.test('deactivation blocks access and reactivation keeps both copies of the client profile', async () => {
+      const profile = { company: input.company, phone: input.phone, service: input.service, notes: input.notes };
+      const disabled = await update({ status: 'Inactive' });
+      assert.equal((await request('/clients/me', 'GET', created)).status, 401);
+      const enabled = await update({ status: 'Active' });
+      assert.deepEqual(disabled, { ...created, status: 'Inactive' });
+      assert.deepEqual(enabled, created);
+      assert.deepEqual((await User.findById(created.id)).clientProfile, profile);
+      assert.deepEqual((await ClientDetails.findOne({ userId: created.id })).details, profile);
+      assert.equal((await request('/clients/me', 'GET', created)).status, 200);
+    });
+
+    await t.test('client and admin edits preserve a single name and fields omitted from the form', async () => {
+      const edit = await request('/clients/me', 'PATCH', created, { name: 'Riya', company: 'Updated Company' });
+      assert.equal(edit.status, 200);
+      const expected = { ...created, name: 'Riya', company: 'Updated Company' };
+      assert.deepEqual((await edit.json()).data.client, expected);
+      const account = { userId: created.id };
+      await PasswordResetToken.create({ ...account, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60000) });
+      assert.equal((await request(path, 'PATCH', admin, { email: admin.email })).status, 409);
+      assert.ok(await PasswordResetToken.exists(account));
+      assert.equal((await request('/clients/me', 'PATCH', created, { ...expected, status: 'Inactive' })).status, 422);
+      const email = 'edited-client@example.invalid';
+      assert.deepEqual(await update({ email, notes: '' }), { ...expected, email, notes: '' });
+      assert.equal(await PasswordResetToken.exists(account), null);
+      const stored = await User.findById(created.id);
+      assert.equal(stored.clientProfile.company, expected.company);
+      assert.equal(stored.clientProfile.notes, '');
+      const login = await request('/auth/login', 'POST', null, { identifier: email, password: input.password, loginType: 'client' });
+      assert.equal(login.status, 200);
+      assert.equal((await login.json()).data.user.name, expected.name);
+      assert.equal((await ClientDetails.findOne({ userId: created.id })).email, email);
+    });
+
+    await t.test('replacing a client password retires earlier reset links and refresh sessions', async () => {
+      const account = { userId: created.id };
+      const credentials = { identifier: created.clientId, password: input.password, loginType: 'client' };
+      assert.equal((await request('/auth/login', 'POST', null, credentials)).status, 200);
+      await PasswordResetToken.create({ ...account, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 60000) });
+      const password = 'replacement-test-password';
+      await update({ password });
+      assert.equal(await PasswordResetToken.exists(account), null);
+      assert.equal(await RefreshSession.exists({ ...account, revokedAt: null }), null);
+      assert.equal((await request('/auth/login', 'POST', null, credentials)).status, 401);
+      assert.equal((await request('/auth/login', 'POST', null, { ...credentials, password })).status, 200);
+    });
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await mongoose.connection.dropDatabase();

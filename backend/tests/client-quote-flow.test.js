@@ -132,6 +132,9 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     const failedInvite = jobs.find(({ data }) => data.template === 'client-invitation' && data.userId === primary[0].client.id);
     const rejectInvitation = createEmailProcessor({ sendEmail: async () => { throw new Error('Brevo rejected the email (HTTP 401).'); } });
     assert.deepEqual(await rejectInvitation(failedInvite), { delivered: false });
+    const edited = await expect(`/clients/${primary[0].client.id}`, 'PATCH', admin, { company: 'Example Company' });
+    assert.equal(edited.client.invitationStatus, 'Failed');
+    assert.equal(edited.client.phone, primary[0].client.phone);
     const retryPath = `/clients/${primary[0].client.id}/retry-invitation`;
     await expect(retryPath, 'POST', employee, undefined, 403);
     await expect(retryPath, 'POST', primary[0].client, undefined, 403);
@@ -464,6 +467,36 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assertClientTemplate(outgoing[1].attachments[0].content);
       assert.deepEqual(await processEmail({ data: { template: 'client-invitation', userId: client.id, attempt: 1, idempotencyKey: 'late-invite' } }), { delivered: false });
       assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'late-quote' } }), { delivered: false });
+    });
+
+    await t.test('only active clients appear in quote selection and password resets follow the saved address', async () => {
+      const { client } = await expect('/clients', 'POST', admin, {
+        name: 'Riya', company: 'Example', email: 'original@example.invalid', password: 'original-test-password',
+      }, 201);
+      const path = `/clients/${client.id}`;
+      const requestLink = async (email) => {
+        let message;
+        mailer.sendMail.mock.mockImplementationOnce(async (outgoing) => { message = outgoing; });
+        await expect('/auth/forgot-password', 'POST', null, { email });
+        assert.equal(message.to, email);
+        assert.equal((await PasswordResetToken.findOne({ userId: client.id })).email, email);
+        return message.text.match(/token=([a-f0-9]{64})/)[1];
+      };
+      const previous = await requestLink(client.email);
+      const email = 'updated@example.invalid';
+      const password = 'client-new-test-password';
+      await expect(path, 'PATCH', admin, { email });
+      await expect('/auth/reset-password', 'POST', null, { token: previous, password }, 400);
+      const token = await requestLink(email);
+      await expect('/auth/reset-password', 'POST', null, { token, password });
+      await expect('/auth/login', 'POST', null, { identifier: email, password, loginType: 'client' });
+      for (const status of ['Inactive', 'Active']) {
+        await expect(path, 'PATCH', admin, { status });
+        for (const staff of [admin, employee]) {
+          const { clients } = await expect('/quotes/clients', 'GET', staff);
+          assert.equal(clients.some(({ id }) => id === client.id), status === 'Active');
+        }
+      }
     });
 
     const { setName } = await mongoose.connection.db.admin().command({ hello: 1 });

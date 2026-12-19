@@ -511,11 +511,6 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           const raw = workspaceConnection.current ? workspaceConnection.current.initialValue : window.localStorage.getItem(storageKey);
           saved = JSON.parse(raw || 'null');
         } catch { /* Keep the starter CRM data if local data is unreadable. */ }
-        if (user.role === 'admin') {
-          const clientResult = await apiRequest('/clients');
-          if (!active) return;
-          setClients(clientResult.clients);
-        }
         let projectRecords = [];
         if (['admin', 'employee'].includes(user.role)) {
           try {
@@ -976,7 +971,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} isEmployee={session?.role === 'employee'} />}
 
           {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
-            <QuoteManagement role={session.role} clients={clients} onClientCreated={rememberClient} />
+            <QuoteManagement role={session.role} onClientCreated={rememberClient} />
           )}
 
           {section === 'blog' && session?.role === 'admin' && <BlogManagement />}

@@ -12,6 +12,7 @@ import {
 } from '../models/employee-details.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
+import { saveAccountChanges } from '../services/account-access.service.js';
 import { HttpError } from '../utils/http-error.js';
 import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { mailer } from '../config/email.js';
@@ -582,7 +583,7 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
         await EmployeePreviousSalarySlip.deleteMany({ userId: user._id }, { session });
       }
       await details.save({ session });
-      await user.save({ session });
+      await saveAccountChanges(user, session);
       if (input.designation) await rememberDesignation(input.designation, session);
       const releasedEmployeeNumber = Number.isSafeInteger(sequence) && sequence !== employeeSequence(user.employeeId)
         ? sequence : undefined;

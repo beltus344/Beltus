@@ -9,6 +9,7 @@ import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
+import { saveAccountChanges } from '../services/account-access.service.js';
 import { clientName, getOrCreateClientDetails } from '../services/client-details.service.js';
 import { dispatchClientInvitation } from '../services/client-quote-delivery.service.js';
 import { HttpError } from '../utils/http-error.js';
@@ -19,16 +20,12 @@ const clientSchema = z.object({
   company: z.string().trim().min(1).max(160),
   email: z.string().trim().email().max(254),
   password: z.string().min(12).max(128).optional(),
-  phone: z.string().trim().max(40).optional().default(''),
-  service: z.string().trim().max(160).optional().default(''),
-  notes: z.string().trim().max(1000).optional().default(''),
+  phone: z.string().trim().max(40).optional(),
+  service: z.string().trim().max(160).optional(),
+  notes: z.string().trim().max(1000).optional(),
   status: z.enum(['Active', 'Inactive']).optional(),
 });
-const clientProfileSchema = z.object({
-  name: z.string().trim().min(2).max(160),
-  company: z.string().trim().min(1).max(160),
-  phone: z.string().trim().max(40).default(''),
-}).strict();
+const clientProfileSchema = clientSchema.pick({ name: true, company: true, phone: true }).strict();
 
 function formatClient(user, clientDetails = null) {
   return {
@@ -41,6 +38,32 @@ function formatClient(user, clientDetails = null) {
     ...(user.clientInvite?.status && { invitationStatus: user.clientInvite.status }),
     ...(user.clientInvite && user.clientInvite.passwordMode !== 'direct' && { legacyInvitation: true }),
   };
+}
+
+async function saveClientProfile(user, input) {
+  // Only mirror submitted fields. An access or password change should leave the profile untouched.
+  const changes = {};
+  if (input.name !== undefined) {
+    const [firstName, ...lastParts] = input.name.split(/\s+/);
+    user.firstName = firstName;
+    user.lastName = lastParts.join(' ') || firstName;
+    changes.name = input.name;
+  }
+  if (input.email !== undefined) {
+    user.email = input.email;
+    changes.email = user.email;
+  }
+  for (const key of ['company', 'phone', 'service', 'notes']) {
+    if (input[key] === undefined) continue;
+    user.set(`clientProfile.${key}`, input[key]);
+    changes[`details.${key}`] = input[key];
+  }
+  await saveAccountChanges(user);
+  if (!Object.keys(changes).length) return getOrCreateClientDetails(user);
+  const details = await ClientDetails.findOneAndUpdate(
+    { userId: user._id }, { $set: changes }, { new: true },
+  ).lean();
+  return details || getOrCreateClientDetails(user, input.name);
 }
 
 async function requireClientAccount(request, _response, next) {
@@ -63,17 +86,8 @@ router.get('/me', authenticate, requireClientAccount, (request, response) => {
 router.patch('/me', authenticate, requireClientAccount, async (request, response, next) => {
   try {
     const input = clientProfileSchema.parse(request.body);
-    const [firstName, ...lastParts] = input.name.split(/\s+/);
     const user = request.clientAccount;
-    user.firstName = firstName;
-    user.lastName = lastParts.join(' ') || firstName;
-    user.clientProfile = { ...user.clientProfile, company: input.company, phone: input.phone };
-    await user.save();
-    const details = await ClientDetails.findOneAndUpdate(
-      { userId: user._id },
-      { $set: { clientId: user.employeeId, email: user.email, name: clientName(user), details: user.clientProfile } },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
-    ).lean();
+    const details = await saveClientProfile(user, input);
     response.json({ ok: true, data: { client: formatClient(user, details) } });
   } catch (error) { next(error); }
 });
@@ -144,6 +158,7 @@ router.post('/', requireClientRegistrationAccess, async (request, response, next
     const email = input.email.toLowerCase();
     await releasePreviouslyDeletedClientEmail(email, role._id);
     const [firstName, ...lastParts] = input.name.split(/\s+/);
+    const profile = { company: input.company, phone: input.phone ?? '', service: input.service ?? '', notes: input.notes ?? '' };
     const user = await createClientUser({
       email,
       passwordHash: await bcrypt.hash(sendInvitation ? randomBytes(32).toString('hex') : input.password, 12),
@@ -154,14 +169,14 @@ router.post('/', requireClientRegistrationAccess, async (request, response, next
       firstName,
       lastName: lastParts.join(' ') || firstName,
       roles: [role._id],
-      clientProfile: { company: input.company, phone: input.phone, service: input.service, notes: input.notes },
+      clientProfile: profile,
     });
     const details = await ClientDetails.create({
       userId: user._id,
       clientId: user.employeeId,
       email: user.email,
       name: input.name,
-      details: { company: input.company, phone: input.phone, service: input.service, notes: input.notes },
+      details: profile,
     }).catch(async (error) => {
       await User.deleteOne({ _id: user._id });
       throw error;
@@ -220,27 +235,17 @@ router.patch('/:id', async (request, response, next) => {
   try {
     const input = clientSchema.partial().parse(request.body);
     const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
-    const user = await User.findOne({ _id: request.params.id, deletedAt: null, ...(clientRole ? { roles: clientRole._id } : {}) }).select('+passwordHash');
+    const user = clientRole && await User.findOne({ _id: request.params.id, deletedAt: null, roles: clientRole._id }).select('+clientInvite');
     if (!user) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Client account was not found.');
-    if (input.name) {
-      const [firstName, ...lastParts] = input.name.split(/\s+/);
-      user.firstName = firstName;
-      user.lastName = lastParts.join(' ') || firstName;
-    }
-    if (input.email) user.email = input.email;
     if (input.password) {
       user.passwordHash = await bcrypt.hash(input.password, 12);
       user.clientInvitePasswordPending = false;
+      if (user.clientInvite?.status && user.clientInvite.status !== 'Sent') {
+        user.clientInvite = { ...user.clientInvite, status: 'Cancelled', updatedAt: new Date() };
+      }
     }
     if (input.status) user.isActive = input.status === 'Active';
-    const { company, phone, service, notes } = input;
-    user.clientProfile = { ...user.clientProfile, ...(company !== undefined ? { company } : {}), ...(phone !== undefined ? { phone } : {}), ...(service !== undefined ? { service } : {}), ...(notes !== undefined ? { notes } : {}) };
-    await user.save();
-    const details = await ClientDetails.findOneAndUpdate(
-      { userId: user._id },
-      { $set: { clientId: user.employeeId, email: user.email, name: clientName(user), details: user.clientProfile } },
-      { new: true, upsert: true, setDefaultsOnInsert: true },
-    ).lean();
+    const details = await saveClientProfile(user, input);
     response.json({ ok: true, data: { client: formatClient(user, details) } });
   } catch (error) {
     if (error?.code === 11000) return next(new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.'));

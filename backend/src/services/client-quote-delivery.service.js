@@ -4,8 +4,7 @@ import { mailer } from '../config/email.js';
 import { logger } from '../config/logger.js';
 import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { ClientDetails } from '../models/client-details.model.js';
-import { PasswordResetToken } from '../models/password-reset-token.model.js';
-import { RefreshSession } from '../models/refresh-session.model.js';
+import { revokePreviousAccess } from './account-access.service.js';
 import { generateClientPassword } from './client-invitation-password.service.js';
 import { Quote } from '../models/quote.model.js';
 import { Role } from '../models/role.model.js';
@@ -127,11 +126,6 @@ function directInvitationMessage(account, role, password) {
       <p><strong>${role} ID</strong> ${escape(account.employeeId)}<br><strong>Registered email</strong> ${escape(account.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
       <p>Sign in to the ${role} Portal at <a href="${escape(login)}">${escape(login)}</a> with your ${role} ID or registered email and the password above. Keep these details private.</p>`),
   };
-}
-
-async function revokePreviousAccess(userId) {
-  await PasswordResetToken.deleteMany({ userId });
-  await RefreshSession.updateMany({ userId, revokedAt: null }, { $set: { revokedAt: new Date() } });
 }
 
 export async function deliverClientEmail(job, sendEmail) {
