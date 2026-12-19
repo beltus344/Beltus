@@ -10,6 +10,7 @@ import { RefreshSession } from '../models/refresh-session.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { clientName, getOrCreateClientDetails } from '../services/client-details.service.js';
+import { dispatchClientInvitation } from '../services/client-quote-delivery.service.js';
 import { HttpError } from '../utils/http-error.js';
 
 const router = Router();
@@ -165,7 +166,8 @@ router.post('/', requireClientRegistrationAccess, async (request, response, next
       await User.deleteOne({ _id: user._id });
       throw error;
     });
-    response.status(201).json({ ok: true, data: { client: formatClient(user, details), ...(sendInvitation && { invitationStatus: 'Pending' }) } });
+    const invitation = sendInvitation ? { invitationStatus: await dispatchClientInvitation(user._id, 1) } : {};
+    response.status(201).json({ ok: true, data: { client: { ...formatClient(user, details), ...invitation }, ...invitation } });
   } catch (error) {
     if (error?.code === 11000 && error.keyPattern?.email) return next(new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.'));
     if (error?.code === 11000 && error.keyPattern?.employeeId) return next(new HttpError(409, 'CLIENT_ID_COLLISION', 'A Client ID could not be assigned. Please try again.'));
@@ -193,7 +195,8 @@ router.post('/:id/retry-invitation', async (request, response) => {
   const legacy = Boolean(status) && passwordMode !== 'direct';
   const reissue = legacy && request.body?.replaceLegacyPassword === true && ['Sent', 'Failed'].includes(status);
   if (status === 'Pending') {
-    return response.json({ ok: true, data: { invitationStatus: 'Pending', legacyInvitation: legacy } });
+    const invitationStatus = await dispatchClientInvitation(id, attempt);
+    return response.json({ ok: true, data: { invitationStatus, legacyInvitation: legacy } });
   }
   if (!reissue && (legacy || status !== 'Failed')) {
     throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email cannot be retried. Older invitations require confirmation to send a replacement password.');
@@ -209,7 +212,8 @@ router.post('/:id/retry-invitation', async (request, response) => {
     },
   );
   if (!updated.matchedCount) throw new HttpError(409, 'INVITATION_CHANGED', 'The email status changed. Refresh the client list.');
-  response.json({ ok: true, data: { invitationStatus: 'Pending', legacyInvitation: false } });
+  const invitationStatus = await dispatchClientInvitation(id, attempt + 1);
+  response.json({ ok: true, data: { invitationStatus, legacyInvitation: false } });
 });
 
 router.patch('/:id', async (request, response, next) => {

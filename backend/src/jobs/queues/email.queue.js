@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { enqueueJob, QUEUE_NAMES } from './registry.js';
+import { enqueueJob, getQueue, QUEUE_NAMES } from './registry.js';
 import { idempotentJobOptions } from './job-options.js';
 
 const common = z.object({
@@ -23,4 +23,12 @@ export const emailJobSchema = z.discriminatedUnion('template', [
 export async function enqueueEmail(input) {
   const data = emailJobSchema.parse(input);
   return enqueueJob(QUEUE_NAMES.email, data.template, data, idempotentJobOptions('email', data.idempotencyKey));
+}
+
+export async function emailWorkerOnline() {
+  try {
+    return (await getQueue(QUEUE_NAMES.email).getWorkersCount()) > 0;
+  } catch {
+    return false;
+  }
 }

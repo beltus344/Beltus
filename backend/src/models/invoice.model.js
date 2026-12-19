@@ -39,7 +39,7 @@ const invoiceSchema = new mongoose.Schema({
   total: { type: Number, required: true, min: 0 },
   status: { type: String, enum: ['Unpaid', 'Partially Paid', 'Paid'], default: 'Unpaid', index: true },
   issuedAt: { type: Date, required: true },
-  acceptedAt: { type: Date, required: true },
+  acceptedAt: { type: Date, default: null },
   terms: { type: String, trim: true, maxlength: 5000, default: '' },
   sentByName: { type: String, trim: true, maxlength: 160, default: '' },
   sentByEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: '' },

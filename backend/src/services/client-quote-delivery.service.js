@@ -1,6 +1,8 @@
 import bcrypt from 'bcrypt';
 import { env } from '../config/env.js';
-import { enqueueEmail } from '../jobs/queues/email.queue.js';
+import { mailer } from '../config/email.js';
+import { logger } from '../config/logger.js';
+import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { ClientDetails } from '../models/client-details.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { RefreshSession } from '../models/refresh-session.model.js';
@@ -18,19 +20,24 @@ const passwordPendingField = (field) => `${field}PasswordPending`;
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const dateLabel = new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' });
 const emailLogoUrl = 'https://beltus.in/logo.png';
+export const clientLoginUrl = 'https://beltus.in/login?type=client';
 const pending = ['Pending', 'Sending'];
 export const quoteDeliveryInProgress = (quote) => pending.includes(quote.quoteDelivery?.status);
 export const pendingQuoteDelivery = (attempt = 1) => ({ status: 'Pending', attempt, updatedAt: new Date() });
 
-async function enqueuePending({ model, field, template, idField }) {
+function deliveryJob({ template, idField }, id, attempt) {
+  return { template, [idField]: String(id), attempt, idempotencyKey: `${template}-${id}-${attempt}` };
+}
+
+async function enqueuePending(delivery) {
+  const { model, field } = delivery;
   await model.updateMany({
     [`${field}.status`]: 'Sending', [`${field}.updatedAt`]: { $lt: new Date(Date.now() - 300_000) },
   }, { $set: { [`${field}.status`]: 'Needs review', [`${field}.reason`]: 'Provider outcome is unknown.' } });
   const records = await model.find({ [`${field}.status`]: 'Pending' })
     .select(`_id ${field}.attempt`).sort({ [`${field}.updatedAt`]: 1 }).limit(100).lean();
   for (const record of records) {
-    const attempt = record[field].attempt;
-    await enqueueEmail({ template, [idField]: String(record._id), attempt, idempotencyKey: `${template}-${record._id}-${attempt}` });
+    await enqueueEmail(deliveryJob(delivery, record._id, record[field].attempt));
   }
 }
 
@@ -42,14 +49,44 @@ export async function enqueuePendingClientEmails() {
   await Promise.all([enqueuePending(quoteDelivery), enqueuePending(inviteDelivery)]);
 }
 
+// A worker sweep can race this request. Both paths claim the same pending attempt.
+async function dispatchPending(delivery, id, attempt) {
+  const job = deliveryJob(delivery, id, attempt);
+  if (!mailer || await emailWorkerOnline()) {
+    try {
+      await enqueueEmail(job);
+      return;
+    } catch (error) {
+      logger.warn('Client email could not be queued', { code: error.code || 'UNKNOWN' });
+      if (!mailer) return;
+    }
+  }
+  try {
+    await deliverClientEmail(job, (message) => mailer.sendMail(message));
+    return await delivery.model.findById(id).select(`+${delivery.field}`);
+  } catch (error) {
+    // The account or quote is already saved. A pending job can still be picked up by the worker.
+    logger.warn('Client email delivery status unavailable', { code: error.code || 'UNKNOWN' });
+  }
+}
+
+export async function dispatchClientInvitation(userId, attempt) {
+  const user = await dispatchPending(inviteDelivery, userId, attempt);
+  return user?.clientInvite?.status || 'Pending';
+}
+
+export async function dispatchQuoteEmail(quote) {
+  return await dispatchPending(quoteDelivery, quote._id, quote.quoteDelivery.attempt) || quote;
+}
+
 function brandedEmail(content) {
   return `<div style="font-family:Arial,sans-serif;color:#282522"><div style="border-bottom:3px solid #df7847;padding:0 0 12px"><img src="${emailLogoUrl}" alt="Beltus logo" width="38" height="38" style="vertical-align:middle"> <strong>Beltus Software</strong></div>${content}<p>Regards,<br>Beltus Software</p></div>`;
 }
 
-async function findActiveAccount(id, roleName) {
-  const role = await Role.findOne({ name: roleName }).select('_id').lean();
+export async function findActiveAccount(id, roleName, session = null) {
+  const role = await Role.findOne({ name: roleName }).select('_id').session(session).lean();
   if (!role) return null;
-  return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null }).select('email employeeId firstName').lean();
+  return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null }).select('email employeeId firstName').session(session).lean();
 }
 
 export async function generateClientPdf(record) {
@@ -60,7 +97,7 @@ export async function generateClientPdf(record) {
 
 async function quoteMessage(quote, client) {
   const pdf = await generateClientPdf(quote);
-  const link = escape(new URL('/login', env.FRONTEND_ORIGIN).href);
+  const link = escape(clientLoginUrl);
   const packageRows = quote.items.flatMap((item) => [
     item.packageNote && ['Package note', item.packageNote],
     item.packageDelivery && ['Delivery time', item.packageDelivery],
@@ -76,14 +113,13 @@ async function quoteMessage(quote, client) {
 }
 
 function directInvitationMessage(account, role, password) {
-  const login = new URL('/login', env.FRONTEND_ORIGIN);
-  login.searchParams.set('type', role.toLowerCase());
+  const login = role === 'Client' ? clientLoginUrl : new URL('/login?type=employee', env.FRONTEND_ORIGIN).href;
   return {
     to: account.email,
     subject: `Your Beltus ${role} Portal sign-in details`,
     html: brandedEmail(`<p>Dear ${escape(account.firstName)},</p><p>Your ${role} Portal account is ready.</p>
       <p><strong>${role} ID</strong> ${escape(account.employeeId)}<br><strong>Registered email</strong> ${escape(account.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
-      <p><a href="${escape(login.href)}">Sign in to the ${role} Portal</a> with your ${role} ID or registered email and the password above. Keep these details private.</p>`),
+      <p>Sign in to the ${role} Portal at <a href="${escape(login)}">${escape(login)}</a> with your ${role} ID or registered email and the password above. Keep these details private.</p>`),
   };
 }
 

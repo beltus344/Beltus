@@ -8,6 +8,13 @@ export function clientFormPayload(form) {
   return Object.fromEntries(['name', 'company', 'email', 'phone', 'service', 'notes'].map((key) => [key, String(form.get(key) || '').trim()]));
 }
 
+export function clientInvitationNotice(status) {
+  if (status === 'Sent') return 'Sign-in details sent to the registered email.';
+  if (status === 'Failed') return 'Sign-in email failed. An admin can retry it on the Clients page.';
+  if (status === 'Needs review') return 'Sign-in email delivery is unconfirmed. Check with the email provider.';
+  return 'Sign-in email pending.';
+}
+
 export default function ClientForm({ client, invitation = false, onClose, onSubmit }) {
   const dialog = useRef(null);
   const [saving, setSaving] = useState(false);
@@ -53,7 +60,7 @@ export default function ClientForm({ client, invitation = false, onClose, onSubm
         <label>Service or project<input name="service" maxLength="160" defaultValue={client?.service || ''} placeholder="Project or service" /></label>
         {invitation && <div className="crm-form-wide">
           <strong>Client password</strong>
-          <p className="mt-1 text-sm leading-relaxed text-mist-500">A password is generated automatically and sent to the client’s registered email with their Client Portal sign-in details.</p>
+          <p className="mt-1 text-sm leading-relaxed text-mist-500">The client will receive their ID, an automatically generated password and the beltus.in login link at their registered email address.</p>
         </div>}
         {!invitation && <label>{client ? 'Change password (optional)' : 'Initial password'}<PasswordInput name="password" required={!client} minLength="12" maxLength="128" autoComplete="new-password" placeholder={client ? 'Leave blank to keep current password' : 'At least 12 characters'} className="crm-password-input" /></label>}
         <label className="crm-form-wide">Account notes<textarea name="notes" rows="3" maxLength="1000" defaultValue={client?.notes || ''} placeholder="Optional notes for your team" /></label>

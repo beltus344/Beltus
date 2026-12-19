@@ -2,8 +2,9 @@ import PDFDocument from 'pdfkit';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const logoPath = fileURLToPath(new URL('../../../public/logo.png', import.meta.url));
-const clientPayslipPath = fileURLToPath(new URL('../../../public/client_payslip.png', import.meta.url));
+const publicTemplate = fileURLToPath(new URL('../../../public/client_payslip.png', import.meta.url));
+// Standalone API and worker deployments may have only the backend directory.
+const bundledTemplate = fileURLToPath(new URL('../templates/client_payslip.png', import.meta.url));
 const money = (amount) => `INR ${new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 }).format(Number(amount) || 0)}`;
 const dateLabel = (value) => new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(value));
 
@@ -12,8 +13,8 @@ export function generateQuotePdf(quote) {
     const isInvoice = quote.documentType === 'Invoice';
     const documentNumber = isInvoice ? quote.invoiceNumber : quote.quoteNumber;
     const documentLabel = isInvoice ? 'INVOICE' : 'QUOTATION';
-    const hasTemplate = existsSync(clientPayslipPath);
-    const top = hasTemplate ? 135 : 48;
+    const clientPayslipPath = existsSync(publicTemplate) ? publicTemplate : bundledTemplate;
+    const top = 135;
     const doc = new PDFDocument({
       size: 'A4', margins: { top, bottom: 100, left: 48, right: 48 }, bufferPages: true,
       info: {
@@ -27,20 +28,14 @@ export function generateQuotePdf(quote) {
     doc.on('error', reject);
 
     try {
-      if (hasTemplate) {
-        const drawTemplate = () => doc.image(clientPayslipPath, 0, 0, { width: doc.page.width, height: doc.page.height });
-        drawTemplate();
-        doc.on('pageAdded', drawTemplate);
-      }
+      const drawTemplate = () => doc.image(clientPayslipPath, 0, 0, { width: doc.page.width, height: doc.page.height });
+      drawTemplate();
+      doc.on('pageAdded', drawTemplate);
       const left = 48;
       const right = doc.page.width - 48;
       const contentWidth = right - left;
-      if (!hasTemplate) {
-        if (existsSync(logoPath)) doc.image(logoPath, left, 40, { fit: [45, 45] });
-        doc.fillColor('#242321').font('Helvetica-Bold').fontSize(22).text('Beltus', left + 56, 43);
-      }
       doc.fillColor('#bd5e31').font('Helvetica-Bold').fontSize(10).text(documentLabel, right - 110, top, { width: 110, align: 'right' });
-      let y = top + (hasTemplate ? 18 : 52);
+      let y = top + 18;
       doc.fillColor('#292724').font('Helvetica-Bold').fontSize(20).text(quote.title, left, y, { width: contentWidth });
       y = doc.y + 9;
       doc.fillColor('#bd5e31').font('Helvetica-Bold').fontSize(10).text(documentNumber, left, y);
@@ -69,7 +64,8 @@ export function generateQuotePdf(quote) {
       doc.fillColor('#35322f').font('Helvetica').fontSize(9).text(contact, left + 12, y + contactTop, contactOptions);
       doc.fillColor('#9a9189').font('Helvetica-Bold').fontSize(8).text(isInvoice ? 'INVOICE DATES' : 'QUOTE DATES', left + detailWidth + 28, y + 11);
       doc.fillColor('#5c5751').font('Helvetica').fontSize(9).text(`${isInvoice ? 'Issued' : 'Created'}: ${dateLabel(isInvoice ? quote.issuedAt || quote.acceptedAt || quote.createdDate : quote.createdDate)}`, left + detailWidth + 28, y + 29);
-      doc.text(isInvoice ? `Accepted: ${dateLabel(quote.acceptedAt || quote.issuedAt || quote.createdDate)}` : `Valid until: ${dateLabel(quote.validUntil)}`, left + detailWidth + 28, y + 46);
+      const reference = quote.acceptedAt ? `Accepted: ${dateLabel(quote.acceptedAt)}` : `Quote: ${quote.quoteNumber}`;
+      doc.text(isInvoice ? reference : `Valid until: ${dateLabel(quote.validUntil)}`, left + detailWidth + 28, y + 46);
       doc.text(`Currency: Indian Rupee (INR)`, left + detailWidth + 28, y + 63);
       y += detailHeight + 17;
 

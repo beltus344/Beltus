@@ -11,8 +11,7 @@ import { EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds } fr
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
-import { enqueueEmail } from '../jobs/queues/email.queue.js';
-import { getQueue, QUEUE_NAMES } from '../jobs/queues/registry.js';
+import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { mailer } from '../config/email.js';
 import { logger } from '../config/logger.js';
 import { latestEmployeeBirthDate } from '../config/employee-birth-date.mjs';
@@ -240,14 +239,6 @@ async function dispatchOfferLetter(userId, attempt, { preferWorker = false } = {
   } catch (error) {
     // The employee and PDF have already been saved. Return the stored delivery outcome.
     logger.warn('Employee offer letter delivery failed', { code: error.code || 'UNKNOWN' });
-  }
-}
-
-async function emailWorkerOnline() {
-  try {
-    return (await getQueue(QUEUE_NAMES.email).getWorkersCount()) > 0;
-  } catch {
-    return false;
   }
 }
 

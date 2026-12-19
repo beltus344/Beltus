@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Logo from '@/components/ui/Logo';
@@ -13,18 +13,18 @@ import {
 import { connectLocalWorkspace, workspaceStorageKey } from '@/lib/local-workspace';
 import { clearPortalSession, getPortalSession } from '@/lib/portalAuth';
 import { apiRequest } from '@/lib/api/client';
-import { openQuotePdf } from '@/lib/api/quote-pdf';
+import { hasInvoice, openQuotePdf } from '@/lib/api/quote-pdf';
 import EmployeeBirthDateField from '@/components/portal/EmployeeBirthDateField';
 import PasswordInput from '@/components/ui/PasswordInput';
 import BlogManagement from '@/components/portal/BlogManagement';
 import PackageCatalog from '@/components/portal/PackageCatalog';
-import ClientForm, { clientFormPayload } from '@/components/portal/ClientForm';
+import ClientForm, { clientFormPayload, clientInvitationNotice } from '@/components/portal/ClientForm';
 import QuoteManagement from '@/components/portal/QuoteManagement';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
 import { updateOfferLetterField } from '@/lib/employee-offer.mjs';
-import { employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
+import { compareEmployeeIds, employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
 import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
 import AttendanceManagement from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
@@ -398,31 +398,54 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [ready, setReady] = useState(false);
   const contentRef = useRef(null);
   const workspaceConnection = useRef(null);
+  const employeeRequest = useRef(null);
+  const [employeeListLoading, setEmployeeListLoading] = useState(false);
+  const [employeeListError, setEmployeeListError] = useState('');
   const hasPendingEmployeeInvitation = data.employees.some((employee) => invitationInProgress(employee.invitationStatus));
+
+  const refreshEmployees = useCallback(async () => {
+    employeeRequest.current?.abort();
+    const controller = new AbortController();
+    employeeRequest.current = controller;
+    setEmployeeListLoading(true);
+    try {
+      const { employees } = await apiRequest('/employees', { cache: 'no-store', signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setData((current) => ({ ...current, employees }));
+      setEmployeeListError('');
+    } catch {
+      if (!controller.signal.aborted) setEmployeeListError('Could not refresh employees. The list may be out of date.');
+    } finally {
+      if (employeeRequest.current === controller) {
+        employeeRequest.current = null;
+        setEmployeeListLoading(false);
+      }
+    }
+  }, []);
+
+  const updateEmployeeRows = (change) => {
+    setData((current) => ({ ...current, employees: change(current.employees) }));
+    // Replace any pre-edit request with one that includes the committed change.
+    if (employeeRequest.current) void refreshEmployees();
+  };
+
+  useEffect(() => {
+    if (!ready || section !== 'employees' || session?.role !== 'admin' || session.quoteClientAdmin) return;
+    void refreshEmployees();
+    window.addEventListener('focus', refreshEmployees);
+    return () => {
+      window.removeEventListener('focus', refreshEmployees);
+      employeeRequest.current?.abort();
+    };
+  }, [ready, section, session?.role, session?.quoteClientAdmin, refreshEmployees]);
 
   useEffect(() => {
     if (section !== 'employees' || !hasPendingEmployeeInvitation) return;
-    const controller = new AbortController();
-    let timer;
-    const refreshInvitations = async () => {
-      try {
-        const { employees } = await apiRequest('/employees', { cache: 'no-store', signal: controller.signal });
-        const statuses = new Map(employees.map(({ id, invitationStatus }) => [id, invitationStatus]));
-        if (!controller.signal.aborted) setData((current) => ({
-          ...current,
-          employees: current.employees.map((employee) => invitationInProgress(employee.invitationStatus) && statuses.has(employee.id)
-            ? { ...employee, invitationStatus: statuses.get(employee.id) }
-            : employee),
-        }));
-      } catch { /* Leave the queued status visible until the next check. */ }
-      if (!controller.signal.aborted) timer = setTimeout(refreshInvitations, 4000);
-    };
-    timer = setTimeout(refreshInvitations, 4000);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [section, hasPendingEmployeeInvitation]);
+    const timer = setInterval(() => {
+      if (!employeeRequest.current) void refreshEmployees();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [section, hasPendingEmployeeInvitation, refreshEmployees]);
 
   useEffect(() => {
     if (!employeeSuccess) return;
@@ -465,12 +488,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           const raw = workspaceConnection.current ? workspaceConnection.current.initialValue : window.localStorage.getItem(storageKey);
           saved = JSON.parse(raw || 'null');
         } catch { /* Keep the starter CRM data if local data is unreadable. */ }
-        let employees = [];
         if (user.role === 'admin') {
-          if (!user.quoteClientAdmin) {
-            const result = await apiRequest('/employees');
-            employees = result.employees;
-          }
           const clientResult = await apiRequest('/clients');
           if (!active) return;
           setClients(clientResult.clients);
@@ -508,7 +526,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
             ...initialData,
             ...(saved?.leads && saved?.tasks ? saved : {}),
             contacts,
-            employees,
+            employees: [],
             settings: { ...initialData.settings, ...(saved?.settings || {}), avatar: user.profileImage || saved?.settings?.avatar || '' },
           });
         }
@@ -610,12 +628,13 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     let result;
     try { result = await apiRequest('/employees', { method: 'POST', body: employeeRequestBody(payload, form) }); }
     catch (error) {
+      if (error.code === 'EMPLOYEE_ID_EXISTS') void refreshEmployees();
       const message = error.fields?.[0]?.message || error.message || 'Could not create employee account.';
       setEmployeeNotice(message);
       return message;
     }
     const { employee, accountEmailQueued } = result;
-    setData((current) => ({ ...current, employees: [employee, ...current.employees] }));
+    updateEmployeeRows((rows) => [employee, ...rows.filter((item) => item.id !== employee.id)]);
     setShowEmployeeForm(false);
     setEmployeeQuery('');
     setSection('employees');
@@ -645,7 +664,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     } else {
       const { client } = await apiRequest('/clients', { method: 'POST', body: { ...payload, sendInvitation: true } });
       rememberClient(client);
-      setClientNotice(`Created client ${client.clientId}. The client sign-in email is queued.`);
+      setClientNotice(`Created client ${client.clientId}. ${clientInvitationNotice(client.invitationStatus)}`);
     }
     setShowClientForm(false);
     setEditingClient(null);
@@ -658,7 +677,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         method: 'POST', body: { replaceLegacyPassword: Boolean(client.legacyInvitation) },
       });
       setClients((current) => current.map((item) => item.id === client.id ? { ...item, invitationStatus, legacyInvitation } : item));
-      setClientNotice(`Client sign-in email queued for ${client.clientId}.`);
+      setClientNotice(`${client.clientId} · ${clientInvitationNotice(invitationStatus)}`);
     } catch (error) {
       setClientNotice(error.message || 'Could not retry the client sign-in email.');
     }
@@ -694,12 +713,13 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     let result;
     try { result = await apiRequest(`/employees/${editingEmployee.id}`, { method: 'PATCH', body: employeeRequestBody(updates, form) }); }
     catch (error) {
+      if (error.code === 'EMPLOYEE_ID_EXISTS') void refreshEmployees();
       const message = error.fields?.[0]?.message || error.message || 'Could not update employee account.';
       setEmployeeNotice(message);
       return message;
     }
     const { employee, releasedEmployeeNumber } = result;
-    setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === editingEmployee.id ? employee : item) }));
+    updateEmployeeRows((rows) => rows.map((item) => item.id === editingEmployee.id ? employee : item));
     const notice = employee.employeeId === editingEmployee.employeeId
       ? `Updated ${employee.employeeId}.`
       : `Employee ID changed to ${employee.employeeId}.`;
@@ -718,7 +738,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     setOpenEmployeeActions(null);
     try {
       const { invitationStatus } = await apiRequest(`/employees/${employee.id}/retry-invitation`, { method: 'POST' });
-      setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? { ...item, invitationStatus } : item) }));
+      updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id ? { ...item, invitationStatus } : item));
       setEmployeeNotice(`Sign-in email queued for ${employee.employeeId}.`);
     } catch (error) {
       setEmployeeNotice(error.message || 'Could not resend the sign-in email.');
@@ -729,7 +749,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     const status = employee.status === 'Active' ? 'Inactive' : 'Active';
     apiRequest(`/employees/${employee.id}`, { method: 'PATCH', body: JSON.stringify({ status }) })
       .then(({ employee: updated }) => {
-        setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? updated : item) }));
+        updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id ? updated : item));
         setEmployeeNotice(`${employee.employeeId} is now ${status.toLowerCase()}.`);
         setOpenEmployeeActions(null);
       }).catch((error) => setEmployeeNotice(error.message || 'Could not update employee status.'));
@@ -739,13 +759,16 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (!window.confirm(`Permanently delete ${employee.name} (${employee.employeeId})? This removes their account, documents, attendance, payroll history and payslips. Their email and employee number will be available again. This cannot be undone.`)) return;
     apiRequest(`/employees/${employee.id}`, { method: 'DELETE' })
       .then(({ fileCleanupFailed }) => {
-        setData((current) => ({ ...current, employees: current.employees.filter((item) => item.id !== employee.id) }));
+        updateEmployeeRows((rows) => rows.filter((item) => item.id !== employee.id));
         setEmployeeNotice(`Deleted ${employee.employeeId}.${fileCleanupFailed ? ' Some Cloudinary files could not be removed. Check file storage.' : ''}`);
         setOpenEmployeeActions(null);
       }).catch((error) => setEmployeeNotice(error.message || 'Could not delete employee.'));
   };
 
-  const filteredEmployees = data.employees.filter((employee) => `${employee.name} ${employee.employeeId} ${employee.email} ${employee.department} ${employee.designation}`.toLowerCase().includes(employeeQuery.toLowerCase()));
+  const employeeSearch = employeeQuery.trim().toLowerCase();
+  const filteredEmployees = useMemo(() => data.employees
+    .filter((employee) => `${employee.name} ${employee.employeeId} ${employee.email} ${employee.department || ''} ${employee.designation || ''}`.toLowerCase().includes(employeeSearch))
+    .sort((a, b) => compareEmployeeIds(a.employeeId, b.employeeId)), [data.employees, employeeSearch]);
   const updateSettings = (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -844,7 +867,20 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           {section === 'employees' && <>
             <div className="crm-page-heading crm-employees-heading"><div><div className="crm-eyebrow">YOUR TEAM DIRECTORY</div><h1>Employees</h1><p>Create employee profiles and manage their details.</p></div><button className="crm-primary-button" onClick={() => { setEditingEmployee(null); setShowEmployeeForm(true); }} type="button"><Plus size={17} /> Add employee</button></div>
             {employeeNotice && <div className="crm-employee-notice" role="status">{employeeNotice}<button type="button" onClick={() => setEmployeeNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-            <section className="crm-panel crm-full-panel crm-employee-directory"><div className="crm-list-toolbar"><div><h2>Team members <span className="crm-count-pill">{data.employees.length}</span></h2><p>Employee accounts and profile information.</p></div><label className="crm-search"><Search size={16} /><input value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} placeholder="Search employees…" aria-label="Search employees" /></label></div>
+            {employeeListError && <p role="alert">{employeeListError}</p>}
+            <section className="crm-panel crm-full-panel crm-employee-directory" aria-busy={employeeListLoading}>
+              <div className="crm-list-toolbar">
+                <div>
+                  <h2>Team members <span className="crm-count-pill">{employeeSearch ? `${filteredEmployees.length} of ${data.employees.length}` : data.employees.length}</span></h2>
+                  <p>Employee accounts and profile information.</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="crm-search"><Search size={16} /><input type="search" value={employeeQuery} onChange={(event) => setEmployeeQuery(event.target.value)} placeholder="Search by name or ID…" aria-label="Search employees" /></label>
+                  <button type="button" className="crm-secondary-button" disabled={employeeListLoading} onClick={refreshEmployees}>
+                    {employeeListLoading ? 'Refreshing…' : 'Refresh'}
+                  </button>
+                </div>
+              </div>
               <div className="crm-table-wrap crm-employee-table-wrap" role="region" tabIndex={0} aria-label="Employee table"><table role="table" className="crm-responsive-table crm-table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">EMPLOYEE</th><th role="columnheader" scope="col">EMPLOYEE ID</th><th role="columnheader" scope="col">DEPARTMENT</th><th role="columnheader" scope="col">EMAIL</th><th role="columnheader" scope="col">STATUS</th><th role="columnheader" scope="col" className="crm-actions-heading">ACTIONS</th></tr></thead>
                 <tbody role="rowgroup">{filteredEmployees.length ? filteredEmployees.map((employee) => <tr role="row" key={employee.id}>
                   <td role="cell"><div className="crm-table-person"><span className="crm-avatar crm-avatar-orange">{employee.name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><span><strong>{employee.name}</strong><small>{employee.designation}</small></span></div></td>
@@ -865,7 +901,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
                       <button className="danger" type="button" role="menuitem" onClick={() => deleteEmployee(employee)}><Trash2 size={15} /> Delete Employee</button>
                     </div>}
                   </div></td>
-                </tr>) : <tr role="row"><td role="cell" colSpan="6" className="crm-empty">{data.employees.length ? 'No employees match your search.' : 'No employee profiles yet. Add your first team member to get started.'}</td></tr>}</tbody>
+                </tr>) : <tr role="row"><td role="cell" colSpan="6" className="crm-empty">{employeeListLoading ? 'Loading employees…' : employeeListError ? 'Refresh to try again.' : data.employees.length ? 'No employees match your search.' : 'No employee profiles yet. Add your first team member to get started.'}</td></tr>}</tbody>
               </table></div>
             </section><div className="crm-private-note">Employee records may contain private personal information. Only enter details you need and use this demo with sample data.</div>
           </>}
@@ -945,10 +981,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         </section>
       </div>}
       {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
-        setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === employee.id ? { ...item, ...employee } : item) }));
+        updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id
+          ? { ...item, offerLetter: employee.offerLetter, offerLetterEmail: employee.offerLetterEmail } : item));
       }} />}
       {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
-        savedDepartments={data.employees.map((employee) => employee.department)}
+        employees={data.employees}
         onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
       {selectedEmployee && <EmployeeProfile employee={selectedEmployee} onClose={() => setSelectedEmployee(null)} />}
@@ -1043,7 +1080,7 @@ function EmployeeAddressFields({ employee, onAddressChange }) {
   );
 }
 
-function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [] }) {
+function EmployeeForm({ onClose, onSubmit, employee = null, employees = [] }) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const errorRef = useRef(null);
@@ -1075,6 +1112,9 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
   const automatic = !employee && customId === null;
   const idError = automatic || (employee && shownId === employee.employeeId && joiningDate === employee.joiningDate)
     ? '' : employeeIdError(shownId, joiningDate);
+  const number = employeeSequence(shownId);
+  const assigned = !automatic && !idError && employees.find((item) =>
+    item.id !== employee?.id && employeeSequence(item.employeeId) === number);
   const joiningDateField = <label>
     Joining date
     <input name="joiningDate" required type="date" value={joiningDate} onChange={(event) => {
@@ -1095,7 +1135,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
     setOfferFields((current) => updateOfferLetterField(current, name, value));
   }
   const departmentOptions = new Map();
-  for (const department of [...employeeDepartments, ...savedDepartments]) {
+  for (const department of [...employeeDepartments, ...employees.map((item) => item.department)]) {
     const name = department?.trim();
     if (name && !departmentOptions.has(name.toLowerCase())) departmentOptions.set(name.toLowerCase(), name);
   }
@@ -1193,8 +1233,8 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
             <div className="crm-employee-id-field">
               <label>Employee ID
                 <input name="employeeId" value={shownId} maxLength={32} required={!automatic}
-                  autoComplete="off" spellCheck={false} aria-invalid={Boolean(idError)}
-                  aria-describedby={idError ? 'employee-id-format employee-id-error' : 'employee-id-format'}
+                  autoComplete="off" spellCheck={false} aria-invalid={Boolean(idError || assigned)}
+                  aria-describedby={idError || assigned ? 'employee-id-format employee-id-error' : 'employee-id-format'}
                   onChange={(event) => {
                     setSubmitError('');
                     setCustomId(event.target.value.trim().toUpperCase());
@@ -1206,7 +1246,10 @@ function EmployeeForm({ onClose, onSubmit, employee = null, savedDepartments = [
                 {employee ? 'Reset employee ID' : 'Use automatic ID'}
               </button>}
               {idError && <small role="alert" id="employee-id-error">{idError}</small>}
-              {employee && !idError && shownId !== employee.employeeId && <small>This will change the employee’s sign-in ID.</small>}
+              {assigned && <small role="alert" id="employee-id-error">
+                Number {number} belongs to {assigned.name} ({assigned.employeeId}, {assigned.status}). Choose another number.
+              </small>}
+              {employee && !idError && !assigned && shownId !== employee.employeeId && <small>This will change the employee’s sign-in ID.</small>}
             </div>
             <div className="crm-employee-id-example" id="employee-id-format">
               <span>Employee ID format</span>
@@ -1444,8 +1487,12 @@ function ClientServices() {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [busyQuote]);
-  // A sent quote already represents a service proposal visible to the client; accepted quotes are purchased services.
-  const serviceQuotes = quotes.filter((quote) => ['Sent', 'Accepted'].includes(quote.status));
+  const serviceLabel = (quote) => {
+    if (quote.status === 'Accepted') return `Purchased ${dateLabel(quote.acceptedAt || quote.updatedAt)}`;
+    if (quote.status === 'Invoiced') return `Invoiced ${dateLabel(quote.invoiceIssuedAt)}`;
+    return `Quote sent ${dateLabel(quote.emailSentAt || quote.updatedAt)}`;
+  };
+  const serviceQuotes = quotes.filter((quote) => quote.status === 'Sent' || hasInvoice(quote));
   const openPdf = async (quote, download = false, documentType = 'quote') => {
     setBusyQuote(quote._id); setError('');
     try {
@@ -1479,14 +1526,42 @@ function ClientServices() {
   const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : '—';
   const quoteDetails = (quote) => <div className="crm-service-quote-details"><p>{quote.description || 'No additional description.'}</p><div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Quote line items"><table className="crm-table"><thead><tr><th>SERVICE</th><th>QTY</th><th>RATE</th><th>AMOUNT</th></tr></thead><tbody>{quote.items.map((item) => <tr key={item._id}><td><strong>{item.packageName || item.title}</strong><small>{item.description}</small></td><td data-label="Quantity">{item.quantity}</td><td data-label="Rate">{moneyLabel(item.rate)}</td><td data-label="Amount">{moneyLabel(item.amount)}</td></tr>)}</tbody></table></div><div className="crm-service-total"><span>Subtotal</span><strong>{moneyLabel(quote.subtotal)}</strong><span>Discount</span><strong>− {moneyLabel(quote.discountTotal)}</strong><span>Tax ({quote.taxRate}%)</span><strong>{moneyLabel(quote.taxTotal)}</strong><b>Total due</b><b>{moneyLabel(quote.total)}</b></div>{quote.terms && <div className="crm-service-terms"><strong>Payment terms & conditions</strong><p>{quote.terms}</p></div>}</div>;
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR BELTUS SERVICES</div><h1>Services & quotes</h1><p>See your accepted services and the quotes shared with your account.</p></div></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR BELTUS SERVICES</div><h1>Services & quotes</h1><p>Review your services, respond to quotes and download invoices.</p></div></div>
     {error && <div className="crm-employee-notice crm-blog-error" role="alert">{error}</div>}
     {notice && <div className="crm-employee-notice" role="status">{notice}</div>}
     <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Packages & services <span className="crm-count-pill">{serviceQuotes.reduce((count, quote) => count + quote.items.length, 0)}</span></h2><p>Packages in quotes sent by Beltus appear here. Accepted quotes are marked as purchased.</p></div></div>
-      {loading ? <p className="crm-empty">Loading your services…</p> : serviceQuotes.length ? <div className="crm-purchased-services">{serviceQuotes.flatMap((quote) => quote.items.map((item) => <article className="crm-purchased-service" key={`${quote._id}-${item._id}`}><span className="crm-service-icon">{quote.status === 'Accepted' ? <Check size={17} /> : <FileText size={17} />}</span><div><strong>{item.packageName || item.title}</strong><p>{quote.title} · {quote.status === 'Accepted' ? `Purchased ${dateLabel(quote.acceptedAt || quote.updatedAt)}` : `Quote sent ${dateLabel(quote.emailSentAt || quote.updatedAt)}`}</p></div><strong>{moneyLabel(item.amount)}</strong></article>))}</div> : <div className="crm-empty-state"><strong>No packages or services yet</strong><p>Packages will appear here when Beltus sends a quote to your account.</p></div>}
+      {loading ? <p className="crm-empty">Loading your services…</p> : serviceQuotes.length ? <div className="crm-purchased-services">{serviceQuotes.flatMap((quote) => quote.items.map((item) => <article className="crm-purchased-service" key={`${quote._id}-${item._id}`}><span className="crm-service-icon">{quote.status === 'Accepted' ? <Check size={17} /> : <FileText size={17} />}</span><div><strong>{item.packageName || item.title}</strong><p>{quote.title} · {serviceLabel(quote)}</p></div><strong>{moneyLabel(item.amount)}</strong></article>))}</div> : <div className="crm-empty-state"><strong>No packages or services yet</strong><p>Packages will appear here when Beltus sends a quote to your account.</p></div>}
     </section>
-    <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Quotes shared with you <span className="crm-count-pill">{quotes.length}</span></h2><p>Once you or an admin accepts a quote, you can view and download the invoice here.</p></div></div>
-      {loading ? <p className="crm-empty">Loading quotes…</p> : quotes.length ? <div className="crm-service-quotes">{quotes.map((quote) => <article className="crm-service-quote" key={quote._id}><div className="crm-service-quote-head"><div><span className={`crm-service-status status-${quote.status.toLowerCase()}`}>{quote.status}</span><h3>{quote.title}</h3><p>{quote.quoteNumber} · Valid until {dateLabel(quote.validUntil)}</p>{quote.status === 'Accepted' && quote.invoiceNumber && <p>Invoice {quote.invoiceNumber} · Issued {dateLabel(quote.invoiceIssuedAt || quote.acceptedAt)}{quote.invoiceEmailSentAt ? ' · Emailed' : ''}</p>}</div><strong>{moneyLabel(quote.total)}</strong></div><div className="crm-service-quote-actions"><button className="crm-secondary-button" type="button" onClick={() => setOpenQuote((current) => current === quote._id ? null : quote._id)}><Eye size={15} /> {openQuote === quote._id ? 'Hide details' : 'View details'}</button>{quote.status === 'Accepted' ? <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, false, 'invoice')}><FileText size={15} /> View invoice PDF</button><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true, 'invoice')}><ArrowDownToLine size={15} /> Download invoice</button>{!quote.invoiceEmailSentAt && <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void resendInvoice(quote)}><Mail size={15} /> Email invoice</button>}</> : <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote)}><FileText size={15} /> View quote PDF</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true)}><ArrowDownToLine size={15} /> Download quote</button>{quote.status === 'Sent' && <><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Accepted')}><Check size={15} /> Accept quote</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Declined')}><X size={15} /> Decline</button></>}</>}</div>{openQuote === quote._id && quoteDetails(quote)}</article>)}</div> : <div className="crm-empty-state"><strong>No quotes have been shared</strong><p>Quotes sent to your registered email will also appear here.</p></div>}
+    <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Quotes & invoices <span className="crm-count-pill">{quotes.length}</span></h2><p>Invoices appear here when Beltus issues them or a quote is accepted.</p></div></div>
+      {loading ? <p className="crm-empty">Loading quotes…</p> : quotes.length ? <div className="crm-service-quotes">
+        {quotes.map((quote) => <article className="crm-service-quote" key={quote._id}>
+          <div className="crm-service-quote-head">
+            <div>
+              <span className={`crm-service-status status-${quote.status.toLowerCase()}`}>{quote.status}</span>
+              <h3>{quote.title}</h3>
+              <p>{quote.quoteNumber}{!hasInvoice(quote) && ` · Valid until ${dateLabel(quote.validUntil)}`}</p>
+              {hasInvoice(quote) && quote.invoiceNumber && <p>Invoice {quote.invoiceNumber} · Issued {dateLabel(quote.invoiceIssuedAt || quote.acceptedAt)}{quote.invoiceEmailSentAt ? ' · Emailed' : ''}</p>}
+            </div>
+            <strong>{moneyLabel(quote.total)}</strong>
+          </div>
+          <div className="crm-service-quote-actions">
+            <button className="crm-secondary-button" type="button" onClick={() => setOpenQuote((current) => current === quote._id ? null : quote._id)}><Eye size={15} /> {openQuote === quote._id ? 'Hide details' : 'View details'}</button>
+            {hasInvoice(quote) ? <>
+              <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, false, 'invoice')}><FileText size={15} /> View invoice PDF</button>
+              <button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true, 'invoice')}><ArrowDownToLine size={15} /> Download invoice</button>
+              {!quote.invoiceEmailSentAt && <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void resendInvoice(quote)}><Mail size={15} /> Email invoice</button>}
+            </> : <>
+              <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote)}><FileText size={15} /> View quote PDF</button>
+              <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true)}><ArrowDownToLine size={15} /> Download quote</button>
+              {quote.status === 'Sent' && <>
+                <button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Accepted')}><Check size={15} /> Accept quote</button>
+                <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Declined')}><X size={15} /> Decline</button>
+              </>}
+            </>}
+          </div>
+          {openQuote === quote._id && quoteDetails(quote)}
+        </article>)}
+      </div> : <div className="crm-empty-state"><strong>No quotes have been shared</strong><p>Quotes sent to your registered email will also appear here.</p></div>}
     </section>
   </>;
 }

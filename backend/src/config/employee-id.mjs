@@ -6,6 +6,14 @@ export function employeeSequence(id) {
   return Number(employeeIdPattern.exec(id)?.[1]);
 }
 
+export function compareEmployeeIds(left, right) {
+  const a = employeeSequence(left);
+  const b = employeeSequence(right);
+  // Keep legacy IDs after the numbered directory.
+  return (a >= firstEmployeeSequence ? a : Number.MAX_SAFE_INTEGER)
+    - (b >= firstEmployeeSequence ? b : Number.MAX_SAFE_INTEGER);
+}
+
 export function formatEmployeeId(sequence, joiningDate) {
   const [year, month, day] = joiningDate.split('-');
   return `BL-${sequence}${day}${months[Number(month) - 1]}${year.slice(-2)}`;

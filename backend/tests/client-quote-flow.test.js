@@ -1,7 +1,30 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
+
+const template = readFileSync(new URL('../src/templates/client_payslip.png', import.meta.url));
+function assertClientTemplate(pdf) {
+  // PDFKit embeds the RGB PNG's compressed image data in the PDF image stream.
+  const chunk = template.indexOf('IDAT');
+  assert.ok(chunk > 0);
+  const size = template.readUInt32BE(chunk - 4);
+  assert.ok(pdf.includes(template.subarray(chunk + 4, chunk + 4 + size)), 'The client template is missing from the PDF');
+}
+
+test('the backend ships and renders the original client invoice template', async () => {
+  const original = new URL('../../public/client_payslip.png', import.meta.url);
+  if (existsSync(original)) assert.ok(template.equals(readFileSync(original)), 'Sync the bundled and public client templates');
+  const pdf = await generateQuotePdf({
+    documentType: 'Invoice', invoiceNumber: 'INV-1', quoteNumber: 'QUO-1', issuedAt: new Date(),
+    title: 'Web design', clientName: 'Test Client', clientEmail: 'invoice@example.invalid',
+    items: [{ title: 'Hosting', quantity: 1, rate: 100, amount: 100 }],
+    subtotal: 100, discountTotal: 0, taxRate: 18, taxTotal: 18, total: 118,
+  });
+  assertClientTemplate(pdf);
+});
 
 const mongoUri = process.env.CLIENT_TEST_MONGO_URI;
 const redisUrl = process.env.QUOTE_TEST_REDIS_URL;
@@ -28,6 +51,9 @@ test('admin and employee can register clients, deliver quotes and grant single-u
   const { Invoice } = await import('../src/models/invoice.model.js');
   const { Package } = await import('../src/models/package.model.js');
   const { closeQueues, getQueue, QUEUE_NAMES } = await import('../src/jobs/queues/registry.js');
+  const queue = getQueue(QUEUE_NAMES.email);
+  // This test drives each queued job manually, including retries and delayed jobs.
+  t.mock.method(queue, 'getWorkersCount', async () => 1);
   const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
   const { enqueuePendingClientEmails } = await import('../src/services/client-quote-delivery.service.js');
 
@@ -65,7 +91,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     await expect('/employees', 'GET', delegated, undefined, 403);
     const primary = [];
     for (const [index, staff] of [admin, employee].entries()) {
-      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, sendInvitation: true };
+      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, phone: '+91 90000 12345', sendInvitation: true };
       const { client } = await expect('/clients', 'POST', staff, input, 201);
       assert.match(client.clientId, /^CLI-\d+$/);
       assert.equal(client.invitationStatus, 'Pending');
@@ -98,7 +124,6 @@ test('admin and employee can register clients, deliver quotes and grant single-u
 
     await enqueuePendingClientEmails();
     await enqueuePendingClientEmails();
-    const queue = getQueue(QUEUE_NAMES.email);
     const jobs = (await queue.getJobs(['waiting'])).filter(({ data }) =>
       primary.some(({ client, quote }) => data.userId === client.id || data.quoteId === quote._id));
     assert.equal(jobs.length, 4);
@@ -130,12 +155,14 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const email = messages.find(({ to, attachments }) => to === client.email && attachments?.length);
       assert.equal(email.attachments[0].filename, `Beltus-${quote.quoteNumber}.pdf`);
       assert.match(email.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
+      assertClientTemplate(email.attachments[0].content);
       assert.ok(email.html.includes(client.clientId));
       assert.ok(email.html.includes(quote.title));
       const invitation = messages.find(({ to, subject }) => to === client.email && subject.includes('sign-in details'));
       assert.ok(invitation.html.includes(client.email));
       assert.ok(invitation.html.includes(client.clientId));
-      assert.ok(invitation.html.includes('/login?type=client'));
+      assert.ok(invitation.html.includes('href="https://beltus.in/login?type=client"'));
+      assert.ok(email.html.includes('href="https://beltus.in/login?type=client"'));
       assert.equal(invitation.html.includes('/reset-password'), false);
       const password = invitation.html.match(/Password<\/strong> <code>([A-Za-z0-9]{16})<\/code>/)[1];
       assert.match(password, /[A-Za-z]/);
@@ -181,6 +208,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(message.to, client.email);
         assert.ok(message.subject.includes(invoiceNumber));
         assert.equal(message.attachments[0].filename, `Beltus-${invoiceNumber}.pdf`);
+        assertClientTemplate(message.attachments[0].content);
+        assert.ok(result.invoice.acceptedAt);
         assert.match(message.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
         const listed = (await expect('/quotes/portal', 'GET', client)).quotes.find(({ _id }) => _id === quote._id);
         assert.equal(listed.invoiceNumber, invoiceNumber);
@@ -199,6 +228,80 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(invoices.length, before + 1);
       });
     }
+
+    await t.test('only an admin can directly invoice a sent quote, with one PDF and no recorded acceptance', async () => {
+      const { client, quoteInput } = primary[1];
+      const { quote } = await expect('/quotes', 'POST', employee, { ...quoteInput, creationKey: randomUUID() }, 201);
+      const path = `/quotes/${quote._id}`;
+      const portal = `/quotes/portal/${quote._id}`;
+      const issue = `${path}/invoice`;
+      await expect(issue, 'POST', employee, undefined, 403);
+      await expect(issue, 'POST', client, undefined, 403);
+      await expect(`/quotes/${draft._id}/invoice`, 'POST', admin, undefined, 409);
+      await expect(`${path}/status`, 'PATCH', admin, { status: 'Invoiced' }, 422);
+      assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'before-invoice' } }), { delivered: true });
+      const before = invoices.length;
+      const result = await expect(issue, 'POST', delegated, { clientId: primary[0].client.id, email: 'override@example.invalid' });
+      const { invoice } = result;
+      assert.equal(result.quote.status, 'Invoiced');
+      assert.equal(result.quote.acceptedAt, null);
+      assert.equal(invoice.acceptedAt, null);
+      assert.equal(invoice.issuedAt, result.quote.invoiceIssuedAt);
+      assert.equal(invoice.clientId, client.id);
+      assert.equal(invoice.clientPhone, client.phone);
+      assert.equal(invoice.sentByRole, 'Admin');
+      assert.equal(invoice.total, quote.total);
+      assert.equal(result.invoiceEmailSent, true);
+      const message = invoices.at(-1);
+      assert.equal(message.to, client.email);
+      assert.ok(message.text.includes('https://beltus.in/login?type=client'));
+      assert.equal(message.attachments[0].filename, `Beltus-${invoice.invoiceNumber}.pdf`);
+      assertClientTemplate(message.attachments[0].content);
+      const listed = (await expect('/quotes/portal', 'GET', client)).quotes.find(({ _id }) => _id === quote._id);
+      assert.equal(listed.invoiceNumber, invoice.invoiceNumber);
+      assert.ok(listed.invoiceEmailSentAt);
+      const download = await request(`${portal}/pdf?download=true`, 'GET', client);
+      assert.ok(download.headers.get('content-disposition').includes(invoice.invoiceNumber));
+      assert.ok(Buffer.from(await download.arrayBuffer()).equals(message.attachments[0].content));
+      await expect(`${portal}/pdf`, 'GET', primary[0].client, undefined, 404);
+      await expect(`${portal}/decision`, 'POST', client, { decision: 'Accepted' }, 409);
+      await expect(`${path}/status`, 'PATCH', admin, { status: 'Draft' }, 409);
+      await expect(path, 'PATCH', admin, quoteInput, 409);
+      await expect(`${portal}/invoice/resend`, 'POST', client);
+      assert.equal((await expect(issue, 'POST', admin)).invoice.invoiceNumber, invoice.invoiceNumber);
+      assert.equal(invoices.length, before + 1);
+      assert.equal(await Invoice.countDocuments({ quoteId: quote._id }), 1);
+    });
+
+    await t.test('a pending quote email is superseded and direct invoice email can be retried without a second invoice', async () => {
+      const { client, quoteInput } = primary[0];
+      const { quote } = await expect('/quotes', 'POST', admin, { ...quoteInput, creationKey: randomUUID() }, 201);
+      const path = `/quotes/${quote._id}/invoice`;
+      const before = invoices.length;
+      mailer.sendMail.mock.mockImplementationOnce(async () => { throw new Error('Test provider rejected invoice'); });
+      const first = await expect(path, 'POST', admin);
+      assert.equal(first.invoiceEmailSent, false);
+      assert.ok(first.invoiceEmailMessage);
+      assert.equal(first.quote.quoteDelivery.status, 'Cancelled');
+      assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'late-quote' } }), { delivered: false });
+      const pdf = await request(`/quotes/portal/${quote._id}/pdf`, 'GET', client);
+      assert.equal(pdf.status, 200);
+      const retries = await Promise.all([expect(path, 'POST', admin), expect(path, 'POST', delegated)]);
+      assert.ok(retries.some(({ invoiceEmailSent }) => invoiceEmailSent));
+      assert.ok(retries.every(({ invoice }) => invoice.invoiceNumber === first.invoice.invoiceNumber));
+      assert.equal(invoices.length, before + 1);
+      assert.ok(Buffer.from(await pdf.arrayBuffer()).equals(invoices.at(-1).attachments[0].content));
+    });
+
+    await t.test('direct billing rejects closed and out-of-date quotes', async () => {
+      for (const status of ['Cancelled', 'Declined', 'Expired', 'Sent']) {
+        const { quote } = await expect('/quotes', 'POST', admin, {
+          ...primary[0].quoteInput, creationKey: randomUUID(), sendToClient: false, status, validUntil: '2020-01-01',
+        }, 201);
+        await expect(`/quotes/${quote._id}/invoice`, 'POST', admin, undefined, 409);
+        assert.equal(await Invoice.exists({ quoteId: quote._id }), null);
+      }
+    });
 
     const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
     const createClientInvitationCredentials = async (user) => {
@@ -302,6 +405,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       await User.updateOne({ _id: client.id }, { $set: { email } });
       const accepted = await expect(`/quotes/${quote._id}/status`, 'PATCH', admin, { status: 'Accepted' });
       assert.equal(accepted.invoiceEmailSent, true);
+      assert.equal(accepted.invoice.clientEmail, email);
       assert.equal(invoices.at(-1).to, email);
       assert.deepEqual(await processEmail({ data: { ...draftJob.data, quoteId: quote._id } }), { delivered: false });
       assert.equal(invoices.length, before + 1);
@@ -333,6 +437,33 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.equal(await Quote.exists({ _id: billedQuote._id }), null);
       assert.equal(await Invoice.exists({ quoteId: billedQuote._id }), null);
       await expect(`/quotes/portal/${billedQuote._id}/pdf`, 'GET', client, undefined, 404);
+    });
+
+    await t.test('the API delivers credentials and the quote once when the email worker is offline', async () => {
+      const outgoing = [];
+      queue.getWorkersCount.mock.mockImplementationOnce(async () => 0);
+      mailer.sendMail.mock.mockImplementationOnce(async (message) => { outgoing.push(message); });
+      const { client } = await expect('/clients', 'POST', admin, {
+        name: 'New Client', company: 'Example', email: 'offline@example.invalid', sendInvitation: true,
+      }, 201);
+      assert.equal(client.invitationStatus, 'Sent');
+      const invitation = outgoing[0];
+      assert.equal(invitation.to, client.email);
+      assert.ok(invitation.html.includes(client.clientId));
+      assert.ok(invitation.html.includes('https://beltus.in/login?type=client'));
+      const password = invitation.html.match(/<code>([A-Za-z0-9]{16})<\/code>/)[1];
+      assert.ok(!JSON.stringify(client).includes(password));
+      await expect('/auth/login', 'POST', null, { identifier: client.clientId, password, loginType: 'client' });
+      queue.getWorkersCount.mock.mockImplementationOnce(async () => 0);
+      mailer.sendMail.mock.mockImplementationOnce(async (message) => { outgoing.push(message); });
+      const { quote } = await expect('/quotes', 'POST', admin, {
+        ...primary[1].quoteInput, clientId: client.id, creationKey: randomUUID(),
+      }, 201);
+      assert.equal(quote.quoteDelivery.status, 'Sent');
+      assert.equal(outgoing[1].to, client.email);
+      assertClientTemplate(outgoing[1].attachments[0].content);
+      assert.deepEqual(await processEmail({ data: { template: 'client-invitation', userId: client.id, attempt: 1, idempotencyKey: 'late-invite' } }), { delivered: false });
+      assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'late-quote' } }), { delivered: false });
     });
 
     const { setName } = await mongoose.connection.db.admin().command({ hello: 1 });

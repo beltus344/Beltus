@@ -414,7 +414,7 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.deepEqual(concurrent.map((result) => result.status), [201, 201]);
     const newIds = await Promise.all(concurrent.map(async (result) => (await result.json()).data.employee.employeeId));
     assert.deepEqual(newIds.sort(), ['BL-100204JAN27', 'BL-100304JAN27']);
-    await t.test('deleted numbers are available across dates, manual IDs work on create and edit, inactive IDs stay reserved', async () => {
+    await t.test('automatic IDs follow the highest employee number while admins can reuse lower gaps', async () => {
       const old = await User.create({
         employeeId: 'BL-100411DEC26', email: 'old@example.invalid', passwordHash: 'test',
         firstName: 'Old', lastName: 'Account', roles: [employeeRole._id], isActive: false, deletedAt: new Date(),
@@ -427,7 +427,9 @@ test('employee registration generates unique joining-date IDs for the profile an
       });
       assert.equal((await create('INVALID-ID')).status, 422);
       assert.equal((await create('BL-100401JAN26')).status, 422);
-      assert.equal((await create('BL-100211DEC26')).status, 409);
+      const duplicateCreate = await create('BL-100211DEC26');
+      assert.equal(duplicateCreate.status, 409);
+      assert.match((await duplicateCreate.json()).error.message, /1002 is assigned to BL-100204JAN27/);
       const created = await create('bl-100511dec26');
       assert.equal(created.status, 201);
       assert.equal(await User.exists({ _id: old.id }), null);
@@ -437,8 +439,17 @@ test('employee registration generates unique joining-date IDs for the profile an
       // Older forms also saved a copy of the sign-in ID inside the profile.
       await User.updateOne({ _id: manual.id }, { $set: { 'employeeProfile.employeeId': manual.employeeId } });
       await EmployeeDetails.updateOne({ userId: manual.id }, { $set: { 'details.employeeId': manual.employeeId } });
-      assert.equal(await preview(), 'BL-100411DEC26');
-      assert.equal((await request(editPath, 'PATCH', { employeeId: 'BL-100311DEC26' })).status, 409);
+      assert.equal(await preview(), 'BL-100611DEC26');
+      const duplicateEdit = await request(editPath, 'PATCH', { employeeId: 'BL-100311DEC26' });
+      assert.equal(duplicateEdit.status, 409);
+      const conflict = (await duplicateEdit.json()).error;
+      assert.equal(conflict.code, 'EMPLOYEE_ID_EXISTS');
+      assert.match(conflict.message, /1003 is assigned to BL-100304JAN27/);
+      const directory = await request('/employees', 'GET');
+      assert.equal(directory.headers.get('cache-control'), 'private, no-store');
+      const { employees } = (await directory.json()).data;
+      assert.ok(employees.some((item) => item.employeeId === 'BL-100304JAN27' && item.id !== manual.id));
+      assert.ok(employees.some((item) => item.id === manual.id && item.employeeId === manual.employeeId));
       assert.ok(await User.exists({ _id: manual.id, employeeId: manual.employeeId }));
       assert.equal((await request(editPath, 'PATCH', { employeeId: 'BL-100412DEC26' })).status, 422);
       assert.equal((await request(editPath, 'PATCH', { employeeId: manual.employeeId, joiningDate: '2026-12-12' })).status, 422);
@@ -468,11 +479,12 @@ test('employee registration generates unique joining-date IDs for the profile an
       }, false);
       assert.equal((await secondLogin.json()).data.user.id, second.id);
       assert.equal((await (await login('BL-100411DEC26')).json()).data.user.id, manual.id);
-      const reassigned = await request(`/employees/${second.id}`, 'PATCH', { employeeId: 'BL-101011DEC26' });
+      const reassigned = await request(`/employees/${second.id}`, 'PATCH', { employeeId: 'BL-101211DEC26' });
       assert.equal(reassigned.status, 200);
-      assert.equal((await (await request('/employees/next-id?joiningDate=2027-01-02', 'GET')).json()).data.employeeId, 'BL-100502JAN27');
+      assert.equal((await (await request('/employees/next-id?joiningDate=2027-01-02', 'GET')).json()).data.employeeId, 'BL-101302JAN27');
       assert.equal((await request(editPath, 'PATCH', { status: 'Inactive' })).status, 200);
-      assert.equal(await preview(), 'BL-100511DEC26');
+      assert.equal(await preview(), 'BL-101311DEC26');
+      assert.equal((await request(`/employees/${second.id}`, 'PATCH', { employeeId: 'BL-100411DEC26' })).status, 409);
       assert.equal((await login('BL-100411DEC26')).status, 401);
       const changedDate = await request(editPath, 'PATCH', { status: 'Active', joiningDate: '2027-01-02' });
       const dateResult = (await changedDate.json()).data;
@@ -480,7 +492,11 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(dateResult.releasedEmployeeNumber, undefined);
       assert.equal((await login('BL-100402JAN27')).status, 200);
       assert.equal((await request(editPath, 'DELETE')).status, 200);
-      assert.equal(await preview(), 'BL-100411DEC26');
+      assert.equal(await preview(), 'BL-101311DEC26');
+      const next = await request('/employees', 'POST', { ...input, email: 'next@example.invalid', joiningDate: '2026-12-11' });
+      assert.equal(next.status, 201);
+      assert.equal((await next.json()).data.employee.employeeId, 'BL-101311DEC26');
+      assert.equal(await preview(), 'BL-101411DEC26');
     });
 
 
@@ -641,7 +657,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(quote.sentByEmail, '');
       assert.equal((await employeeApi(employee.id, ownPdfPath)).status, 401);
       assert.equal((await request(path, 'DELETE')).status, 404);
-      const recreated = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20' });
+      const recreated = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', employeeId: employee.employeeId });
       assert.equal(recreated.status, 201);
       assert.equal((await recreated.json()).data.employee.employeeId, 'BL-100120NOV26');
     });
