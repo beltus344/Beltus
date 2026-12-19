@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { Camera, Clock3, ImageOff, LogIn, LogOut, MapPin, Maximize2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
-import { checkFace, getAttendancePosition } from '@/lib/attendance-browser.mjs';
+import { attendancePhotoSize, checkFace, drawAttendanceFrame, getAttendancePosition } from '@/lib/attendance-browser.mjs';
 
 const submitJson = (path, body) => apiRequest(path, { method: 'POST', body: JSON.stringify(body) });
 const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
@@ -20,6 +22,38 @@ export function formatMinutes(minutes) {
   return minutes == null ? '—' : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+export function AttendancePhoto({ record, scope = 'me', name, large = false }) {
+  const dialog = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [photoFailed, setPhotoFailed] = useState(false);
+  if (!record?.checkInPhotoAt) return null;
+  const src = `${apiBase}/attendance/${scope}/records/${record.id}/photo`;
+  const time = formatTime(record.checkInPhotoAt, record.timezone);
+  const label = `Login photo${name ? ' for ' + name : ''} · ${time}`;
+  return <>
+    <button type="button" className={`attendance-photo${large ? ' attendance-photo-large' : ''}`}
+      aria-label={`View ${label}`} title="View login photo" aria-haspopup="dialog"
+      onClick={() => { setPhotoFailed(false); setOpen(true); dialog.current.showModal(); }}>
+      {thumbnailFailed ? <ImageOff size={20} aria-hidden="true" />
+        : <Image unoptimized crossOrigin="use-credentials" src={src + '?size=thumbnail'} width={160} height={160}
+          alt="" onError={() => setThumbnailFailed(true)} />}
+      <Maximize2 className="attendance-enlarge" size={18} aria-hidden="true" />
+    </button>
+    <dialog ref={dialog} className="attendance-photo-dialog" aria-label={label} onClose={() => setOpen(false)}>
+      <div className="attendance-toolbar">
+        <div><strong>{name || 'Login photo'}</strong><p>{time}</p></div>
+        <button type="button" aria-label="Close photo" className="crm-secondary-button" onClick={() => dialog.current.close()}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+      {open && (photoFailed ? <p role="alert">Photo unavailable. Refresh attendance and try again.</p>
+        : <Image unoptimized crossOrigin="use-credentials" src={src} width={720} height={720}
+          alt={label} onError={() => setPhotoFailed(true)} />)}
+    </dialog>
+  </>;
+}
+
 export function AttendanceStats({ summary, admin }) {
   const entries = admin ? [
     ['Eligible employees', summary.total], ['Present today', summary.present], ['Absent today', summary.absent],
@@ -31,7 +65,7 @@ export function AttendanceStats({ summary, admin }) {
     ['Late arrivals', summary.late], ['Early departures', summary.early],
     ['Attendance rate', summary.percentage == null ? '—' : `${summary.percentage}%`],
   ];
-  return <dl className="attendance-stats">{entries.map(([label, value]) =>
+  return <dl className="attendance-stats" data-admin={admin}>{entries.map(([label, value]) =>
     <div key={label} className="crm-panel"><dt>{label}</dt><dd>{value}</dd></div>
   )}</dl>;
 }
@@ -79,7 +113,10 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires a supported browser on HTTPS or localhost.');
       const { token } = await submitJson('/attendance/me/capture', { action });
-      const camera = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'user', width: { ideal: 720 } } });
+      if (generation.current !== run) return;
+      const camera = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+        facingMode: 'user', width: { ideal: attendancePhotoSize }, height: { ideal: attendancePhotoSize }, aspectRatio: { ideal: 1 },
+      } });
       if (generation.current !== run) {
         camera.getTracks().forEach((track) => track.stop());
         return;
@@ -103,8 +140,8 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
     try {
       const location = await getAttendancePosition(navigator.geolocation);
       if (generation.current !== run) return;
-      const { action, token } = capture;
-      setState({ action, token, location, stage: 'review', lookingUpAddress: addressLookupEnabled });
+      const { action, token, photo } = capture;
+      setState({ action, token, photo, location, stage: 'review', lookingUpAddress: addressLookupEnabled });
       if (addressLookupEnabled) {
         const updateAddress = (address) => {
           if (generation.current === run) setState((current) => current?.location === location
@@ -127,12 +164,10 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
     const camera = video.current;
     if (!camera?.videoWidth || !camera.videoHeight) return setError('Wait for the camera preview to appear.');
     const frame = document.createElement('canvas');
-    frame.width = camera.videoWidth;
-    frame.height = camera.videoHeight;
     setError('');
     setBusy(true);
     try {
-      frame.getContext('2d').drawImage(camera, 0, 0);
+      drawAttendanceFrame(camera, frame);
       if (!detector.current) {
         const { FaceDetector, FilesetResolver } = await import('@mediapipe/tasks-vision');
         const vision = await FilesetResolver.forVisionTasks('/api/attendance-vision');
@@ -144,10 +179,11 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
         detector.current = instance;
       }
       checkFace(detector.current.detect(frame).detections, frame.width, frame.height);
-      frame.width = 0;
+      const photo = state.action === 'check-in' ? frame.toDataURL('image/jpeg', 0.88) : undefined;
+      const capture = { ...state, photo, stage: 'gps' };
       stop();
-      setState({ ...state, stage: 'gps' });
-      await locate(state, run);
+      setState(capture);
+      await locate(capture, run);
     } catch (error) {
       if (generation.current === run) setError(error.message || 'The face detector could not load. Try again or request an attendance exception.');
     } finally {
@@ -157,12 +193,13 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
   }
 
   async function submit() {
-    const { action, token, location } = state;
+    const { action, token, location, photo } = state;
     setBusy(true);
     setError('');
     try {
       const { record } = await submitJson(`/attendance/me/${action}`, {
         token, faceDetected: true, noticeVersion, location,
+        ...(action === 'check-in' && { photo: photo.split(',')[1] }),
       });
       setState(null);
       onSaved(record);
@@ -217,8 +254,8 @@ export function AttendanceLocationAddress({ point, recordId, action, scope = 'me
 function EmployeeLocation({ record, action, enabled }) {
   const point = action === 'check-in' ? record?.checkInLocation : record?.checkOutLocation;
   if (!point) return null;
-  return <div>
-    <strong>{action === 'check-in' ? 'Check-in location' : 'Check-out location'}</strong>
+  return <div className="attendance-point">
+    <strong><MapPin size={15} aria-hidden="true" />{action === 'check-in' ? 'Login location' : 'Logout location'}</strong>
     <AttendanceLocationAddress key={`${record.id}:${point.capturedAt}`} point={point} recordId={record.id} action={action} enabled={enabled} />
     <small>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · ±{Math.ceil(point.accuracy)} m</small>
   </div>;
@@ -301,56 +338,70 @@ export default function EmployeeAttendance() {
     <div className="crm-page-heading"><div><h1>My Attendance</h1><p>{formatTime(now, zone)} · {zone}</p></div></div>
     {error && <p role="alert" className="crm-blog-error">{error}</p>}
     {message && <p role="status" className="crm-employee-notice">{message}</p>}
-    {confirmed && <p role="status" className="crm-employee-notice">{record.open ? 'Check-in recorded.' : 'Check-out recorded.'}</p>}
+    {confirmed && <p role="status" className="crm-employee-notice">{record.open ? 'Login recorded.' : 'Logout recorded.'}</p>}
     {!data && !error && <p role="status">Loading attendance…</p>}
     {data && <>
       <section className="crm-panel attendance-panel">
-        <h2>{data.active ? 'Checked in' : data.today ? 'Checked out' : 'Ready to check in'}</h2>
-        <p>Attendance date {record?.attendanceDate || data.businessDate}</p>
-        <dl className="attendance-session">
-          <div><dt>Check-in</dt><dd>{record?.checkInAt ? formatTime(record.checkInAt, record.timezone || zone) : 'Awaiting check-in'}</dd></div>
-          <div><dt>Check-out</dt><dd>{record?.checkOutAt ? formatTime(record.checkOutAt, record.timezone || zone) : 'Awaiting check-out'}</dd></div>
-          <div><dt>{record?.open ? 'Elapsed time' : 'Working duration'}</dt><dd>{formatMinutes(elapsed ?? record?.workingDurationMinutes)}</dd></div>
-        </dl>
+        <div className="attendance-toolbar">
+          <h2>Attendance · {record?.attendanceDate || data.businessDate}</h2>
+          <span className="attendance-status" data-status={data.active ? 'Active' : data.today ? 'Complete' : 'Ready'}>
+            {data.active ? 'Logged in' : data.today ? 'Logged out' : 'Ready to log in'}
+          </span>
+        </div>
+        {record && <div className="attendance-session-summary">
+          <AttendancePhoto key={record.id} record={record} large />
+          <dl className="attendance-session">
+            <div><dt><LogIn size={15} aria-hidden="true" />Login</dt><dd>{formatTime(record.checkInAt, record.timezone || zone)}</dd></div>
+            <div><dt><LogOut size={15} aria-hidden="true" />Logout</dt><dd>{formatTime(record.checkOutAt, record.timezone || zone)}</dd></div>
+            <div><dt><Clock3 size={15} aria-hidden="true" />{record.open ? 'Elapsed time' : 'Working duration'}</dt><dd>{formatMinutes(elapsed ?? record.workingDurationMinutes)}</dd></div>
+          </dl>
+        </div>}
         {(record?.checkInLocation || record?.checkOutLocation) && <div className="attendance-session">
           <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
           <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
         </div>}
-        {!capture.state && <div className="attendance-capture">
+        {!capture.state && !record?.checkOutAt && <div className="attendance-capture">
           <label className="attendance-checkbox"><input type="checkbox" checked={acknowledge} onChange={(event) => setAcknowledge(event.target.checked)} />
-            <span>I agree to use the camera and location for this attendance action.</span></label>
-          <p>The browser checks the image for one face and discards it. Only attendance details and coordinates are sent. Beltus looks up an approximate location from your GPS coordinates. Location details are kept for up to {data.policy.locationRetentionDays} days. Browser location can be inaccurate or spoofed.</p>
-          <div className="attendance-actions">
+            <span>{data.active ? 'I agree to a camera check and location capture for logout.'
+              : 'I agree to save my login photo and location with my attendance.'}</span></label>
+          <p>{data.active ? 'Your browser checks for one face and discards the logout image.'
+            : 'Your browser checks for one face. You and authorized attendance managers can view the saved photo for as long as the record is kept.'}
+            {' '}Beltus uses GPS to estimate your address and keeps location details for up to {data.policy.locationRetentionDays} days. GPS can be inaccurate or spoofed.</p>
+          <div className="attendance-actions attendance-clock-actions">
             <button className="crm-primary-button" type="button" disabled={!acknowledge || capture.busy || Boolean(data.active || data.today)}
-              onClick={() => capture.begin('check-in')}>Check in</button>
+              onClick={() => capture.begin('check-in')}><LogIn size={17} aria-hidden="true" />Log in</button>
             <button className="crm-primary-button" type="button" disabled={!acknowledge || capture.busy || !data.active}
-              onClick={() => capture.begin('check-out')}>Check out</button>
+              onClick={() => capture.begin('check-out')}><LogOut size={17} aria-hidden="true" />Logout</button>
           </div>
         </div>}
         {capture.state?.stage === 'camera' && <div className="attendance-capture">
           <video ref={capture.video} autoPlay playsInline muted aria-label="Camera preview" />
-          <p>Position one face fully inside the camera frame.</p>
-          <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.capturePhoto}>Capture photo</button>
+          <p>Center your face inside the square. Keep your entire face in view.</p>
+          <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.capturePhoto}>
+            <Camera size={17} aria-hidden="true" />{capture.busy ? 'Checking photo…' : 'Capture photo'}
+          </button>
         </div>}
-        {capture.state?.stage === 'gps' && <div className="attendance-capture"><p role="status">One face detected. Waiting for GPS.</p>
-          <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.retryLocation}>Retry GPS</button>
-        </div>}
-        {capture.state?.stage === 'review' && <div className="attendance-capture">
-          <p role="status">One face detected. GPS received. Confirm {capture.state.action} to save attendance.</p>
-          <dl className="attendance-session">
-            <div><dt>Location</dt><dd>
-              {capture.state.address ? <AttendanceLocationAddress point={{ address: capture.state.address }} />
-                : capture.state.lookingUpAddress ? 'Looking up address…'
-                  : 'No street match for this GPS position'}
-            </dd></div>
-            <div><dt>Latitude</dt><dd>{capture.state.location.latitude.toFixed(6)}</dd></div>
-            <div><dt>Longitude</dt><dd>{capture.state.location.longitude.toFixed(6)}</dd></div>
-            <div><dt>Accuracy</dt><dd>{Math.ceil(capture.state.location.accuracy)} m</dd></div>
-          </dl>
+        {['gps', 'review'].includes(capture.state?.stage) && <div className="attendance-capture">
+          <div className="attendance-review">
+            {capture.state.photo && <Image unoptimized src={capture.state.photo} alt="Your login photo preview" width={720} height={720} />}
+            {capture.state.stage === 'gps' ? <p role="status">{capture.busy ? 'One face detected. Waiting for GPS…' : 'Retry GPS to continue.'}</p>
+              : <div>
+                <h3 role="status">{capture.state.photo ? 'Review your photo and location' : 'Review your logout location'}</h3>
+                {capture.state.address ? <AttendanceLocationAddress point={{ address: capture.state.address }} />
+                  : <p>{capture.state.lookingUpAddress ? 'Looking up address…' : 'No street match for this GPS position'}</p>}
+                <dl className="attendance-session">
+                  <div><dt>Latitude</dt><dd>{capture.state.location.latitude.toFixed(6)}</dd></div>
+                  <div><dt>Longitude</dt><dd>{capture.state.location.longitude.toFixed(6)}</dd></div>
+                  <div><dt>Accuracy</dt><dd>±{Math.ceil(capture.state.location.accuracy)} m</dd></div>
+                </dl>
+              </div>}
+          </div>
           <div className="attendance-actions">
-            <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.submit}>Confirm {capture.state.action}</button>
+            {capture.state.stage === 'review' && <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.submit}>
+              {capture.state.action === 'check-in' ? 'Log in' : 'Logout'}
+            </button>}
             <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={() => capture.begin(capture.state.action)}>Retake photo</button>
-            <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.retryLocation}>Refresh GPS</button>
+            <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.retryLocation}>{capture.state.stage === 'gps' ? 'Retry GPS' : 'Refresh GPS'}</button>
           </div>
         </div>}
         {capture.error && <p role="alert" className="crm-blog-error">{capture.error}</p>}
@@ -369,9 +420,14 @@ export default function EmployeeAttendance() {
         <AttendanceCalendar rows={data.rows} month={data.rows.at(-1)?.date.slice(0, 7) || reportMonth} />
         <h3>Attendance history</h3>
         {data.rows.some(({ record }) => record) ? <ul className="attendance-history">
-          {data.rows.filter(({ record }) => record).map(({ date, status, record }) => <li key={date}>
-            <strong>{date} · {status}</strong><span>{formatTime(record.checkInAt, record.timezone)} → {formatTime(record.checkOutAt, record.timezone)}</span>
-            <span>{formatMinutes(record.workingDurationMinutes)}</span>
+          {data.rows.filter(({ record }) => record).map(({ date, status, record }) => <li key={record.id} className="attendance-history-row">
+            <div className="attendance-identity">
+              <AttendancePhoto record={record} />
+              <div><strong>{date}{!record.open && ` · ${formatMinutes(record.workingDurationMinutes)}`}</strong>
+                <small>{formatTime(record.checkInAt, record.timezone)}{record.checkOutAt && ` → ${formatTime(record.checkOutAt, record.timezone)}`}</small>
+                <span className="attendance-status" data-status={status}>{status}</span>
+              </div>
+            </div>
             <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
             <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
           </li>)}

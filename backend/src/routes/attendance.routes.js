@@ -157,12 +157,15 @@ router.post('/me/location-preview', writes, async (request, response) => {
 });
 
 for (const action of actionType.options) {
+  const schema = action === 'check-in'
+    ? captureSchema.extend({ photo: z.base64({ error: 'Capture a new login photo.' }).max(900000) })
+    : captureSchema;
   router.post(`/me/${action}`, writes, async (request, response) => {
-    const input = captureSchema.parse(request.body);
+    const input = schema.parse(request.body);
     const { employee } = request.attendance;
     const now = new Date();
     const { challenge, location } = verifyCapture(input, employee, action, now);
-    const record = await markAttendance({ employee, action, challenge, now, location });
+    const record = await markAttendance({ employee, action, challenge, now, location, photo: input.photo });
     await resolveAttendanceLocation({ recordId: record.id, userId: employee.userId, action }).catch(() => null);
     const [saved] = await attachAttendanceLocations([record], new Date()).catch(() => [record]);
     send(response, { record: saved });
@@ -170,6 +173,16 @@ for (const action of actionType.options) {
 }
 
 for (const scope of ['me', 'admin']) {
+  router.get(`/${scope}/records/:id/photo`, async (request, response) => {
+    const field = request.query.size === 'thumbnail' ? 'checkInThumbnail' : 'checkInPhoto';
+    const record = await AttendanceRecord.findOne({
+      _id: objectId.parse(request.params.id),
+      ...(scope === 'me' && { userId: request.user.id }),
+    }).select(`_id +${field}`);
+    if (!record?.[field]) throw new HttpError(404, 'ATTENDANCE_PHOTO_NOT_FOUND', 'Login photo unavailable.');
+    response.type('image/jpeg').send(record[field]);
+  });
+
   router.post(`/${scope}/records/:id/location`, writes, async (request, response) => {
     const recordId = objectId.parse(request.params.id);
     const { action } = z.strictObject({ action: actionType }).parse(request.body);

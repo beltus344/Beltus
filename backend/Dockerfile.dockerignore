@@ -8,6 +8,7 @@
 !public/logo.png
 !public/offer Letter.png
 !public/payslip.png
+!public/client_payslip.png
 **/.env
 **/.env.*
 **/.npmrc

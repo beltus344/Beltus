@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkFace, getAttendancePosition } from '../lib/attendance-browser.mjs';
+import { checkFace, drawAttendanceFrame, getAttendancePosition } from '../lib/attendance-browser.mjs';
+
+test('attendance matches the square preview on landscape and portrait cameras', () => {
+  for (const [videoWidth, videoHeight, x, y, side] of [[1280, 720, 280, 0, 720], [480, 640, 0, 80, 480]]) {
+    const camera = { videoWidth, videoHeight };
+    let args;
+    const canvas = { getContext: () => ({ drawImage: (...values) => { args = values; } }) };
+    drawAttendanceFrame(camera, canvas);
+    assert.deepEqual([canvas.width, canvas.height], [720, 720]);
+    assert.deepEqual(args, [camera, x, y, side, side, 0, 0, 720, 720]);
+  }
+});
 
 test('face capture rejects empty frames, multiple faces, and faces outside the frame', () => {
   const face = { boundingBox: { width: 220, height: 220, originX: 50, originY: 20 } };

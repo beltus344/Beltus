@@ -4,7 +4,8 @@ Open **My Attendance** in the Employee Portal or **Attendance Management** in th
 
 ## Employee and administrator workflow
 
-- Employees acknowledge camera and location use for each attendance action. They capture a fresh frame, review the GPS position and accuracy, then confirm. The server timestamps each action and calculates work duration. An overnight shift belongs to the business day it started on.
+- Employees acknowledge camera and location use for each attendance action. **Log in** shows the captured photo beside the GPS position and accuracy for review before saving. **Logout** checks a fresh frame locally and saves the logout details. The server timestamps each action and calculates work duration. An overnight shift belongs to the business day it started on.
+- Select a login thumbnail in My Attendance or Attendance Management to see the full photo and original login time. Older records and sessions created through an approved exception have no photo. The admin records list refreshes every 30 seconds while visible.
 - Employees can review their monthly calendar and history, export PDF or CSV reports, and request leave or an attendance exception. Approved exceptions provide an alternative for employees who cannot use a camera or GPS.
 - Administrators can view daily, weekly, and monthly reports, filter records by employee, department, range, or status, and export CSV or Excel. Authorized staff can review recorded coordinates, open an OpenStreetMap link, review requests, and correct timestamps with a reason recorded in the audit trail.
 - Attendance Management updates its missing checkout count, pending requests, and repeated rejected submission count while open. The exception and audit views show reviewed decisions. The repeated-failure count uses Redis and covers server validation failures in the current clock hour. Camera and GPS failures that happen entirely on the device are handled in the employee interface.
@@ -13,7 +14,7 @@ Open **My Attendance** in the Employee Portal or **Attendance Management** in th
 
 | MongoDB collection | Purpose and indexes |
 | --- | --- |
-| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date and check-in history. A record retains the schedule and timezone used for its calculation. |
+| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date and check-in history. Records retain the schedule and timezone. Camera logins also store the JPEG, thumbnail and original login timestamp. |
 | `attendance_locations` | Unique record and action, with a TTL index on the expiration date. Reports exclude expired coordinates immediately. |
 | `attendance_settings` | Workspace policy and per-employee write serialization using the existing MongoDB primary key. |
 | `attendance_exceptions` | One pending request per employee, date, and type, with status and history indexes. |
@@ -21,7 +22,11 @@ Open **My Attendance** in the Employee Portal or **Attendance Management** in th
 
 The default policy uses Asia/Kolkata, Monday through Saturday, and a 10:30 to 19:00 shift. Review and adjust the policy before rollout. Precise coordinates expire after 30 days by default. Changing the retention setting applies to subsequent captures. Establish a retention period for attendance records, requests, and audit logs separately.
 
-The pinned MediaPipe detector and model load from the Beltus frontend. The browser processes the image and discards it. Beltus stores no photo, face template, or raw IP in attendance records. GPS is requested for the action only. Map requests load after a manager opens the map. The backend matches GPS to a nearby named road using a bundled map of central Kolkata. This lookup runs locally. When a private address service is configured, the backend tries that service first with rounded coordinates and falls back to the bundled map if necessary. The lookup sends no employee identifiers, photos, or browser IPs. Saved location names expire along with their GPS positions.
+The pinned MediaPipe detector and model load from the Beltus frontend. The browser checks one face in the 720 × 720 center crop shown in the camera preview. Only the confirmed login sends a JPEG. The API validates the image dimensions, re-encodes it without device metadata, and creates a 160 × 160 thumbnail. The employee and authorized attendance managers can request these images through private, uncached endpoints. Photo bytes are excluded from reports, exports, address lookups, and audit logs. No face template or raw IP is stored in attendance records.
+
+Photos stay with the attendance record independently of GPS expiry. Corrections preserve the original photo and its timestamp. Deleting the attendance record or employee account removes both images. Logout frames are discarded on the device.
+
+GPS is requested for the action only. Map requests load after a manager opens the map. The backend matches GPS to a nearby named road using a bundled map of central Kolkata. This lookup runs locally. When a private address service is configured, the backend tries that service first with rounded coordinates and falls back to the bundled map if necessary. The lookup sends no employee identifiers, photos, or browser IPs. Saved location names expire along with their GPS positions.
 
 The server verifies signed five-minute capture challenges, validates action, location and freshness, derives the employee from the authenticated session, and enforces duplicate protection with MongoDB transactions and unique indexes. The detection result and GPS coordinates are browser-reported and cannot establish identity, liveness, or physical presence. Administrative corrections can remove the old coordinates associated with a replaced timestamp. Attendance has no automatic payroll consequences.
 
@@ -37,7 +42,8 @@ All paths below are under `/api/v1/attendance`.
 | --- | --- |
 | GET `/access` | Portal capabilities |
 | GET `/me`, `/me/export` | Own monthly history, summary, and PDF or CSV |
-| POST `/me/capture`, `/me/check-in`, `/me/check-out` | Issue capture challenge and record attendance |
+| POST `/me/capture`, `/me/check-in`, `/me/check-out` | Issue capture challenge and record attendance. Only `/me/check-in` requires a base64 JPEG in `photo` without a data URL prefix. |
+| GET `/me/records/:id/photo`, `/admin/records/:id/photo` | Read a login JPEG. Add `?size=thumbnail` for the smaller preview. |
 | POST `/me/location-preview` | Look up an approximate address from GPS during an authorized capture review |
 | POST `/me/records/:id/location`, `/admin/records/:id/location` | Look up the address for a saved, unexpired location |
 | POST `/me/exceptions` | Request a correction or leave |
@@ -46,7 +52,7 @@ All paths below are under `/api/v1/attendance`.
 | GET and PUT `/admin/settings` | Read or update attendance policy |
 | GET `/admin/exceptions`, `/admin/audit` | Pending requests and audit history |
 | POST `/admin/corrections` | Correct timestamps or approve or reject a request |
-| DELETE `/admin/records/:id` | Delete an attendance session and its saved locations and record the action in the audit log. Requires an authorized Admin or Super Admin. |
+| DELETE `/admin/records/:id` | Delete an attendance session, photo, and saved locations and record the action in the audit log. Requires an authorized Admin or Super Admin. |
 
 After a deletion, the employee can check in again for that business day with a fresh capture. My Attendance refreshes on window focus and every 30 seconds while open.
 
@@ -72,6 +78,7 @@ The included MongoDB attendance tests can be run with `ATTENDANCE_TEST_MONGO_URI
 ## Verification
 
 - Backend suite passed 37 tests with 8 opt-in integration tests skipped by default. The attendance suite was also run separately against disposable MongoDB and Redis and passed both tests, including its API integration.
-- Frontend unit suite passed 11 tests. Headless Chrome checked the admin and employee attendance screens at nine widths from 320px to 1920px. It also exercised camera denial and the real detector on a blank camera stream, using the standalone runtime and bundled model.
+- The photo workflow passed the isolated MongoDB attendance integration check, including access restrictions, logout, and photo removal after attendance or employee deletion.
+- The frontend suite passed 12 tests. Headless Chrome checked both attendance views at eight widths from 320px to 1440px. With sample data, simulated GPS and a camera stream from a fixture, the bundled detector exercised login and logout. The check covered the 720 × 720 preview, GPS refresh, photo viewer and logout without a photo upload.
 - ESLint completed with zero errors and 10 existing image warnings. Standalone production build passed with Webpack. The default Turbopack build was blocked by the workspace sandbox's port restrictions. Both base and dev-overlay Docker Compose configurations validated.
 - Physical Android and iPhone camera and GPS behavior still needs verification. Alerts are available in the dashboard. Push and email alerts are outside the implemented workflow.

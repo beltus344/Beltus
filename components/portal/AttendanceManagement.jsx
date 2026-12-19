@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ListFilter, RefreshCw } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
-import { AttendanceCalendar, AttendanceLocationAddress, AttendanceStats, attendanceError, formatMinutes, formatTime } from './EmployeeAttendance';
+import { AttendanceCalendar, AttendanceLocationAddress, AttendancePhoto, AttendanceStats, attendanceError, formatMinutes, formatTime } from './EmployeeAttendance';
 
 const base = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
 const statuses = ['Present', 'Late', 'Absent', 'On Leave', 'Holiday', 'Pending Checkout', 'Missing Checkout', 'Early Departure', 'Below Minimum'];
@@ -20,7 +20,7 @@ function Point({ point, recordId, action, enabled, onMap }) {
     <button type="button" className="attendance-location" onClick={() => onMap(point)}>
       {point.latitude.toFixed(5)}, {point.longitude.toFixed(5)} <small>±{Math.ceil(point.accuracy)} m · Map</small>
     </button>
-  </> : '—';
+  </> : null;
 }
 
 function AttendanceMap({ point, close }) {
@@ -69,19 +69,22 @@ function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookup
   if (!rows.length) return <p>No attendance results match these filters.</p>;
   return <div className="attendance-table-wrap">
     <table className="crm-table attendance-table">
-      <thead><tr>{['Employee', 'Date', 'Check-in', 'Check-out', 'Hours', 'Check-in location', 'Check-out location', 'Status', 'Actions'].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+      <thead><tr>{['Employee', 'Date & hours', 'Login & location', 'Logout & location', 'Status', 'Actions'].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       <tbody>{rows.map((row) => {
         const { record } = row;
         const tz = record?.timezone || timezone;
         return <tr key={`${row.userId}:${row.date}`}>
-          <td data-label="Employee"><strong>{row.name}</strong><small>{row.employeeId} · {row.department}</small><small>{row.email}</small></td>
-          <td data-label="Date">{row.date}</td>
-          <td data-label="Check-in">{formatTime(record?.checkInAt, tz)}</td>
-          <td data-label="Check-out">{formatTime(record?.checkOutAt, tz)}</td>
-          <td data-label="Hours">{formatMinutes(record?.workingDurationMinutes)}</td>
-          <td data-label="Check-in location"><Point point={record?.checkInLocation} recordId={record?.id} action="check-in" enabled={addressLookupEnabled} onMap={onMap} /></td>
-          <td data-label="Check-out location"><Point point={record?.checkOutLocation} recordId={record?.id} action="check-out" enabled={addressLookupEnabled} onMap={onMap} /></td>
-          <td data-label="Status">{row.status}{record?.late && row.status !== 'Late' && <small>Late arrival</small>}{record?.missingCheckout && <small>Missing check-out</small>}
+          <td><div className="attendance-identity">
+            <AttendancePhoto key={record?.id} record={record} scope="admin" name={row.name} />
+            <div><strong>{row.name}</strong><small>{row.employeeId} · {row.department}</small><small>{row.email}</small></div>
+          </div></td>
+          <td data-label="Date & hours"><strong>{row.date}</strong><small>{formatMinutes(record?.workingDurationMinutes)}</small></td>
+          <td data-label="Login & location"><strong>{formatTime(record?.checkInAt, tz)}</strong>
+            <Point point={record?.checkInLocation} recordId={record?.id} action="check-in" enabled={addressLookupEnabled} onMap={onMap} /></td>
+          <td data-label="Logout & location"><strong>{formatTime(record?.checkOutAt, tz)}</strong>
+            <Point point={record?.checkOutLocation} recordId={record?.id} action="check-out" enabled={addressLookupEnabled} onMap={onMap} /></td>
+          <td data-label="Status"><span className="attendance-status" data-status={row.status}>{row.status}</span>
+            {record?.late && row.status !== 'Late' && <small>Late arrival</small>}{record?.missingCheckout && <small>Missing check-out</small>}
             {record?.early && <small>Early departure</small>}{record?.belowMinimum && <small>Below minimum hours</small>}</td>
           <td><details className="attendance-row-actions" name="attendance-row-actions">
             <summary className="crm-secondary-button" aria-label={`Actions for ${row.name} on ${row.date}`}>Actions <ChevronDown size={14} aria-hidden="true" /></summary>
@@ -109,7 +112,10 @@ function CorrectionForm({ row, busy, onSave, onClose }) {
   return <section className="crm-panel attendance-panel" aria-label="Attendance correction">
     <div className="attendance-toolbar"><h2>{row._id ? 'Review request' : 'Correct attendance'}</h2>
       <button type="button" className="crm-secondary-button" onClick={onClose} disabled={busy}>Close</button></div>
-    <p>{row.name} · {row.date}{row.kind ? ` · ${row.kind}` : ''}</p>
+    <div className="attendance-identity">
+      <AttendancePhoto record={row.record} scope="admin" name={row.name} />
+      <p>{row.name} · {row.date}{row.kind ? ` · ${row.kind}` : ''}</p>
+    </div>
     {row.reason && <p>Employee reason: {row.reason}</p>}
     <form className="attendance-form" onSubmit={(event) => {
       event.preventDefault();
@@ -188,12 +194,25 @@ export default function AttendanceManagement() {
   useEffect(() => {
     const controller = new AbortController();
     const path = { Records: 'records?' + query, Requests: 'exceptions', 'Audit log': 'audit?page=' + auditPage, Settings: 'settings' }[tab];
-    apiRequest('/attendance/admin/' + path, { signal: controller.signal }).then((result) => {
-      if (tab === 'Records') setData(result);
-      else setOther(result);
-      setLoading(false);
-    }).catch((error) => { if (!controller.signal.aborted) { setError(attendanceError(error)); setLoading(false); } });
-    return () => controller.abort();
+    let pending = false;
+    async function refresh(background = false) {
+      if (pending) return;
+      pending = true;
+      try {
+        const result = await apiRequest('/attendance/admin/' + path, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (tab === 'Records') setData(result);
+        else setOther(result);
+      } catch (error) {
+        if (!background && !controller.signal.aborted) setError(attendanceError(error));
+      } finally {
+        pending = false;
+        if (!background && !controller.signal.aborted) setLoading(false);
+      }
+    }
+    void refresh();
+    const timer = tab === 'Records' && setInterval(() => { if (!document.hidden) void refresh(true); }, 30000);
+    return () => { controller.abort(); clearInterval(timer); };
   }, [tab, query, auditPage, version]);
 
   async function run(operation, message) {
@@ -211,7 +230,7 @@ export default function AttendanceManagement() {
   }
 
   function removeAttendance({ record, name, date }) {
-    if (busy || !window.confirm(`Delete attendance for ${name} on ${date}? This removes the check-in, check-out, and saved locations for the record.`)) return;
+    if (busy || !window.confirm(`Delete attendance for ${name} on ${date}? This removes the session, login photo and saved locations.`)) return;
     void run(async () => {
       await apiRequest(`/attendance/admin/records/${record.id}`, { method: 'DELETE', body: '{}' });
       setPoint(null);
@@ -243,13 +262,13 @@ export default function AttendanceManagement() {
   };
   return <div className="attendance-workspace">
     <div className="crm-page-heading"><div><h1>Attendance Management</h1><p>Sales and Marketing attendance, work hours, and exceptions.</p></div>
-      <button type="button" className="crm-secondary-button" onClick={() => { setVersion((version) => version + 1); setLoading(true); }}>Refresh</button></div>
+      <button type="button" className="crm-secondary-button" onClick={() => { setVersion((version) => version + 1); setLoading(true); }}><RefreshCw size={16} aria-hidden="true" />Refresh</button></div>
     {error && <p role="alert" className="crm-blog-error">{error}</p>}
     {message && <p role="status" className="crm-employee-notice">{message}</p>}
     {overview && <><AttendanceStats summary={overview} admin />
       {overview.pendingExceptions > 0 && <p role="status">{overview.pendingExceptions} attendance request(s) awaiting review.</p>}
       {overview.repeatedFailures > 0 && <p role="status">{overview.repeatedFailures} employee(s) had three or more rejected attendance submissions this hour.</p>}</>}
-    <nav className="attendance-actions" aria-label="Attendance sections">
+    <nav className="attendance-actions attendance-tabs" aria-label="Attendance sections">
       {tabs.map((name) => <button key={name} type="button" className={tab === name ? 'crm-primary-button' : 'crm-secondary-button'}
         aria-current={tab === name ? 'page' : undefined} onClick={() => { if (tab !== name) switchTab(name); }}>{name}</button>)}
     </nav>
@@ -258,27 +277,31 @@ export default function AttendanceManagement() {
     {point && <AttendanceMap key={`${point.latitude}:${point.longitude}`} point={point} close={() => setPoint(null)} />}
     {loading && <p role="status">Loading attendance…</p>}
     {tab === 'Records' && data && <section className="crm-panel attendance-panel">
-      <h2>Attendance records</h2>
-      <div className="attendance-actions">
-        {['day', 'week', 'month'].map((period) => <button key={period} type="button" className="crm-secondary-button" onClick={() => setPeriod(period)}>
-          {{ day: 'Today', week: 'Last 7 days', month: 'This month' }[period]}</button>)}
-        <a className="crm-secondary-button" href={`${base}/attendance/admin/export?${query}`}>Export CSV</a>
-        <button type="button" className="crm-secondary-button" disabled={busy} onClick={() => run(() => exportExcel(filters))}>Export Excel</button>
+      <div className="attendance-toolbar">
+        <h2>Attendance records</h2>
+        <div className="attendance-actions">
+          <a className="crm-secondary-button" href={`${base}/attendance/admin/export?${query}`}>Export CSV</a>
+          <button type="button" className="crm-secondary-button" disabled={busy} onClick={() => run(() => exportExcel(filters))}>Export Excel</button>
+        </div>
       </div>
-      <form key={query} className="attendance-form" onSubmit={(event) => {
+      <form key={query} className="attendance-form attendance-filters" onSubmit={(event) => {
         event.preventDefault(); update({ ...Object.fromEntries(new FormData(event.currentTarget)), page: 1 });
       }}>
+        <div className="attendance-actions attendance-wide">
+          {['day', 'week', 'month'].map((period) => <button key={period} type="button" className="crm-secondary-button" onClick={() => setPeriod(period)}>
+            {{ day: 'Today', week: 'Last 7 days', month: 'This month' }[period]}</button>)}
+        </div>
         <label>From<input type="date" name="from" defaultValue={filters.from || data.from} /></label>
         <label>To<input type="date" name="to" defaultValue={filters.to || data.to} /></label>
         <label>Employee<select name="employee" defaultValue={filters.employee}>
-          <option value="">All eligible employees</option>{data.employees.map((employee) => <option key={employee.userId} value={employee.userId}>{employee.name} · {employee.employeeId}</option>)}
+          <option value="">All employees</option>{data.employees.map((employee) => <option key={employee.userId} value={employee.userId}>{employee.name} · {employee.employeeId}</option>)}
         </select></label>
         <label>Department<select name="department" defaultValue={filters.department || ''}>
-          <option value="">All eligible departments</option><option>Sales and Marketing</option>
+          <option value="">All departments</option><option>Sales and Marketing</option>
         </select></label>
         <label>Status<select name="status" defaultValue={filters.status}><option value="">All statuses</option>{statuses.map((status) => <option key={status}>{status}</option>)}</select></label>
         <label>Search<input name="search" defaultValue={filters.search} maxLength={160} placeholder="Name, ID, or email" /></label>
-        <div className="attendance-actions attendance-wide"><button type="submit" className="crm-primary-button">Apply filters</button>
+        <div className="attendance-actions attendance-wide"><button type="submit" className="crm-primary-button"><ListFilter size={16} aria-hidden="true" />Apply filters</button>
           <button type="button" className="crm-secondary-button" disabled={!filters.employee} onClick={() => showEmployee(filters.employee)}>View selected employee month</button></div>
       </form>
       {!loading && <>
@@ -297,7 +320,8 @@ export default function AttendanceManagement() {
     {tab === 'Requests' && other?.requests && <section className="crm-panel attendance-panel">
       <h2>Pending exceptions and leave</h2>
       {other.requests.length ? <ul className="attendance-history">{other.requests.map(({ employee, attendanceDate, ...request }) =>
-        <li key={request._id}><strong>{employee.name} · {attendanceDate}</strong><span>{request.kind} · {request.reason}</span>
+        <li key={request._id}><AttendancePhoto record={request.record} scope="admin" name={employee.name} />
+          <strong>{employee.name} · {attendanceDate}</strong><span>{request.kind} · {request.reason}</span>
           <button type="button" className="crm-secondary-button" onClick={() => setCorrection({ ...request, ...employee, date: attendanceDate })}>Review</button></li>
       )}</ul> : <p>No pending requests.</p>}
     </section>}

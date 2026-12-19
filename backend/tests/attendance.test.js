@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
-import { attendanceDate, attendanceFlags, calendarDay, defaultAttendancePolicy, isEligibleDepartment, workDuration } from '../src/services/attendance-policy.js';
+import sharp from 'sharp';
+import { attendanceDate, attendanceFlags, calendarDay, defaultAttendancePolicy, isEligibleDepartment, noticeVersion, workDuration } from '../src/services/attendance-policy.js';
 
 test('combined department is matched exactly and work can cross midnight', () => {
   assert.equal(isEligibleDepartment(' sales AND marketing '), true);
@@ -76,7 +77,7 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
       create('Engineer', employee, 'Engineering'), create('Manager', hr), create('Customer', client),
     ]);
     const administrator = await create('Administrator', adminRole);
-    const request = (user, path, body, method = body ? 'POST' : 'GET') => fetch(`http://127.0.0.1:${server.address().port}/api/v1/attendance${path}`, {
+    const request = (user, path, body, method = body ? 'POST' : 'GET', resource = 'attendance') => fetch(`http://127.0.0.1:${server.address().port}/api/v1/${resource}${path}`, {
       method, headers: {
         ...(user && { authorization: 'Bearer ' + jwt.sign({}, jwtKey, {
           subject: user.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '10m',
@@ -86,8 +87,12 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     });
     const payload = async (response) => { assert.equal(response.status, 200); return (await response.json()).data; };
     const token = async (user, action) => (await payload(await request(user, '/me/capture', { action }))).token;
-    const capture = (token, coordinates = { latitude: 23.75, longitude: 91.28 }) => ({ token, faceDetected: true, noticeVersion: 'attendance-1',
+    const jpeg = async (size) => (await sharp({ create: { width: size, height: size, channels: 3, background: '#a0bfca' } })
+      .jpeg().toBuffer()).toString('base64');
+    const photo = await jpeg(720);
+    const capture = (token, coordinates = { latitude: 23.75, longitude: 91.28 }) => ({ token, faceDetected: true, noticeVersion,
       location: { ...coordinates, accuracy: 18, capturedAt: new Date().toISOString() } });
+    const login = (token) => ({ ...capture(token), photo });
 
     assert.equal((await request(null, '/access')).status, 401);
     assert.equal((await request(engineer, '/me')).status, 403);
@@ -108,31 +113,53 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     lookupAvailable = true;
     assert.equal(await AttendanceRecord.countDocuments(), 0);
     assert.equal(await AttendanceLocation.countDocuments(), 0);
-    assert.equal((await request(sales, '/me/check-in', { ...capture(first), faceDetected: false })).status, 422);
-    assert.equal((await request(marketing, '/me/check-in', capture(first))).status, 422);
-    const invalid = capture(first);
+    assert.equal((await request(sales, '/me/check-in', capture(first))).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...login(first), photo: await jpeg(640) })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...login(first), photo: '/9j/AA==' })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...login(first), faceDetected: false })).status, 422);
+    assert.equal((await request(marketing, '/me/check-in', login(first))).status, 422);
+    const invalid = login(first);
     invalid.location.latitude = 110;
     assert.equal((await request(sales, '/me/check-in', invalid)).status, 422);
-    const starts = await Promise.all([first, second].map((value) => request(sales, '/me/check-in', capture(value))));
+    const starts = await Promise.all([first, second].map((value) => request(sales, '/me/check-in', login(value))));
     assert.deepEqual(starts.map(({ status }) => status).sort(), [200, 409]);
     const successfulToken = starts[0].ok ? first : second;
     const { record } = await payload(starts.find(({ ok }) => ok));
     assert.equal(record.open, true);
     assert.ok(record.checkInAt);
     assert.equal(record.checkInLocation.address, address);
-    assert.equal((await payload(await request(sales, '/me/check-in', capture(successfulToken)))).record.id, record.id);
+    assert.equal(record.checkInPhotoAt, record.checkInAt);
+    assert.equal(record.checkInPhoto, undefined);
+    assert.equal((await AttendanceRecord.findById(record.id).lean()).checkInThumbnail, undefined);
+    const photoPath = `/me/records/${record.id}/photo`;
+    const adminPhotoPath = `/admin/records/${record.id}/photo`;
+    const savedPhoto = await request(sales, photoPath);
+    assert.equal(savedPhoto.status, 200);
+    assert.equal(savedPhoto.headers.get('content-type'), 'image/jpeg');
+    assert.match(savedPhoto.headers.get('cache-control'), /no-store/);
+    const savedBytes = Buffer.from(await savedPhoto.arrayBuffer());
+    const metadata = await sharp(savedBytes).metadata();
+    assert.deepEqual([metadata.width, metadata.height], [720, 720]);
+    const thumbnail = await request(administrator, adminPhotoPath + '?size=thumbnail');
+    assert.equal((await sharp(Buffer.from(await thumbnail.arrayBuffer())).metadata()).width, 160);
+    assert.equal((await request(null, photoPath)).status, 401);
+    assert.equal((await request(marketing, photoPath)).status, 404);
+    assert.equal((await request(sales, adminPhotoPath)).status, 403);
+    assert.equal((await request(customer, adminPhotoPath)).status, 403);
+    assert.equal((await payload(await request(sales, '/me/check-in', login(successfulToken)))).record.id, record.id);
     assert.equal((await payload(await request(sales, '/me'))).active.checkInLocation.address, address);
     assert.equal(lookups, 3);
     assert.equal((await request(marketing, `/me/records/${record.id}/location`, { action: 'check-in' })).status, 404);
     assert.equal((await payload(await request(marketing, '/me'))).active, null);
     lookupAvailable = false;
-    const { record: marketingRecord } = await payload(await request(marketing, '/me/check-in', capture(await token(marketing, 'check-in'))));
+    const { record: marketingRecord } = await payload(await request(marketing, '/me/check-in', login(await token(marketing, 'check-in'))));
     assert.equal((await payload(await request(marketing, '/me'))).active.checkInLocation.address, undefined);
     lookupAvailable = true;
     const resolved = await payload(await request(admin, `/admin/records/${marketingRecord.id}/location`, { action: 'check-in' }));
     assert.equal(resolved.location.address, address);
     const checkoutOne = await token(sales, 'check-out');
     const checkoutTwo = await token(sales, 'check-out');
+    assert.equal((await request(sales, '/me/check-out', login(checkoutOne))).status, 422);
     lookupAvailable = false;
     const ends = await Promise.all([checkoutOne, checkoutTwo].map((value) => request(sales, '/me/check-out', capture(value, kolkata))));
     assert.deepEqual(ends.map(({ status }) => status).sort(), [200, 409]);
@@ -148,6 +175,9 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     const date = record.attendanceDate;
     const report = await payload(await request(admin, `/admin/records?from=${date}&to=${date}&employee=${sales.id}`));
     assert.equal(report.count, 1);
+    assert.equal(report.rows[0].record.checkInPhotoAt, record.checkInAt);
+    assert.equal(report.rows[0].record.checkInPhoto, undefined);
+    assert.deepEqual(Buffer.from(await (await request(admin, adminPhotoPath)).arrayBuffer()), savedBytes);
     assert.equal(report.rows[0].record.checkInLocation.accuracy, 18);
     assert.equal(report.rows[0].record.checkOutLocation.address, localAddress);
     const data = await payload(await request(admin, `/admin/export?from=${date}&to=${date}&format=excel`));
@@ -169,6 +199,8 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal(audit[0].before.open, true);
     assert.equal(audit[0].after.open, false);
     assert.equal(audit[0].actorId, admin.id);
+    assert.equal(audit[0].before.checkInPhoto, undefined);
+    assert.equal(audit[0].after.checkInThumbnail, undefined);
 
     const recordPath = `/admin/records/${record.id}`;
     assert.equal(report.canDelete, false);
@@ -179,19 +211,25 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     await payload(await request(administrator, recordPath, {}, 'DELETE'));
     await payload(await request(administrator, recordPath, {}, 'DELETE'));
     assert.equal(await AttendanceLocation.countDocuments({ recordId: record.id }), 0);
+    assert.equal((await request(administrator, adminPhotoPath)).status, 404);
     assert.equal((await payload(await request(sales, '/me'))).today, null);
-    assert.equal((await request(sales, '/me/check-in', capture(successfulToken))).status, 409);
-    const { record: replacement } = await payload(await request(sales, '/me/check-in', capture(await token(sales, 'check-in'))));
+    assert.equal((await request(sales, '/me/check-in', login(successfulToken))).status, 409);
+    const { record: replacement } = await payload(await request(sales, '/me/check-in', login(await token(sales, 'check-in'))));
     assert.equal(replacement.attendanceDate, date);
     assert.notEqual(replacement.id, record.id);
     const openCheckoutToken = await token(sales, 'check-out');
     await payload(await request(administrator, `/admin/records/${replacement.id}`, {}, 'DELETE'));
     assert.equal((await payload(await request(sales, '/me'))).active, null);
     assert.equal((await request(sales, '/me/check-out', capture(openCheckoutToken))).status, 409);
-    await payload(await request(sales, '/me/check-in', capture(await token(sales, 'check-in'))));
+    await payload(await request(sales, '/me/check-in', login(await token(sales, 'check-in'))));
     const { audit: deletionAudit } = await payload(await request(administrator, `/admin/audit?employee=${sales.id}`));
     assert.equal(deletionAudit.length, 2);
     assert.ok(deletionAudit.every((entry) => entry.action === 'deleted' && entry.actorId === administrator.id && entry.before && entry.after === null));
+    const marketingPhoto = `/admin/records/${marketingRecord.id}/photo`;
+    assert.equal((await request(administrator, marketingPhoto)).status, 200);
+    await payload(await request(administrator, `/${marketing.id}`, undefined, 'DELETE', 'employees'));
+    assert.equal((await request(administrator, marketingPhoto)).status, 404);
+    assert.equal((await request(administrator, marketingPhoto + '?size=thumbnail')).status, 404);
   } finally {
     await new Promise((resolve) => geocoder.close(resolve));
     await new Promise((resolve) => server.close(resolve));

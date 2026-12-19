@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, CalendarDays, Check, Eye, Mail, Pencil, Plus, Printer, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { openQuotePdf } from '@/lib/api/quote-pdf';
 import ClientForm, { clientFormPayload } from '@/components/portal/ClientForm';
 
 const statuses = ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'];
@@ -21,7 +22,6 @@ const defaultForm = () => {
   valid.setDate(valid.getDate() + 10);
   return { title: '', description: '', clientId: '', status: 'Draft', items: [emptyItem()], taxRate: '18', pricesIncludeTax: false, discountType: 'none', discountValue: '0', createdDate: dateInput(today), validUntil: dateInput(valid), terms: '' };
 };
-const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 
 function totalsFor(form) {
   const items = form.items.map((item) => {
@@ -50,15 +50,6 @@ function toForm(quote) {
   };
 }
 
-function printQuote(quote) {
-  const itemRows = quote.items.map((item) => `<tr><td>${escapeHtml(item.title)}<br><small>${escapeHtml(item.description)}</small></td><td>${item.quantity}</td><td>${money(item.rate)}</td><td>${money(item.amount)}</td></tr>`).join('');
-  const popup = window.open('', '_blank', 'width=900,height=750');
-  if (!popup) { window.alert('Allow pop-ups to print or save this quote as PDF.'); return; }
-  popup.opener = null;
-  popup.document.write(`<!doctype html><html><head><title>${escapeHtml(quote.quoteNumber)}</title><meta charset="utf-8"><style>body{font:14px Arial,sans-serif;color:#262522;margin:48px}h1{margin:0 0 6px;font-size:28px}.muted{color:#777}header{display:flex;justify-content:space-between;border-bottom:2px solid #df7847;padding-bottom:18px;margin-bottom:24px}.box{margin:16px 0;padding:14px;background:#faf8f6;border-radius:8px}table{width:100%;border-collapse:collapse;margin-top:22px}th,td{padding:12px 9px;border-bottom:1px solid #e9e6e2;text-align:left}th{background:#f6f2ee}.totals{width:340px;margin:22px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:7px}.total{border-top:2px solid #ddd;font-size:18px;font-weight:bold}.terms{white-space:pre-wrap}@media print{body{margin:20mm}button{display:none}}</style></head><body><header><div><h1>QUOTE</h1><strong>${escapeHtml(quote.quoteNumber)}</strong><p>${escapeHtml(quote.title)}</p></div><div><strong>Beltus</strong><p>Created: ${escapeHtml(dateLabel(quote.createdDate))}</p><p>Valid until: ${escapeHtml(dateLabel(quote.validUntil))}</p></div></header><div class="box"><strong>Prepared for</strong><p>${escapeHtml(quote.clientName)}${quote.clientCompany ? `<br>${escapeHtml(quote.clientCompany)}` : ''}<br>${escapeHtml(quote.clientEmail)}</p></div><p class="terms">${escapeHtml(quote.description)}</p><table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${itemRows}</tbody></table><div class="totals"><div><span>Subtotal</span><b>${money(quote.subtotal)}</b></div><div><span>Discount</span><b>− ${money(quote.discountTotal)}</b></div><div><span>Tax (${quote.taxRate}%)</span><b>${money(quote.taxTotal)}</b></div><div class="total"><span>Total due</span><b>${money(quote.total)}</b></div></div>${quote.terms ? `<h3>Terms & Conditions</h3><p class="terms">${escapeHtml(quote.terms)}</p>` : ''}<script>window.onload=()=>window.print()</script></body></html>`);
-  popup.document.close();
-}
-
 export default function QuoteManagement({ role = 'admin', clients: adminClients = [], onClientCreated }) {
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
@@ -85,6 +76,15 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
   const [form, setForm] = useState(defaultForm);
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
+
+  const printQuote = async (quote) => {
+    setError('');
+    try {
+      await openQuotePdf(quote);
+    } catch (pdfError) {
+      setError(pdfError.message || 'Could not open the PDF for printing.');
+    }
+  };
 
   const loadQuotes = useCallback(async ({ silent = false } = {}) => {
     if (quoteRefreshInFlight.current) return;
@@ -180,6 +180,15 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
     setError('');
     setShowClientForm(false);
   };
+  const showDelivery = (result, fallback) => {
+    if (result.quote.status !== 'Accepted') {
+      setNotice(fallback);
+      return;
+    }
+    const { invoiceNumber, invoiceEmailSentAt } = result.quote;
+    setNotice(`Invoice ${invoiceNumber} is available in the Client Portal.${invoiceEmailSentAt ? ' It was emailed to the registered address.' : ''}`);
+    if (result.invoiceEmailMessage) setError(result.invoiceEmailMessage);
+  };
   const saveQuote = async (event) => {
     event.preventDefault();
     if (saving) return;
@@ -194,16 +203,18 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
         ? await apiRequest(`/quotes/${editingQuote._id}`, { method: 'PATCH', body: JSON.stringify(payload) })
         : await apiRequest('/quotes', { method: 'POST', body: { ...payload, sendToClient, creationKey: creationKey.current } });
       setQuotes((current) => editingQuote ? current.map((quote) => quote._id === result.quote._id ? result.quote : quote) : [result.quote, ...current.filter(({ _id }) => _id !== result.quote._id)]);
-      setShowForm(false); setEditingQuote(null); setNotice(sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
+      setShowForm(false); setEditingQuote(null);
+      showDelivery(result, sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
     } catch (saveError) { setError(saveError.message || 'Could not save this quote.'); }
     finally { setSaving(false); }
   };
 
   const changeStatus = async (quote, status) => {
+    setNotice(''); setError('');
     try {
       const result = await apiRequest(`/quotes/${quote._id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
       setQuotes((current) => current.map((item) => item._id === quote._id ? result.quote : item));
-      setNotice(`${quote.quoteNumber} status changed to ${status}.`);
+      showDelivery(result, `${quote.quoteNumber} status changed to ${status}.`);
     } catch (statusError) { setError(statusError.message || 'Could not update quote status.'); }
   };
   const isBillingRecord = (quote) => Boolean(quote.invoiceNumber || quote.acceptedAt || quote.status === 'Accepted');
@@ -215,11 +226,12 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
     catch (deleteError) { setError(deleteError.message || 'Could not delete this quote.'); }
   };
   const sendQuote = async (quote) => {
+    setNotice('');
     setError('');
     try {
       const result = await apiRequest(`/quotes/${quote._id}/send`, { method: 'POST' });
       setQuotes((current) => current.map((item) => item._id === quote._id ? result.quote : item));
-      setNotice(result.quote.emailSentAt ? `Quote ${quote.quoteNumber} has already been emailed.` : `Quote ${quote.quoteNumber} is queued for email delivery.`);
+      showDelivery(result, result.quote.emailSentAt ? `Quote ${quote.quoteNumber} has already been emailed.` : `Quote ${quote.quoteNumber} is queued for email delivery.`);
     } catch (sendError) { setError(sendError.message || 'Could not send quote email.'); }
   };
   const applyBulkAction = async () => {
@@ -240,7 +252,11 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
     const failed = actionResults.filter((result) => result.status === 'rejected').length;
     await loadQuotes();
     setSelectedIds([]); setBulkAction('');
-    if (failed) setError(`${failed} selected action(s) could not be completed. The quote list has been refreshed.`);
+    const emailFailures = actionResults.filter((result) => result.status === 'fulfilled' && result.value.invoiceEmailSent === false).length;
+    if (failed || emailFailures) setError([
+      failed && `${failed} selected action(s) could not be completed.`,
+      emailFailures && `Email delivery was not confirmed for ${emailFailures} invoice(s). Check the invoice email status below.`,
+    ].filter(Boolean).join(' '));
     else setNotice(`Bulk action completed for ${actionResults.length} quote(s).`);
   };
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -291,11 +307,18 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
           <tbody role="rowgroup">{filteredQuotes.length ? filteredQuotes.map((quote) => <tr key={quote._id} role="row" className="crm-quote-record">
         <td role="cell" className="crm-quote-record-selection"><label className="crm-quote-selection"><input type="checkbox" checked={selectedIds.includes(quote._id)} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></label></td>
         <td role="cell" className="crm-quote-record-title"><strong className="crm-quote-number">{quote.status === 'Accepted' ? quote.invoiceNumber || quote.quoteNumber : quote.quoteNumber}</strong><small>{quote.status === 'Accepted' ? `Invoice · ${quote.title}` : quote.title}</small></td>
-        <td role="cell" data-label="Client"><strong>{quote.clientCompany || quote.clientName}</strong><small>{[quote.clientCode, quote.clientEmail].filter(Boolean).join(' · ')}</small>{quote.quoteDelivery && <small>Email: {quote.quoteDelivery.status}</small>}</td>
+        <td role="cell" data-label="Client"><strong>{quote.clientCompany || quote.clientName}</strong><small>{[quote.clientCode, quote.clientEmail].filter(Boolean).join(' · ')}</small>
+          {quote.status === 'Accepted'
+            ? <small>Invoice email: {quote.invoiceEmailSentAt ? 'Sent' : 'Not confirmed'}</small>
+            : quote.quoteDelivery && <small>Quote email: {quote.quoteDelivery.status}</small>}
+        </td>
         <td role="cell" data-label="Created / sent by"><strong>{senderName(quote)}</strong><small>{senderEmail(quote)}</small></td>
         <td role="cell" data-label="Status"><label className={`crm-quote-status status-${quote.status.toLowerCase()}`}>{isEmployee && !editableStatuses.includes(quote.status) ? <span>{quote.status}</span> : <select value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select>}</label></td>
         <td role="cell" data-label="Created / valid"><time dateTime={quote.createdDate}>{dateLabel(quote.createdDate)}</time><small>Valid until <time dateTime={quote.validUntil}>{dateLabel(quote.validUntil)}</time></small></td><td role="cell" data-label="Total" className="crm-table-amount"><strong>{money(quote.total)}</strong></td>
-        <td role="cell" className="crm-quote-record-actions"><div className="crm-quote-actions"><button type="button" onClick={() => setViewingQuote(quote)} title="View quote" aria-label={`View ${quote.quoteNumber}`}><Eye size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <button type="button" onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}<button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.quoteNumber}`}><Printer size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <><button type="button" onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email ${quote.quoteNumber}`}><Mail size={15} /></button></>}{canDeleteQuote(quote) && <button className="delete" type="button" onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}</div></td>
+        <td role="cell" className="crm-quote-record-actions"><div className="crm-quote-actions"><button type="button" onClick={() => setViewingQuote(quote)} title="View quote" aria-label={`View ${quote.quoteNumber}`}><Eye size={15} /></button>{(!isEmployee || editableStatuses.includes(quote.status)) && <button type="button" onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}<button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.quoteNumber}`}><Printer size={15} /></button>
+          {['Draft', 'Sent'].includes(quote.status) && <button type="button" onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email ${quote.quoteNumber}`}><Mail size={15} /></button>}
+          {isAdmin && quote.status === 'Accepted' && !quote.invoiceEmailSentAt && <button type="button" onClick={() => void sendQuote(quote)} title="Email invoice" aria-label={`Email invoice ${quote.invoiceNumber}`}><Mail size={15} /></button>}
+          {canDeleteQuote(quote) && <button className="delete" type="button" onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}</div></td>
       </tr>) : <tr role="row"><td role="cell" colSpan="8" className="crm-empty">{quotes.length ? 'No quotes match these filters.' : 'No quotes yet. Create a quote to start a client proposal.'}</td></tr>}</tbody></table></div>}
     </section>
 
@@ -312,7 +335,7 @@ export default function QuoteManagement({ role = 'admin', clients: adminClients 
       {error && <p className="crm-package-error" role="alert">{error}</p>}
       {createdClient && createdClient.id === form.clientId && <p className="crm-employee-notice" role="status">{createdClient.name} · {createdClient.clientId} added. Client sign-in email queued.</p>}
       <form className="crm-contact-form crm-quote-form" onSubmit={saveQuote}>
-        <label>Client<select name="clientId" required value={form.clientId} onChange={setField}><option value="">Choose client</option>{clients.map((client) => <option value={client.id} key={client.id}>{client.name}{client.clientId ? ` · ${client.clientId}` : ''} — {client.email}</option>)}</select></label>
+        <label>Client<select name="clientId" required disabled={Boolean(editingQuote?.invoiceNumber)} value={form.clientId} onChange={setField}><option value="">Choose client</option>{clients.map((client) => <option value={client.id} key={client.id}>{client.name}{client.clientId ? ` · ${client.clientId}` : ''} — {client.email}</option>)}</select></label>
         <label>Quote title<input name="title" required minLength="2" maxLength="180" value={form.title} onChange={setField} placeholder="e.g. Website development proposal" /></label>
         <label>Created date<input name="createdDate" type="date" required value={form.createdDate} onChange={setField} /></label>
         <label>Valid until<input name="validUntil" type="date" required value={form.validUntil} onChange={setField} /></label>

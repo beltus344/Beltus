@@ -128,6 +128,10 @@ services:
         - action: sync
           path: public/payslip.png
           target: /app/public/payslip.png
+        - &sync-client-payslip
+          action: sync
+          path: public/client_payslip.png
+          target: /app/public/client_payslip.png
         - action: rebuild
           path: backend/package.json
         - action: rebuild
@@ -143,3 +147,4 @@ services:
         - *sync-backend
         - *sync-logo
         - *sync-offer-letter
+        - *sync-client-payslip

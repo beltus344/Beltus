@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const attendanceDepartment = 'Sales and Marketing';
-export const noticeVersion = 'attendance-1';
+export const noticeVersion = 'attendance-2';
 export const isEligibleDepartment = (value) => typeof value === 'string' && value.trim().toLowerCase() === attendanceDepartment.toLowerCase();
 
 export const defaultAttendancePolicy = {

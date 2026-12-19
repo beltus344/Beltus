@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { Counter } from '../models/counter.model.js';
+import { AttendanceRecord } from '../models/attendance.model.js';
 import { EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds } from '../models/employee-details.model.js';
 import { PasswordResetToken } from '../models/password-reset-token.model.js';
 import { PayrollEmailVerification } from '../models/payroll.model.js';
@@ -533,6 +534,9 @@ router.delete('/:id', async (request, response) => {
     if (!removed.deletedCount) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
 
     const account = { userId: id };
+    await AttendanceRecord.updateMany({ ...account, checkInPhotoAt: { $exists: true } }, {
+      $unset: { checkInPhoto: 1, checkInThumbnail: 1, checkInPhotoAt: 1 },
+    }, { session, timestamps: false });
     await EmployeeDetails.deleteMany(account, { session });
     await EmployeePreviousSalarySlip.deleteMany(account, { session });
     await PasswordResetToken.deleteMany(account, { session });

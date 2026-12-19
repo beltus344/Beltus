@@ -24,6 +24,7 @@ const quoteSchema = new mongoose.Schema({
   clientName: { type: String, required: true, trim: true, maxlength: 160 },
   clientCompany: { type: String, trim: true, maxlength: 160, default: '' },
   clientEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+  clientPhone: { type: String, trim: true, maxlength: 40 },
   status: { type: String, enum: ['Draft', 'Sent', 'Accepted', 'Cancelled', 'Declined', 'Expired'], default: 'Draft', index: true },
   items: { type: [lineItemSchema], validate: [(items) => items.length >= 1 && items.length <= 100, 'A quote must contain between 1 and 100 items.'] },
   currency: { type: String, enum: ['INR'], default: 'INR' },

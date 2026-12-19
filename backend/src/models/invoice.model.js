@@ -26,6 +26,7 @@ const invoiceSchema = new mongoose.Schema({
   clientName: { type: String, required: true, trim: true, maxlength: 160 },
   clientCompany: { type: String, trim: true, maxlength: 160, default: '' },
   clientEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
+  clientPhone: { type: String, trim: true, maxlength: 40 },
   items: { type: [invoiceItemSchema], required: true },
   currency: { type: String, enum: ['INR'], default: 'INR' },
   taxRate: { type: Number, min: 0, max: 100, default: 18 },

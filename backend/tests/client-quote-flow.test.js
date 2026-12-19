@@ -11,12 +11,17 @@ if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) throw new Err
 test('admin and employee can register clients, deliver quotes and grant single-use portal access', { skip: !mongoUri || !redisUrl }, async (t) => {
   Object.assign(process.env, {
     NODE_ENV: 'test', MONGODB_URI: mongoUri, REDIS_URL: redisUrl, FRONTEND_ORIGIN: 'http://localhost:3000',
+    BREVO_API_KEY: 'test-only', BREVO_SENDER_EMAIL: 'sender@example.invalid',
     JWT_ACCESS_SECRET: 'local-quote-client-test-access-secret-32',
     JWT_REFRESH_SECRET: 'local-quote-client-test-refresh-secret-32',
   });
   const { default: mongoose } = await import('mongoose');
   const { default: jwt } = await import('jsonwebtoken');
   const { app } = await import('../src/app.js');
+  const { mailer } = await import('../src/config/email.js');
+  const { redis } = await import('../src/config/redis.js');
+  const invoices = [];
+  t.mock.method(mailer, 'sendMail', async (message) => { invoices.push(message); });
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
   const { Quote } = await import('../src/models/quote.model.js');
@@ -69,7 +74,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const quoteInput = {
         clientId: client.id, clientEmail: 'override@example.invalid', title: 'Preserved proposal', description: 'Preserved scope',
         items: [{ title: 'Package deliverable', packageId: String(plan._id), rate: 500, quantity: 2, taxable: true }],
-        taxRate: 12, terms: 'Test terms', createdDate: '2026-12-12', validUntil: '2090-01-01',
+        taxRate: 12, pricesIncludeTax: true, terms: 'Test terms', createdDate: '2026-12-12', validUntil: '2090-01-01',
         sendToClient: true, creationKey: randomUUID(),
       };
       await expect('/quotes', 'POST', staff, { ...quoteInput, clientId: staff.id }, 404);
@@ -94,7 +99,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     await enqueuePendingClientEmails();
     await enqueuePendingClientEmails();
     const queue = getQueue(QUEUE_NAMES.email);
-    const jobs = await queue.getJobs(['waiting']);
+    const jobs = (await queue.getJobs(['waiting'])).filter(({ data }) =>
+      primary.some(({ client, quote }) => data.userId === client.id || data.quoteId === quote._id));
     assert.equal(jobs.length, 4);
     const messages = [];
     const processEmail = createEmailProcessor({ sendEmail: async (message) => messages.push(message) });
@@ -156,6 +162,44 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.equal((await request(`/quotes/portal/${primary[0].quote._id}/pdf`, 'GET', primary[1].client)).status, 404);
     assert.equal((await request(`/quotes/${primary[0].quote._id}/pdf`, 'GET', employee)).status, 404);
 
+    assert.equal(await Invoice.countDocuments(), 0);
+    assert.equal(invoices.length, 0);
+    for (const [index, { client, quote }] of primary.entries()) {
+      const path = `/quotes/${quote._id}`;
+      const portal = `/quotes/portal/${quote._id}`;
+      const accept = () => index === 0
+        ? expect(`${portal}/decision`, 'POST', client, { decision: 'Accepted' })
+        : expect(`${path}/status`, 'PATCH', admin, { status: 'Accepted' });
+      await t.test(`${index === 0 ? 'client' : 'admin'} acceptance delivers one invoice to the registered account and email`, async () => {
+        const before = invoices.length;
+        const result = await accept();
+        assert.equal(result.invoiceEmailSent, true);
+        const { invoiceNumber } = result.invoice;
+        assert.equal(result.invoice.clientId, client.id);
+        assert.equal(result.invoice.total, quote.total);
+        const message = invoices.at(-1);
+        assert.equal(message.to, client.email);
+        assert.ok(message.subject.includes(invoiceNumber));
+        assert.equal(message.attachments[0].filename, `Beltus-${invoiceNumber}.pdf`);
+        assert.match(message.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
+        const listed = (await expect('/quotes/portal', 'GET', client)).quotes.find(({ _id }) => _id === quote._id);
+        assert.equal(listed.invoiceNumber, invoiceNumber);
+        assert.ok(listed.invoiceEmailSentAt);
+        const pdf = await request(`${portal}/pdf?download=true`, 'GET', client);
+        assert.equal(pdf.status, 200);
+        assert.ok(pdf.headers.get('content-disposition').includes(invoiceNumber));
+        assert.ok(Buffer.from(await pdf.arrayBuffer()).equals(message.attachments[0].content),
+          'The portal PDF should match the email attachment');
+        await expect(`${portal}/pdf`, 'GET', primary[1 - index].client, undefined, 404);
+        await expect(`${portal}/invoice/resend`, 'POST', primary[1 - index].client, undefined, 404);
+        await accept();
+        await expect(`${portal}/invoice/resend`, 'POST', client);
+        await expect(`${path}/send`, 'POST', admin);
+        assert.equal(await Invoice.countDocuments({ quoteId: quote._id }), 1);
+        assert.equal(invoices.length, before + 1);
+      });
+    }
+
     const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
     const createClientInvitationCredentials = async (user) => {
       const token = randomBytes(32).toString('hex');
@@ -206,6 +250,62 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.equal((await expect(sendPath, 'POST', admin)).quote.quoteDelivery.attempt, 2);
     assert.deepEqual(await processEmail(draftJob), { delivered: false });
     assert.deepEqual(await processEmail({ data: { ...draftJob.data, attempt: 2, idempotencyKey: 'draft-2' } }), { delivered: true });
+
+    await t.test('failed admin invoice email leaves a downloadable invoice and can be retried once', async () => {
+      const { client, quoteInput } = primary[0];
+      const before = invoices.length;
+      const { quote } = await expect('/quotes', 'POST', admin, {
+        ...quoteInput, sendToClient: false, creationKey: randomUUID(),
+      }, 201);
+      mailer.sendMail.mock.mockImplementationOnce(async () => { throw new Error('Test provider rejected invoice'); });
+      const accepted = await expect(`/quotes/${quote._id}`, 'PATCH', admin, { ...quoteInput, status: 'Accepted' });
+      assert.equal(accepted.invoiceEmailSent, false);
+      assert.equal(accepted.quote.invoiceEmailSentAt, null);
+      assert.equal(invoices.length, before);
+      const pdf = await request(`/quotes/portal/${quote._id}/pdf`, 'GET', client);
+      assert.ok(pdf.headers.get('content-disposition').includes(accepted.invoice.invoiceNumber));
+      assert.equal(invoices.length, before);
+      const retry = await expect(`/quotes/${quote._id}/send`, 'POST', admin);
+      assert.ok(retry.quote.invoiceEmailSentAt);
+      assert.equal(invoices.at(-1).to, client.email);
+      assert.equal(retry.invoice.invoiceNumber, accepted.invoice.invoiceNumber);
+      await expect(`/quotes/portal/${quote._id}/invoice/resend`, 'POST', client);
+      assert.equal(invoices.length, before + 1);
+      await expect(`/quotes/${quote._id}`, 'PATCH', admin, { ...quoteInput, status: 'Accepted', clientId: primary[1].client.id }, 409);
+    });
+
+    await t.test('creating an accepted quote issues and emails one invoice even on replay', async () => {
+      const before = invoices.length;
+      const input = { ...primary[0].quoteInput, status: 'Accepted', sendToClient: false, creationKey: randomUUID() };
+      const created = await expect('/quotes', 'POST', admin, input, 201);
+      assert.ok(created.invoiceEmailSent);
+      assert.equal((await expect('/quotes', 'POST', admin, input)).invoice.invoiceNumber, created.invoice.invoiceNumber);
+      assert.equal(invoices.length, before + 1);
+    });
+
+    await t.test('a declined quote never generates an invoice and a late quote job cannot send one', async () => {
+      const { client, quoteInput } = primary[0];
+      const before = invoices.length;
+      const { quote } = await expect('/quotes', 'POST', admin, { ...quoteInput, creationKey: randomUUID() }, 201);
+      await expect(`/quotes/portal/${quote._id}/decision`, 'POST', client, { decision: 'Declined' });
+      await expect(`/quotes/portal/${quote._id}/invoice/resend`, 'POST', client, undefined, 404);
+      assert.equal(await Invoice.exists({ quoteId: quote._id }), null);
+      assert.deepEqual(await processEmail({ data: { ...draftJob.data, quoteId: quote._id } }), { delivered: false });
+      assert.equal(invoices.length, before);
+    });
+
+    await t.test('acceptance before the quote worker runs sends only the invoice to the current registered email', async () => {
+      const { client, quoteInput } = primary[0];
+      const before = invoices.length;
+      const { quote } = await expect('/quotes', 'POST', admin, { ...quoteInput, creationKey: randomUUID() }, 201);
+      const email = 'updated-invoice-address@example.invalid';
+      await User.updateOne({ _id: client.id }, { $set: { email } });
+      const accepted = await expect(`/quotes/${quote._id}/status`, 'PATCH', admin, { status: 'Accepted' });
+      assert.equal(accepted.invoiceEmailSent, true);
+      assert.equal(invoices.at(-1).to, email);
+      assert.deepEqual(await processEmail({ data: { ...draftJob.data, quoteId: quote._id } }), { delivered: false });
+      assert.equal(invoices.length, before + 1);
+    });
 
     await t.test('only admins can delete an accepted quote and its invoice', async () => {
       const quotePath = `/quotes/${draft._id}`;
@@ -298,6 +398,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await closeQueues();
+    if (redis && redis.status !== 'wait') await redis.quit();
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
   }

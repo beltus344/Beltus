@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { AttendanceAudit, AttendanceException, AttendanceLocation, AttendanceRecord, AttendanceSettings } from '../models/attendance.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
 import { Role } from '../models/role.model.js';
@@ -75,7 +76,7 @@ export function monthBounds(month, now, policy) {
 export function publicRecord(record, now) {
   return {
     id: String(record._id), userId: String(record.userId), attendanceDate: record.attendanceDate,
-    timezone: record.timezone, checkInAt: record.checkInAt, checkOutAt: record.checkOutAt,
+    timezone: record.timezone, checkInAt: record.checkInAt, checkOutAt: record.checkOutAt, checkInPhotoAt: record.checkInPhotoAt,
     workingDurationMinutes: record.workingDurationMinutes, open: record.open,
     checkInMethod: record.checkInMethod, checkOutMethod: record.checkOutMethod, ...attendanceFlags(record, now),
   };
@@ -167,7 +168,27 @@ export async function deleteAttendance({ actor, recordId }) {
   });
 }
 
-export async function markAttendance({ employee, action, challenge, location, now }) {
+async function prepareCheckInPhoto(encoded) {
+  const invalid = new HttpError(422, 'ATTENDANCE_PHOTO_INVALID', 'Retake your photo. A 720 × 720 JPEG is required.');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw invalid;
+  try {
+    const image = sharp(bytes, { limitInputPixels: 720 * 720 });
+    const { format, width, height } = await image.metadata();
+    if (format !== 'jpeg' || width !== 720 || height !== 720) throw invalid;
+    // Re-encode the frame without device metadata. Reports never load either binary field.
+    const [checkInPhoto, checkInThumbnail] = await Promise.all([
+      image.clone().jpeg({ quality: 90 }).toBuffer(),
+      image.resize(160, 160).jpeg({ quality: 80 }).toBuffer(),
+    ]);
+    return { checkInPhoto, checkInThumbnail };
+  } catch {
+    throw invalid;
+  }
+}
+
+export async function markAttendance({ employee, action, challenge, location, photo, now }) {
+  const images = action === 'check-in' ? await prepareCheckInPhoto(photo) : null;
   await ensureAttendanceIndexes();
   try {
     return await AttendanceRecord.db.transaction(async (session) => {
@@ -190,7 +211,8 @@ export async function markAttendance({ employee, action, challenge, location, no
         [record] = await AttendanceRecord.create([{
           userId: employee.userId, employeeId: employee.employeeId, department: attendanceDepartment,
           attendanceDate: date, timezone: policy.timezone, schedule: scheduleOf(policy), open: true,
-          checkInAt: now, checkInRequest: challenge.jti, checkInMethod: 'browser-face-detection', noticeVersion,
+          checkInAt: now, checkInPhotoAt: now, ...images,
+          checkInRequest: challenge.jti, checkInMethod: 'browser-face-detection', noticeVersion,
         }], { session });
       } else {
         const active = await AttendanceRecord.findOne({ _id: challenge.record, userId: employee.userId, open: true }).session(session);

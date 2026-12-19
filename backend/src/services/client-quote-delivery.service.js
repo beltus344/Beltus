@@ -9,6 +9,7 @@ import { Quote } from '../models/quote.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { generateQuotePdf } from './quote-pdf.service.js';
+import { registeredClientPhone } from './client-details.service.js';
 
 const quoteDelivery = { model: Quote, field: 'quoteDelivery', template: 'client-quote', idField: 'quoteId' };
 const inviteDelivery = { model: User, field: 'clientInvite', template: 'client-invitation', idField: 'userId', role: 'Client', details: ClientDetails, passwordLength: 16 };
@@ -51,8 +52,14 @@ async function findActiveAccount(id, roleName) {
   return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null }).select('email employeeId firstName').lean();
 }
 
+export async function generateClientPdf(record) {
+  // Older quotes and invoices predate the saved phone number.
+  const clientPhone = record.clientPhone ?? await registeredClientPhone(record.clientId);
+  return generateQuotePdf({ ...record, clientPhone });
+}
+
 async function quoteMessage(quote, client) {
-  const pdf = await generateQuotePdf(quote);
+  const pdf = await generateClientPdf(quote);
   const link = escape(new URL('/login', env.FRONTEND_ORIGIN).href);
   const packageRows = quote.items.flatMap((item) => [
     item.packageNote && ['Package note', item.packageNote],
@@ -117,8 +124,11 @@ export async function deliverClientEmail(job, sendEmail) {
   let message;
   let employeeCredential;
   try {
+    if (isQuote && record.status !== 'Sent') {
+      return finish('Cancelled', 'The quote is no longer awaiting a decision.');
+    }
     const client = await findActiveAccount(isQuote ? record.clientId : id, delivery.role || 'Client');
-    if (!client || (isQuote && (record.clientEmail !== client.email || ['Draft', 'Cancelled'].includes(record.status)))) {
+    if (!client || (isQuote && record.clientEmail !== client.email)) {
       return finish('Failed', 'The active client or registered email does not match this delivery.');
     }
     if (isQuote) message = await quoteMessage(record, client);

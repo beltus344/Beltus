@@ -13,6 +13,7 @@ import {
 import { connectLocalWorkspace, workspaceStorageKey } from '@/lib/local-workspace';
 import { clearPortalSession, getPortalSession } from '@/lib/portalAuth';
 import { apiRequest } from '@/lib/api/client';
+import { openQuotePdf } from '@/lib/api/quote-pdf';
 import EmployeeBirthDateField from '@/components/portal/EmployeeBirthDateField';
 import PasswordInput from '@/components/ui/PasswordInput';
 import BlogManagement from '@/components/portal/BlogManagement';
@@ -1343,31 +1344,39 @@ function ClientServices() {
   const [openQuote, setOpenQuote] = useState(null);
   const [busyQuote, setBusyQuote] = useState('');
   useEffect(() => {
-    let active = true;
-    apiRequest('/quotes/portal', { cache: 'no-store' })
-      .then((result) => { if (active) setQuotes(result.quotes || []); })
-      .catch((loadError) => { if (active) setError(loadError.message || 'Could not load your quotes.'); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
+    if (busyQuote) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let refreshing = false;
+    const refresh = async () => {
+      if (refreshing || document.hidden) return;
+      refreshing = true;
+      try {
+        const result = await apiRequest('/quotes/portal', { cache: 'no-store', signal });
+        if (!signal.aborted) setQuotes(result.quotes || []);
+      } catch (loadError) {
+        if (!signal.aborted) setError(loadError.message || 'Could not load your quotes.');
+      } finally {
+        refreshing = false;
+        if (!signal.aborted) setLoading(false);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [busyQuote]);
   // A sent quote already represents a service proposal visible to the client; accepted quotes are purchased services.
   const serviceQuotes = quotes.filter((quote) => ['Sent', 'Accepted'].includes(quote.status));
   const openPdf = async (quote, download = false, documentType = 'quote') => {
     setBusyQuote(quote._id); setError('');
-    const preview = download ? null : window.open('about:blank', '_blank');
-    if (!download && !preview) { setBusyQuote(''); setError('Allow pop-ups to view the quote PDF. You can still download it.'); return; }
-    if (preview) preview.opener = null;
     try {
-      const base = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
-      const response = await fetch(`${base}/quotes/portal/${encodeURIComponent(quote._id)}/pdf${download ? '?download=true' : ''}`, { credentials: 'include', cache: 'no-store' });
-      if (!response.ok) throw new Error(response.status === 401 ? 'Your session expired. Please sign in again.' : `Could not open this ${documentType} PDF.`);
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      if (download) {
-        const anchor = document.createElement('a'); anchor.href = url; anchor.download = `Beltus-${documentType === 'invoice' ? quote.invoiceNumber : quote.quoteNumber}.pdf`; anchor.click();
-      } else preview.location.href = url;
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (pdfError) { if (preview) preview.close(); setError(pdfError.message || `Could not open this ${documentType} PDF.`); }
+      await openQuotePdf(quote, { clientPortal: true, download });
+    } catch (pdfError) { setError(pdfError.message || `Could not open this ${documentType} PDF.`); }
     finally { setBusyQuote(''); }
   };
   const respondToQuote = async (quote, status) => {
@@ -1402,8 +1411,8 @@ function ClientServices() {
     <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Packages & services <span className="crm-count-pill">{serviceQuotes.reduce((count, quote) => count + quote.items.length, 0)}</span></h2><p>Packages in quotes sent by Beltus appear here. Accepted quotes are marked as purchased.</p></div></div>
       {loading ? <p className="crm-empty">Loading your services…</p> : serviceQuotes.length ? <div className="crm-purchased-services">{serviceQuotes.flatMap((quote) => quote.items.map((item) => <article className="crm-purchased-service" key={`${quote._id}-${item._id}`}><span className="crm-service-icon">{quote.status === 'Accepted' ? <Check size={17} /> : <FileText size={17} />}</span><div><strong>{item.packageName || item.title}</strong><p>{quote.title} · {quote.status === 'Accepted' ? `Purchased ${dateLabel(quote.acceptedAt || quote.updatedAt)}` : `Quote sent ${dateLabel(quote.emailSentAt || quote.updatedAt)}`}</p></div><strong>{moneyLabel(item.amount)}</strong></article>))}</div> : <div className="crm-empty-state"><strong>No packages or services yet</strong><p>Packages will appear here when Beltus sends a quote to your account.</p></div>}
     </section>
-    <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Quotes shared with you <span className="crm-count-pill">{quotes.length}</span></h2><p>Open a quote to review the details and branded PDF.</p></div></div>
-      {loading ? <p className="crm-empty">Loading quotes…</p> : quotes.length ? <div className="crm-service-quotes">{quotes.map((quote) => <article className="crm-service-quote" key={quote._id}><div className="crm-service-quote-head"><div><span className={`crm-service-status status-${quote.status.toLowerCase()}`}>{quote.status}</span><h3>{quote.title}</h3><p>{quote.quoteNumber} · Valid until {dateLabel(quote.validUntil)}</p>{quote.status === 'Accepted' && quote.invoiceNumber && <p>Invoice {quote.invoiceNumber} · Issued {dateLabel(quote.invoiceIssuedAt)}</p>}</div><strong>{moneyLabel(quote.total)}</strong></div><div className="crm-service-quote-actions"><button className="crm-secondary-button" type="button" onClick={() => setOpenQuote((current) => current === quote._id ? null : quote._id)}><Eye size={15} /> {openQuote === quote._id ? 'Hide details' : 'View details'}</button>{quote.status === 'Accepted' ? <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, false, 'invoice')}><FileText size={15} /> View invoice PDF</button><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true, 'invoice')}><ArrowDownToLine size={15} /> Download invoice</button>{!quote.invoiceEmailSentAt && <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void resendInvoice(quote)}><Mail size={15} /> Email invoice</button>}</> : <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote)}><FileText size={15} /> View quote PDF</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true)}><ArrowDownToLine size={15} /> Download quote</button>{quote.status === 'Sent' && <><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Accepted')}><Check size={15} /> Accept quote</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Declined')}><X size={15} /> Decline</button></>}</>}</div>{openQuote === quote._id && quoteDetails(quote)}</article>)}</div> : <div className="crm-empty-state"><strong>No quotes have been shared</strong><p>Quotes sent to your registered email will also appear here.</p></div>}
+    <section className="crm-panel crm-client-services-panel"><div className="crm-list-toolbar"><div><h2>Quotes shared with you <span className="crm-count-pill">{quotes.length}</span></h2><p>Once you or an admin accepts a quote, you can view and download the invoice here.</p></div></div>
+      {loading ? <p className="crm-empty">Loading quotes…</p> : quotes.length ? <div className="crm-service-quotes">{quotes.map((quote) => <article className="crm-service-quote" key={quote._id}><div className="crm-service-quote-head"><div><span className={`crm-service-status status-${quote.status.toLowerCase()}`}>{quote.status}</span><h3>{quote.title}</h3><p>{quote.quoteNumber} · Valid until {dateLabel(quote.validUntil)}</p>{quote.status === 'Accepted' && quote.invoiceNumber && <p>Invoice {quote.invoiceNumber} · Issued {dateLabel(quote.invoiceIssuedAt || quote.acceptedAt)}{quote.invoiceEmailSentAt ? ' · Emailed' : ''}</p>}</div><strong>{moneyLabel(quote.total)}</strong></div><div className="crm-service-quote-actions"><button className="crm-secondary-button" type="button" onClick={() => setOpenQuote((current) => current === quote._id ? null : quote._id)}><Eye size={15} /> {openQuote === quote._id ? 'Hide details' : 'View details'}</button>{quote.status === 'Accepted' ? <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, false, 'invoice')}><FileText size={15} /> View invoice PDF</button><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true, 'invoice')}><ArrowDownToLine size={15} /> Download invoice</button>{!quote.invoiceEmailSentAt && <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void resendInvoice(quote)}><Mail size={15} /> Email invoice</button>}</> : <><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote)}><FileText size={15} /> View quote PDF</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true)}><ArrowDownToLine size={15} /> Download quote</button>{quote.status === 'Sent' && <><button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Accepted')}><Check size={15} /> Accept quote</button><button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void respondToQuote(quote, 'Declined')}><X size={15} /> Decline</button></>}</>}</div>{openQuote === quote._id && quoteDetails(quote)}</article>)}</div> : <div className="crm-empty-state"><strong>No quotes have been shared</strong><p>Quotes sent to your registered email will also appear here.</p></div>}
     </section>
   </>;
 }
