@@ -434,22 +434,50 @@ test('employee registration generates unique joining-date IDs for the profile an
       const manual = (await created.json()).data.employee;
       assert.equal(manual.employeeId, 'BL-100511DEC26');
       const editPath = `/employees/${manual.id}`;
+      // Older forms also saved a copy of the sign-in ID inside the profile.
+      await User.updateOne({ _id: manual.id }, { $set: { 'employeeProfile.employeeId': manual.employeeId } });
+      await EmployeeDetails.updateOne({ userId: manual.id }, { $set: { 'details.employeeId': manual.employeeId } });
       assert.equal(await preview(), 'BL-100411DEC26');
       assert.equal((await request(editPath, 'PATCH', { employeeId: 'BL-100311DEC26' })).status, 409);
+      assert.ok(await User.exists({ _id: manual.id, employeeId: manual.employeeId }));
       assert.equal((await request(editPath, 'PATCH', { employeeId: 'BL-100412DEC26' })).status, 422);
       assert.equal((await request(editPath, 'PATCH', { employeeId: manual.employeeId, joiningDate: '2026-12-12' })).status, 422);
       const edited = await request(editPath, 'PATCH', { employeeId: 'BL-100411DEC26' });
       assert.equal(edited.status, 200);
-      assert.equal((await edited.json()).data.employee.employeeId, 'BL-100411DEC26');
+      const result = (await edited.json()).data;
+      assert.equal(result.employee.employeeId, 'BL-100411DEC26');
+      assert.equal(result.releasedEmployeeNumber, 1005);
+      assert.equal(await User.exists({ $or: [{ employeeId: manual.employeeId }, { 'employeeProfile.employeeId': manual.employeeId }] }), null);
+      assert.equal(await EmployeeDetails.exists({ $or: [{ employeeId: manual.employeeId }, { 'details.employeeId': manual.employeeId }] }), null);
       assert.equal((await EmployeeDetails.findOne({ userId: manual.id })).employeeId, 'BL-100411DEC26');
       const login = (identifier) => request('/auth/login', 'POST', { identifier, password: input.password, loginType: 'employee' }, false);
       assert.equal((await login(manual.employeeId)).status, 401);
       assert.equal((await login('BL-100411DEC26')).status, 200);
+      assert.equal(await preview(), manual.employeeId);
+      const replacement = await request('/employees', 'POST', {
+        ...input, name: 'Second Employee', email: 'second-owner@example.invalid', password: 'Different-Password2',
+        employeeId: manual.employeeId, joiningDate: '2026-12-11',
+      });
+      assert.equal(replacement.status, 201);
+      const second = (await replacement.json()).data.employee;
+      assert.notEqual(second.id, manual.id);
+      assert.equal(second.employeeId, manual.employeeId);
+      assert.equal((await login(manual.employeeId)).status, 401);
+      const secondLogin = await request('/auth/login', 'POST', {
+        identifier: manual.employeeId, password: 'Different-Password2', loginType: 'employee',
+      }, false);
+      assert.equal((await secondLogin.json()).data.user.id, second.id);
+      assert.equal((await (await login('BL-100411DEC26')).json()).data.user.id, manual.id);
+      const reassigned = await request(`/employees/${second.id}`, 'PATCH', { employeeId: 'BL-101011DEC26' });
+      assert.equal(reassigned.status, 200);
+      assert.equal((await (await request('/employees/next-id?joiningDate=2027-01-02', 'GET')).json()).data.employeeId, 'BL-100502JAN27');
       assert.equal((await request(editPath, 'PATCH', { status: 'Inactive' })).status, 200);
       assert.equal(await preview(), 'BL-100511DEC26');
       assert.equal((await login('BL-100411DEC26')).status, 401);
       const changedDate = await request(editPath, 'PATCH', { status: 'Active', joiningDate: '2027-01-02' });
-      assert.equal((await changedDate.json()).data.employee.employeeId, 'BL-100402JAN27');
+      const dateResult = (await changedDate.json()).data;
+      assert.equal(dateResult.employee.employeeId, 'BL-100402JAN27');
+      assert.equal(dateResult.releasedEmployeeNumber, undefined);
       assert.equal((await login('BL-100402JAN27')).status, 200);
       assert.equal((await request(editPath, 'DELETE')).status, 200);
       assert.equal(await preview(), 'BL-100411DEC26');

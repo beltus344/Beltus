@@ -691,17 +691,21 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     if (updates.uan === event.currentTarget.elements.namedItem('uan').defaultValue) delete updates.uan;
     const password = String(form.get('password') || '');
     if (password) updates.password = password;
-    let employee;
-    try { ({ employee } = await apiRequest(`/employees/${editingEmployee.id}`, { method: 'PATCH', body: employeeRequestBody(updates, form) })); }
+    let result;
+    try { result = await apiRequest(`/employees/${editingEmployee.id}`, { method: 'PATCH', body: employeeRequestBody(updates, form) }); }
     catch (error) {
       const message = error.fields?.[0]?.message || error.message || 'Could not update employee account.';
       setEmployeeNotice(message);
       return message;
     }
+    const { employee, releasedEmployeeNumber } = result;
     setData((current) => ({ ...current, employees: current.employees.map((item) => item.id === editingEmployee.id ? employee : item) }));
-    setEmployeeNotice(employee.employeeId === editingEmployee.employeeId
+    const notice = employee.employeeId === editingEmployee.employeeId
       ? `Updated ${employee.employeeId}.`
-      : `Employee ID changed to ${employee.employeeId}. The employee can now sign in with this ID or their work email.`);
+      : `Employee ID changed to ${employee.employeeId}.`;
+    setEmployeeNotice(releasedEmployeeNumber
+      ? `${notice} You can reuse number ${releasedEmployeeNumber} with another employee’s joining date.`
+      : notice);
     setEditingEmployee(null);
     setShowEmployeeForm(false);
     setEmployeeQuery('');

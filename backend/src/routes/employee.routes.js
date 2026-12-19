@@ -482,7 +482,7 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
     const input = editEmployeeSchema.parse(employeeFormBody(request));
     const transaction = input.employeeId !== undefined || input.joiningDate || input.email
       ? employeeIdTransaction : (work) => User.db.transaction(work);
-    const { user, details, files } = await transaction(async (session) => {
+    const { user, details, files, releasedEmployeeNumber } = await transaction(async (session) => {
       const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').session(session).lean();
       const user = employeeRole && await User.findOne({ _id: request.params.id, deletedAt: null, roles: employeeRole._id })
         .select('+passwordHash +employeeInvite').session(session);
@@ -519,8 +519,17 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
       details.employeeId = user.employeeId;
       details.email = user.email;
       details.name = input.name || details.name || `${user.firstName} ${user.lastName}`.trim();
-      details.details = { ...(details.details || {}), ...profileFields(input) };
-      if (changingId) await syncEmployeeId(user, session);
+      const profile = { ...(details.details || {}), ...profileFields(input) };
+      if (changingId) {
+        // Keep the ID only on the account and profile root. Legacy nested copies can outlive an edit.
+        if (user.employeeProfile?.employeeId !== undefined) {
+          delete user.employeeProfile.employeeId;
+          user.markModified('employeeProfile');
+        }
+        delete profile.employeeId;
+        await syncEmployeeId(user, session);
+      }
+      details.details = profile;
       await appendPreviousSalarySlips(details, request.files, session);
       if (input.experience?.years === 0) {
         await EmployeeDetails.updateOne({ _id: details._id }, {
@@ -532,10 +541,12 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
       }
       await details.save({ session });
       await user.save({ session });
-      return { user, details, files };
+      const releasedEmployeeNumber = Number.isSafeInteger(sequence) && sequence !== employeeSequence(user.employeeId)
+        ? sequence : undefined;
+      return { user, details, files, releasedEmployeeNumber };
     });
     if (!await removeEmployeeFiles(files)) logger.warn('Some previous employee files could not be removed.');
-    response.json({ ok: true, data: { employee: formatEmployee(user, details) } });
+    response.json({ ok: true, data: { employee: formatEmployee(user, details), releasedEmployeeNumber } });
   } catch (error) {
     if (error?.code === 11000 && (error.keyPattern?.employeeId || error.keyValue?.employeeId)) {
       return next(new HttpError(409, 'EMPLOYEE_ID_EXISTS', 'This employee ID is already assigned.'));
