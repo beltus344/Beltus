@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Download, Eye, Mail, X } from 'lucide-react';
+import PortalAlert, { PortalLoadError } from './PortalAlert';
+
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Download, Eye, FileSignature, Mail, RefreshCw, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
 import { offerLetterValues, updateOfferLetterField } from '@/lib/employee-offer.mjs';
-
-const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
+import OfferLetterPreview, { downloadOfferLetter } from './OfferLetterPreview';
+import styles from './OfferLetter.module.css';
 
 export function readOfferLetter(form) {
   const get = (key) => String(form.get(`offer-${key}`) || '').trim();
@@ -45,34 +47,55 @@ export function OfferLetterFields({ values, onFieldChange, disabled = false }) {
   </>;
 }
 
-function PdfActions({ path, employeeId }) {
-  const [busy, setBusy] = useState(false);
+function PdfActions({ path, employeeId, personal = false }) {
+  const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const download = async () => {
-    setBusy(true);
+  const [preview, setPreview] = useState(null);
+  const request = useRef(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  const open = async (action) => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(action);
     setError('');
     try {
-      const blob = await apiRequest(path, { responseType: 'blob' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
+      const blob = await apiRequest(path, {
+        signal: controller.signal, cache: 'no-store', responseType: 'blob', headers: { Accept: 'application/pdf' },
+      });
+      if (blob.type?.split(';')[0] !== 'application/pdf' || await blob.slice(0, 5).text() !== '%PDF-') {
+        throw new Error('Invalid PDF');
+      }
+      if (controller.signal.aborted) return;
       const id = (employeeId || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'employee';
-      link.download = `Beltus-Offer-Letter-${id}.pdf`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30_000);
-    } catch {
-      setError('The offer letter could not be downloaded. Please try again.');
+      const file = new File([blob], `Beltus-Offer-Letter-${id}.pdf`, { type: 'application/pdf' });
+      if (action === 'view') setPreview(file);
+      else downloadOfferLetter(file);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(err.status === 401 ? 'Your session has expired. Please sign in again.'
+          : err.status === 404 ? 'No offer letter is available yet. Please check with your admin.'
+            : 'Could not load the offer letter. Please try again.');
+      }
     } finally {
-      setBusy(false);
+      request.current = null;
+      if (!controller.signal.aborted) setBusy('');
     }
   };
 
   return <>
-    <div className="crm-form-actions">
-      <a className="crm-secondary-button" href={apiBase + path} target="_blank" rel="noopener noreferrer"><Eye size={16} /> View PDF</a>
-      <button type="button" className="crm-secondary-button" onClick={download} disabled={busy}><Download size={16} /> Download PDF</button>
+    <div className={personal ? styles.actions : 'crm-form-actions'} aria-busy={Boolean(busy)}>
+      <button type="button" className={personal ? 'crm-primary-button' : 'crm-secondary-button'} onClick={() => open('view')} disabled={Boolean(busy)}>
+        <Eye size={16} /> {busy === 'view' ? 'Opening…' : 'View PDF'}
+      </button>
+      <button type="button" className="crm-secondary-button" onClick={() => open('download')} disabled={Boolean(busy)}>
+        <Download size={16} /> {busy === 'download' ? 'Saving…' : 'Download PDF'}
+      </button>
     </div>
-    {error && <p role="alert">{error}</p>}
+    <PortalAlert title="Offer letter unavailable" message={error} onDismiss={() => setError('')} />
+    {preview && <OfferLetterPreview file={preview} onClose={() => setPreview(null)} />}
   </>;
 }
 
@@ -96,6 +119,7 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
   const [draft, setDraft] = useState(null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState('');
+  const [showDelivery, setShowDelivery] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const employeePath = `/employees/${employee.id}`;
@@ -141,6 +165,7 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         method: 'POST', ...(body && { body: JSON.stringify(body) }),
       });
       setResult(updated);
+      setShowDelivery(true);
       setDraft(null);
       setLoadError('');
       onSaved(updated.employee);
@@ -161,13 +186,10 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         </div>
         <button className="crm-icon-button" type="button" onClick={() => { if (record) onSaved(record); onClose(); }} disabled={busy} aria-label="Close offer letter"><X size={18} /></button>
       </div>
-      {loadError ? <div role="alert">
-        <p>{loadError}</p>
-        <button type="button" className="crm-secondary-button" onClick={() => {
-          setLoadError('');
-          setReload((current) => current + 1);
-        }}>Try again</button>
-      </div> : !record && <p role="status">Loading offer letter…</p>}
+      {loadError ? <PortalLoadError title="Could not load offer letter" message={loadError} onRetry={() => {
+        setLoadError('');
+        setReload((current) => current + 1);
+      }} /> : !record && <p role="status">Loading offer letter…</p>}
       {record && <form className="crm-contact-form" onSubmit={(event) => {
         event.preventDefault();
         void submit(readOfferLetter(new FormData(event.currentTarget)));
@@ -175,8 +197,11 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
         <OfferLetterFields values={values} disabled={busy} onFieldChange={(name, value) => {
           setDraft((current) => updateOfferLetterField(current ?? initial, name, value));
         }} />
-        {error && <p role="alert">{error}</p>}
-        {!busy && record.offerLetter && !changed && <p role={status === 'failed' ? 'alert' : 'status'}>{deliveryMessage(result)}</p>}
+        <PortalAlert title="Offer letter could not be sent" message={error} onDismiss={() => setError('')} />
+        {!busy && record.offerLetter && !changed && (showDelivery
+          ? <PortalAlert tone={status === 'failed' ? 'error' : 'success'} title={status === 'failed' ? 'Offer letter email failed' : 'Offer letter saved'}
+              message={deliveryMessage(result)} onDismiss={() => setShowDelivery(false)} />
+          : <p role="status">{deliveryMessage(result)}</p>)}
         {record.offerLetter && changed && <p className="crm-form-wide" role="status">
           {profileChanged && 'The form includes updated employee details. '}
           The current PDF still shows the previous version. Use <strong>Generate and send</strong> to replace it in the employee portal and email the updated PDF.
@@ -192,26 +217,56 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
 }
 
 export function MyOfferLetter({ employeeId }) {
-  const [available, setAvailable] = useState(null);
-  const [error, setError] = useState('');
+  const [letter, setLetter] = useState(null);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const refresh = () => apiRequest('/employees/me/offer-letter', { signal: controller.signal, cache: 'no-store' })
-      .then((data) => { setAvailable(data.available); setError(''); })
-      .catch(() => { if (!controller.signal.aborted) setError('Offer letter availability could not be checked.'); });
+    let timer;
+    let pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      clearTimeout(timer);
+      pending = true;
+      try {
+        const data = await apiRequest('/employees/me/offer-letter', { signal: controller.signal, cache: 'no-store' });
+        if (controller.signal.aborted) return;
+        setLetter(data);
+        setError(false);
+        if (!data.available) timer = setTimeout(refresh, 30_000);
+      } catch {
+        if (!controller.signal.aborted) setError(true);
+      } finally {
+        pending = false;
+      }
+    };
     void refresh();
     window.addEventListener('focus', refresh);
     return () => {
       controller.abort();
+      clearTimeout(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, []);
+  }, [retry]);
 
-  return <section className="crm-panel crm-full-panel">
-    <h2>Offer letter</h2>
-    {available && <PdfActions path="/employees/me/offer-letter/pdf" employeeId={employeeId} />}
-    {error ? <p role="alert">{error}</p> : !available && <p role="status">
-      {available === null ? 'Checking for your offer letter…' : 'Your offer letter will appear here once it is issued.'}
-    </p>}
+  const retryCheck = () => { setError(false); setRetry((value) => value + 1); };
+  const issueDate = letter?.issueDate && new Date(letter.issueDate);
+  return <section className={styles.card} aria-labelledby="my-offer-title">
+    <div className={styles.intro}>
+      <span className={styles.stamp}><FileSignature size={23} /></span>
+      {letter?.available && <span className={styles.ready}><CheckCircle2 size={14} /> Available</span>}
+    </div>
+    <div>
+      <h2 id="my-offer-title">Offer letter</h2>
+      {letter?.available ? <p>{issueDate && !Number.isNaN(issueDate.getTime())
+        ? `Issued on ${issueDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`
+        : 'Your offer letter is ready.'}</p>
+        : !error && <p role="status">{letter ? 'Your admin has not issued an offer letter yet.' : 'Checking for your offer letter…'}</p>}
+    </div>
+    {letter?.available && <PdfActions path="/employees/me/offer-letter/pdf" employeeId={employeeId} personal />}
+    {error && <PortalLoadError title="Offer letter unavailable" message="Could not check for your offer letter." onRetry={retryCheck} />}
+    {!error && letter && !letter.available && <button type="button" className="crm-secondary-button" onClick={retryCheck}>
+      <RefreshCw size={15} /> Check again
+    </button>}
   </section>;
 }

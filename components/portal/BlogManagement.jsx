@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Eye, FileText, ImagePlus, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
@@ -45,6 +47,7 @@ const savedDraftKey = 'beltus-blog-draft';
 const imageTypes = 'image/jpeg,image/png,image/webp,image/gif,image/avif';
 
 export default function BlogManagement() {
+  const [confirmAction, confirmation] = usePortalConfirm();
   const [blogs, setBlogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -94,7 +97,10 @@ export default function BlogManagement() {
   };
 
   const deleteBlog = async (blog) => {
-    if (!window.confirm(`Delete “${blog.title}”? This also removes its Cloudinary images.`)) return;
+    if (!(await confirmAction({
+      tone: 'delete', title: 'Delete blog post?', actionLabel: 'Delete post',
+      message: `Delete “${blog.title}” and its Cloudinary images? This cannot be undone.`,
+    }))) return;
     try {
       await apiRequest(`/blogs/${blog._id}`, { method: 'DELETE' });
       setNotice('Blog post and its Cloudinary images deleted.');
@@ -115,8 +121,10 @@ export default function BlogManagement() {
 
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">CONTENT & PUBLISHING</div><h1>Blog Management</h1><p>Create, preview, and publish posts to the public Blog page.</p></div><button type="button" className="crm-primary-button" onClick={openNew}><Plus size={16} /> Create New Blog</button></div>
-    {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-    {error && <div className="crm-employee-notice crm-blog-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
+    {confirmation}
+    <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
+      tone={error ? (notice ? 'warning' : 'error') : 'success'}
+      onDismiss={() => { setNotice(''); setError(''); }} />
     <section className="crm-panel crm-full-panel">
       <div className="crm-list-toolbar"><div><h2>All blog posts <span className="crm-count-pill">{counts.all}</span></h2><p>{counts.published} published · {counts.scheduled} scheduled · {counts.draft} drafts</p></div><div className="crm-blog-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search blogs…" aria-label="Search blog posts" /></label><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter blog status"><option value="all">All statuses</option><option value="published">Published</option><option value="draft">Drafts</option></select></div></div>
       {loading ? <p className="crm-blog-state" role="status">Loading blog posts…</p> : error && !blogs.length ? <p className="crm-blog-state">Could not load blog posts. Check your connection and try again.</p> : blogs.length ? <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Blog posts table"><table role="table" className="crm-responsive-table crm-table crm-blog-table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">POST</th><th role="columnheader" scope="col">CATEGORY</th><th role="columnheader" scope="col">UPDATED</th><th role="columnheader" scope="col">STATUS</th><th role="columnheader" scope="col">ACTIONS</th></tr></thead><tbody role="rowgroup">{blogs.map((blog) => <tr role="row" key={blog._id}>
@@ -288,7 +296,7 @@ function BlogEditor({ blog, editorUserId, onClose, onSaved }) {
   return <div className="crm-modal-backdrop crm-blog-backdrop" role="presentation">
     <section className="crm-modal crm-blog-editor-modal" role="dialog" aria-modal="true" aria-labelledby="blog-editor-title">
       <div className="crm-modal-heading"><div><div className="crm-eyebrow">BLOG CONTENT</div><h2 id="blog-editor-title">{blog._id ? 'Edit blog post' : 'Create new blog'}</h2><p>{blog._id ? 'Update the post, image, content, or publishing status.' : 'Write a new draft or publish directly to the public website.'}</p></div><button className="crm-icon-button" type="button" onClick={closeEditor} disabled={saving || Boolean(uploading)} aria-label="Close editor"><X size={18} /></button></div>
-      {error && <div className="crm-employee-notice crm-blog-error" role="alert">{error}</div>}
+      <PortalAlert message={error} title="Blog editor" onDismiss={() => setError('')} />
       <div className="crm-blog-editor-tabs">
         <button type="button" onClick={() => setPreview(false)} disabled={Boolean(uploading)} className={!preview ? 'active' : ''}><Pencil size={13} /> Edit</button>
         <button type="button" onClick={() => setPreview(true)} disabled={Boolean(uploading)} className={preview ? 'active' : ''}><Eye size={13} /> Preview</button>

@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, BadgeCheck, Building2, Check, CreditCard, Download, Gift, Globe2, LoaderCircle, Megaphone, Plus, Search, ShoppingBag, Sparkles, Target, Trash2, X, Pencil } from 'lucide-react';
@@ -51,6 +53,7 @@ function packagePriceAmount(price) {
 }
 
 export default function PackageCatalog({ isAdmin = false, isEmployee = false }) {
+  const [confirmAction, confirmation] = usePortalConfirm();
   const [packages, setPackages] = useState([]);
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
@@ -171,7 +174,10 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   };
 
   const deletePackage = async (plan) => {
-    if (!window.confirm(`Permanently delete “${plan.name}” from the package catalogue?`)) return;
+    if (!(await confirmAction({
+      tone: 'delete', title: 'Delete package?', actionLabel: 'Delete package',
+      message: `Permanently remove “${plan.name}” from the package catalogue? This cannot be undone.`,
+    }))) return;
     setError('');
     setNotice('');
     try {
@@ -221,9 +227,11 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
         <Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link>
       </div>
     </div>
-    {exportError && <div className="crm-package-error" role="alert">{exportError}<button type="button" onClick={() => setExportError('')} aria-label="Dismiss export error"><X size={14} /></button></div>}
-    {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-    {error && !showForm && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => void loadPackages()}>Retry</button></div>}
+    {confirmation}
+    <PortalAlert message={exportError} title="Export unavailable" onDismiss={() => setExportError('')} />
+    <PortalAlert tone="success" message={notice} onDismiss={() => setNotice('')} />
+    <PortalAlert message={error} title={showForm ? 'Package could not be saved' : 'Package update failed'}
+      onDismiss={() => setError('')} onRetry={showForm ? undefined : loadPackages} />
     <section className="crm-panel crm-full-panel">
       <div className="crm-package-toolbar">
         <div><h2>Package catalogue <span className="crm-count-pill">{packageCount}</span></h2></div>
@@ -269,7 +277,6 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
 
     {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-package-modal" role="dialog" aria-modal="true" aria-labelledby="package-form-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">PACKAGE CATALOGUE</div><h2 id="package-form-title">{editingPlan ? `Edit ${editingPlan.name}` : 'Add a package'}</h2><p>{editingPlan ? 'Update the package details saved in MongoDB.' : 'Enter the package details. It will be saved to MongoDB.'}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button></div>
       <form className="crm-contact-form" onSubmit={savePackage}>
-        {error && <p className="crm-package-error crm-form-wide" role="alert">{error}</p>}
         <div className="crm-package-category-field">
           <label>Category<select name="category" value={form.category} onChange={updateForm}>
             {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}

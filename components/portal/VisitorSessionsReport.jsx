@@ -1,5 +1,7 @@
 'use client';
 
+import { PortalLoadError } from './PortalAlert';
+
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api/client';
 
@@ -77,9 +79,9 @@ export default function VisitorSessionsReport({ query }) {
   }, [query, page, attempt]);
 
   if (!active) return <p className="crm-panel text-sm" role="status">Loading visitor sessions…</p>;
-  if (active.error) return <div className="crm-panel flex flex-wrap justify-between gap-3 text-sm" role="alert">
-    <p>{active.error}{active.requestId && ` Reference: ${active.requestId}`}</p><button type="button" className="crm-secondary-button" onClick={() => setAttempt(attempt + 1)}>Retry</button>
-  </div>;
+  if (active.error) return <PortalLoadError title="Visitor sessions unavailable"
+    message={active.error + (active.requestId ? ` Reference: ${active.requestId}` : '')}
+    onRetry={() => setAttempt(attempt + 1)} />;
 
   const { summary, breakdowns, rows, pageSize } = active.data;
   const lastPage = Math.max(1, Math.ceil(summary.sessions / pageSize));

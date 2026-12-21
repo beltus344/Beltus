@@ -1,0 +1,162 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(18px, 2vw, 26px);
+  border: 1px solid #f2d3bd;
+  border-radius: 18px;
+  background: repeating-radial-gradient(ellipse 180px 170px at 110% -15%, transparent 0 9px, #e187471a 10px 11px, transparent 12px 17px, transparent 160px),
+    linear-gradient(115deg, #fffaf4, #ffecdb);
+}
+.intro, .stamp, .ready, .actions, .toolbar, .toolbar button, .zoom {
+  display: flex;
+  align-items: center;
+}
+.intro {
+  gap: 12px;
+}
+.stamp {
+  width: 42px;
+  height: 42px;
+  justify-content: center;
+  color: #c25627;
+  background: white;
+  border-radius: 12px;
+  box-shadow: 0 2px 6px #a3522014;
+}
+.ready {
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #27644f;
+}
+.card h2, .toolbar h2 {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  color: #302720;
+  line-height: 1.25;
+}
+.card p, .paper p, .error {
+  margin-top: 5px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #6f5b50;
+}
+.card .error, .error {
+  color: #9c3528;
+}
+.actions {
+  gap: 9px;
+  flex-wrap: wrap;
+  width: 100%;
+}
+.actions button {
+  flex: 1 1 auto;
+  padding: 0 10px;
+  min-height: 42px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.actions button:first-child {
+  background: #bd5022;
+  border-color: #bd5022;
+}
+.actions button:first-child:hover {
+  background: #a5461e;
+}
+.actions button:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.dialog {
+  padding: 0;
+  margin: auto;
+  width: min(860px, 96vw);
+  max-width: 100vw;
+  max-height: 100dvh;
+  border: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  color: #352f2b;
+  background: white;
+  box-shadow: 0 16px 65px #160c072b;
+}
+.dialog::backdrop {
+  background: #191513a6;
+  backdrop-filter: blur(4px);
+}
+.viewer {
+  display: flex;
+  flex-direction: column;
+  height: min(1140px, 92dvh);
+}
+.toolbar {
+  padding: 10px 15px;
+  gap: 14px;
+  border-bottom: 1px solid #e1dfdc;
+}
+.toolbar h2 {
+  margin-right: auto;
+  font-size: 17px;
+}
+.toolbar button {
+  color: inherit;
+  font-size: 13px;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 8px;
+  min-width: 38px;
+  min-height: 40px;
+}
+.toolbar button:hover {
+  background: #f1eeeb;
+}
+.toolbar button:disabled {
+  opacity: .4;
+}
+.zoom, .toolbar .save {
+  border: 1px solid #e5dfda;
+  border-radius: 9px;
+}
+.toolbar .save {
+  padding: 0 12px;
+  color: #ad481b;
+}
+.paper {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #eae9e7;
+  padding: 18px;
+  text-align: center;
+}
+.paper p {
+  margin: 30px 0 12px;
+}
+.pages {
+  margin-inline: auto;
+}
+.pages canvas {
+  width: 100%;
+  height: auto;
+  box-shadow: 0 1px 10px #18160e24;
+  margin-bottom: 14px;
+}
+@media (max-width: 560px) {
+  .dialog {
+    width: 100%;
+    border-radius: 0;
+  }
+  .viewer { height: 100dvh; }
+  .toolbar { padding: 8px; gap: 3px; }
+  .toolbar h2 { font-size: 15px; }
+  .toolbar .save { padding: 0; border: 0; }
+  .save span { display: none; }
+  .paper { padding: 7px; }
+  .actions button { min-height: 44px; }
+}

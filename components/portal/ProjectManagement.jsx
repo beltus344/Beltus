@@ -1,10 +1,15 @@
 'use client';
 
+import PortalAlert from './PortalAlert';
+
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock3, ExternalLink, Eye, Plus, RefreshCw, RotateCcw, Search, Send, UserRound, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { openStages } from '@/lib/admin-overview.mjs';
 
-const STATUS_OPTIONS = ['Pending Review', 'Assigned', 'In Progress', 'Submitted', 'Revision Requested', 'Completed', 'Declined'];
+const STATUS_OPTIONS = [...openStages, 'Completed', 'Declined'];
+const matchesStage = (project, filter) => filter === 'All' ||
+  (filter === 'Open' ? openStages.includes(project.status) : project.status === filter);
 const money = (value) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(Number(value) || 0);
 const dateTime = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
 const dateOnly = (value) => value ? new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
@@ -21,7 +26,7 @@ const employeeMatchesService = (employee, serviceType) => {
   return false;
 };
 
-export default function ProjectManagement({ session, projects = [], onProjectsChange = () => {} }) {
+export default function ProjectManagement({ session, projects = [], initialView, onProjectsChange = () => {} }) {
   const isAdmin = session?.role === 'admin';
   const canSubmit = isAdmin || isSales(session);
   const [employees, setEmployees] = useState([]);
@@ -31,10 +36,11 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
   const [clientCompany, setClientCompany] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [showCreate, setShowCreate] = useState(false);
-  const [selected, setSelected] = useState(null);
+  const [statusFilter, setStatusFilter] = useState(initialView?.status || 'All');
+  const [showCreate, setShowCreate] = useState(canSubmit && Boolean(initialView?.create));
+  const [selected, setSelected] = useState(initialView?.project || null);
   const [notice, setNotice] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [busyId, setBusyId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -58,14 +64,14 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
         .then(({ clients: list }) => setRegisteredClients(list || []))
         .catch((error) => {
           setRegisteredClients([]);
-          setNotice(error.message || 'Could not load registered client accounts.');
+          setErrorMessage(error.message || 'Could not load registered client accounts.');
         });
     }
   };
 
   useEffect(() => {
     if (!isAdmin) return;
-    apiRequest('/employees').then(({ employees: list }) => setEmployees(list || [])).catch((error) => setNotice(error.message || 'Could not load employee accounts.'));
+    apiRequest('/employees').then(({ employees: list }) => setEmployees(list || [])).catch((error) => setErrorMessage(error.message || 'Could not load employee accounts.'));
   }, [isAdmin]);
 
   useEffect(() => {
@@ -91,7 +97,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
 
   const visibleProjects = useMemo(() => projects.filter((project) => {
     const phrase = `${project.title} ${project.clientName} ${project.clientCompany} ${project.clientEmail} ${project.assignedTo?.name || ''} ${project.createdBy?.name || ''}`.toLowerCase();
-    return (!search || phrase.includes(search.toLowerCase())) && (statusFilter === 'All' || project.status === statusFilter);
+    return (!search || phrase.includes(search.toLowerCase())) && matchesStage(project, statusFilter);
   }), [projects, search, statusFilter]);
 
   const refresh = async () => {
@@ -125,7 +131,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
       setShowCreate(false);
       setNotice(isAdmin ? 'Project created and saved to MongoDB.' : 'Project submitted to the admin for review.');
       await refresh();
-    } catch (error) { if (savedProject) await refresh().catch(() => {}); setNotice(error.message || 'Could not save this project.'); }
+    } catch (error) { if (savedProject) await refresh().catch(() => {}); setErrorMessage(error.message || 'Could not save this project.'); }
     finally { setSubmitting(false); }
   };
 
@@ -136,7 +142,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
       await apiRequest(`/projects/${project._id}/assign`, { method: 'PATCH', body: JSON.stringify({ employeeId, serviceType }) });
       await refresh();
       setNotice(`Assigned “${project.title}” and recorded the assignment time.`);
-    } catch (error) { setNotice(error.message || 'Could not assign this project.'); }
+    } catch (error) { setErrorMessage(error.message || 'Could not assign this project.'); }
     finally { setBusyId(''); }
   };
 
@@ -147,7 +153,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
       await refresh();
       setNotice(`Project updated to ${status}.`);
       setRevisionProject(null);
-    } catch (error) { setNotice(error.message || 'Could not update the project.'); }
+    } catch (error) { setErrorMessage(error.message || 'Could not update the project.'); }
     finally { setBusyId(''); }
   };
 
@@ -160,7 +166,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
       setSubmitProject(null);
       await refresh();
       setNotice('Your work has been submitted to the admin with a timestamp.');
-    } catch (error) { setNotice(error.message || 'Could not submit your work.'); }
+    } catch (error) { setErrorMessage(error.message || 'Could not submit your work.'); }
     finally { setSubmitting(false); }
   };
 
@@ -173,7 +179,7 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
       setProgressProject(null);
       await refresh();
       setNotice('Progress update saved to the project activity history.');
-    } catch (error) { setNotice(error.message || 'Could not save the progress update.'); }
+    } catch (error) { setErrorMessage(error.message || 'Could not save the progress update.'); }
     finally { setSubmitting(false); }
   };
 
@@ -181,11 +187,18 @@ export default function ProjectManagement({ session, projects = [], onProjectsCh
   const createAssignees = activeEmployees.filter((employee) => employeeMatchesService(employee, createServiceType));
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT WORK · OWNERSHIP · DELIVERY</div><h1>{isAdmin ? 'Sales pipeline' : 'Projects'}</h1><p>{isAdmin ? 'Review incoming work, assign the right team, and monitor every handoff.' : canSubmit ? 'Submit client opportunities for admin review and track their progress.' : 'Review your assigned projects, record progress, and submit completed work.'}</p></div><div className="crm-project-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => refresh().catch((error) => setNotice(error.message || 'Could not refresh projects.'))} disabled={refreshing}><RefreshCw size={15} className={refreshing ? 'crm-project-refreshing' : ''} />Refresh</button>{canSubmit && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={17} />{isAdmin ? 'Create project' : 'Submit client project'}</button>}</div></div>
-    {notice && <div className="crm-project-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss message"><X size={15} /></button></div>}
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT WORK · OWNERSHIP · DELIVERY</div><h1>{isAdmin ? 'Sales pipeline' : 'Projects'}</h1><p>{isAdmin ? 'Review incoming work, assign the right team, and monitor every handoff.' : canSubmit ? 'Submit client opportunities for admin review and track their progress.' : 'Review your assigned projects, record progress, and submit completed work.'}</p></div><div className="crm-project-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => refresh().catch((error) => setErrorMessage(error.message || 'Could not refresh projects.'))} disabled={refreshing}><RefreshCw size={15} className={refreshing ? 'crm-project-refreshing' : ''} />Refresh</button>{canSubmit && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={17} />{isAdmin ? 'Create project' : 'Submit client project'}</button>}</div></div>
+    <PortalAlert title="Project update" message={notice} tone="success" onDismiss={() => setNotice('')} />
+    <PortalAlert title="Project update failed" message={errorMessage} onDismiss={() => setErrorMessage('')} />
     <section className="crm-panel crm-full-panel crm-project-panel">
       <div className="crm-project-toolbar"><div><h2>{isAdmin ? 'All projects' : isSales(session) ? 'Your submissions and assignments' : 'Projects assigned to you'} <span className="crm-count-pill">{visibleProjects.length}</span></h2><p>Every action is stored with the acting account and exact time.</p></div><label className="crm-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects or clients…" /></label></div>
-      <div className="crm-project-filters"><button className={statusFilter === 'All' ? 'active' : ''} onClick={() => setStatusFilter('All')} type="button">All <span>{projects.length}</span></button>{STATUS_OPTIONS.map((status) => <button className={statusFilter === status ? 'active' : ''} key={status} onClick={() => setStatusFilter(status)} type="button">{status} <span>{projects.filter((project) => project.status === status).length}</span></button>)}</div>
+      <div className="crm-project-filters">
+        {['All', ...(isAdmin ? ['Open'] : []), ...STATUS_OPTIONS].map((status) => (
+          <button className={statusFilter === status ? 'active' : ''} key={status} onClick={() => setStatusFilter(status)} type="button">
+            {status} <span>{projects.filter((project) => matchesStage(project, status)).length}</span>
+          </button>
+        ))}
+      </div>
       <div className="crm-project-list">{visibleProjects.length ? visibleProjects.map((project) => {
         const assignedToMe = String(project.assignedTo?.userId || '') === String(session?.id || '');
         const isOverdue = indiaDateKey(new Date(project.dueDate)) < indiaDateKey(new Date()) && !['Completed', 'Declined'].includes(project.status);

@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert from '@/components/portal/PortalAlert';
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, BriefcaseBusiness, Building2, LockKeyhole, UserRound } from 'lucide-react';
@@ -32,7 +34,7 @@ export default function PortalForm({ initialLoginType = 'admin' }) {
       const { user } = await createPortalSession(identifier, password, loginType);
       if (!user) throw new Error('Ask your admin to send new sign-in details for this client account.');
       setNoticeType('success');
-      setNotice('Login successful. Opening your portal…');
+      setNotice('Opening your portal…');
       router.push('/portal');
     } catch (error) {
       setNoticeType('error');
@@ -98,6 +100,9 @@ export default function PortalForm({ initialLoginType = 'admin' }) {
             {recoveryStep === 'login' ? 'Log in to continue to your Beltus portal.' : recoveryStep === 'sent' ? 'If the address belongs to an active account, a secure reset link is on its way.' : 'Enter the email registered to your Beltus account.'}
           </p>
 
+          <PortalAlert message={recoveryNotice} tone={recoveryNoticeType}
+            title={recoveryNoticeType === 'success' ? 'Check your email' : 'Reset link unavailable'}
+            onDismiss={() => setRecoveryNotice('')} />
           {recoveryStep === 'login' && <div className="mt-8 grid grid-cols-3 gap-2 rounded-2xl bg-mist-50 p-1.5" role="tablist" aria-label="Choose account type">
             {[
               { id: 'admin', label: 'Admin', Icon: BriefcaseBusiness },
@@ -145,21 +150,11 @@ export default function PortalForm({ initialLoginType = 'admin' }) {
               }}>Forgot password?</button>
             </div>
 
-            {notice ? (
-              <p
-                role="status"
-                className={`rounded-xl border px-4 py-3 text-[12.5px] leading-relaxed ${
-                  noticeType === 'success'
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    : 'border-rose-200 bg-rose-50 text-rose-800'
-                }`}
-              >
-                {notice}
-              </p>
-            ) : null}
+            <PortalAlert message={notice} tone={noticeType}
+              title={noticeType === 'success' ? 'Signed in' : 'Sign-in failed'} onDismiss={() => setNotice('')} />
 
             <button
-              type="submit"
+              type="submit" disabled={submitting}
               className="group flex w-full items-center justify-center gap-2 rounded-full bg-electric-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-all hover:-translate-y-0.5 hover:bg-electric-600 hover:shadow-[0_12px_28px_-14px_rgba(232,131,78,0.8)]"
             >
               {submitting ? 'Signing in…' : 'Log in'}
@@ -169,12 +164,10 @@ export default function PortalForm({ initialLoginType = 'admin' }) {
             <label className="block text-[13px] font-semibold text-ink-800" htmlFor="reset-email">Registered account email
               <input id="reset-email" name="email" type="email" autoComplete="email" required maxLength={254} value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)} placeholder="you@example.com" className={fieldClass} />
             </label>
-            {recoveryNotice && <p role="status" className={`rounded-xl border px-4 py-3 text-[12.5px] leading-relaxed ${recoveryNoticeType === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{recoveryNotice}</p>}
             <button type="submit" disabled={submitting} className="group flex w-full items-center justify-center gap-2 rounded-full bg-electric-500 px-6 py-3.5 text-[14px] font-semibold text-white transition hover:bg-electric-600 disabled:cursor-not-allowed disabled:opacity-60">{submitting ? 'Sending reset link…' : 'Email me a reset link'}<ArrowRight size={16} /></button>
             <button type="button" onClick={returnToLogin} className="flex w-full items-center justify-center gap-2 py-2 text-[13px] font-semibold text-mist-500 transition hover:text-ink-800"><ArrowLeft size={15} /> Back to login</button>
           </form> : <div className="mt-6 space-y-5">
             <p className="rounded-xl bg-mist-50 px-4 py-3 text-[13px] leading-relaxed text-mist-600">We sent a password reset link to <strong className="text-ink-800">{recoveryEmail}</strong> if it is registered. Open the link within 15 minutes. You can also return to login and keep using your current password.</p>
-            {recoveryNotice && <p role="status" className={`rounded-xl border px-4 py-3 text-[12.5px] leading-relaxed ${recoveryNoticeType === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-rose-200 bg-rose-50 text-rose-800'}`}>{recoveryNotice}</p>}
             <div className="flex items-center justify-between gap-3 text-[12px]"><button type="button" onClick={returnToLogin} className="inline-flex items-center gap-1.5 font-semibold text-mist-500 hover:text-ink-800"><ArrowLeft size={14} /> Back to login</button><button type="button" onClick={() => { setRecoveryNotice(''); setRecoveryStep('request'); }} className="font-semibold text-electric-600 hover:text-electric-700">Send another link</button></div>
           </div>}
 

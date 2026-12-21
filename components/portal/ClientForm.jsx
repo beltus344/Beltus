@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert from './PortalAlert';
+
 import { useEffect, useRef, useState } from 'react';
 import { Building2, X } from 'lucide-react';
 import PasswordInput from '@/components/ui/PasswordInput';
@@ -51,7 +53,7 @@ export default function ClientForm({ client, invitation = false, onClose, onSubm
         </div>
         <button className="crm-icon-button" type="button" onClick={onClose} disabled={saving} aria-label="Close"><X size={18} /></button>
       </div>
-      {error && <p className="crm-employee-notice crm-package-error" role="alert">{error}</p>}
+      <PortalAlert title="Client could not be saved" message={error} onDismiss={() => setError('')} />
       <form className="crm-contact-form" onSubmit={submit} aria-busy={saving}>
         <label>Contact name<input name="name" required minLength="2" maxLength="160" defaultValue={client?.name || ''} placeholder="Client contact name" /></label>
         <label>Company<input name="company" required maxLength="160" defaultValue={client?.company || ''} placeholder="Company name" /></label>

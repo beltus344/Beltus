@@ -272,8 +272,12 @@ function offerLetterWorkerOnline(record) {
 }
 
 router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (request, response) => {
-  const profile = await EmployeeDetails.exists({ userId: request.user.id, offerLetterPdf: { $exists: true } });
-  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { available: Boolean(profile) } });
+  const profile = await EmployeeDetails.findOne({
+    userId: request.user.id, offerLetterPdf: { $type: 'binData', $ne: Buffer.alloc(0) },
+  }).select('offerLetter.issueDate').lean();
+  response.set('Cache-Control', 'private, no-store').json({
+    ok: true, data: { available: Boolean(profile), issueDate: profile?.offerLetter?.issueDate ?? null },
+  });
 });
 
 router.get('/me/offer-letter/pdf', authenticate, requireEmployeeAccount, async (request, response) => {

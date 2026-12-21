@@ -1,5 +1,7 @@
 'use client';
 
+import { PortalLoadError } from './PortalAlert';
+
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api/client';
 import VisitorSessionsReport from '@/components/portal/VisitorSessionsReport';
@@ -140,10 +142,8 @@ export default function VisitorAnalytics() {
         </div>
       </div>
       {invalidRange ? <p className="crm-panel text-sm" role="status">Choose up to 90 calendar days ending on or before today (UTC).</p> : error ? (
-        <div className="crm-panel flex flex-wrap items-center justify-between gap-3 text-sm" role="alert">
-          <p>{error}{result.requestId && ` Reference: ${result.requestId}`}</p>
-          <button type="button" className="crm-secondary-button" onClick={refreshReport}>Retry</button>
-        </div>
+        <PortalLoadError title="Visitor analytics unavailable" message={error + (result.requestId ? ` Reference: ${result.requestId}` : '')}
+          onRetry={refreshReport} />
       ) : !report ? <p role="status" className="crm-panel text-sm">Loading visitor analytics…</p> : (
         <div className="grid gap-4">
           <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">

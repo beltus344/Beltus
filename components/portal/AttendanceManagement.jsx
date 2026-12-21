@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+
 import { useEffect, useState } from 'react';
 import { ChevronDown, ListFilter, RefreshCw } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
@@ -167,6 +169,7 @@ function PolicyForm({ policy, onSave, busy }) {
 }
 
 export default function AttendanceManagement() {
+  const [confirmAction, confirmation] = usePortalConfirm();
   const [tab, setTab] = useState('Records');
   const [filters, setFilters] = useState(emptyFilters);
   const [data, setData] = useState(null);
@@ -229,8 +232,11 @@ export default function AttendanceManagement() {
     finally { setBusy(false); }
   }
 
-  function removeAttendance({ record, name, date }) {
-    if (busy || !window.confirm(`Delete attendance for ${name} on ${date}? This removes the session, login photo and saved locations.`)) return;
+  async function removeAttendance({ record, name, date }) {
+    if (busy || !(await confirmAction({
+      tone: 'delete', title: 'Delete attendance?', actionLabel: 'Delete record',
+      message: `Delete attendance for ${name} on ${date}? This removes the session, login photo and saved locations.`,
+    }))) return;
     void run(async () => {
       await apiRequest(`/attendance/admin/records/${record.id}`, { method: 'DELETE', body: '{}' });
       setPoint(null);
@@ -263,8 +269,9 @@ export default function AttendanceManagement() {
   return <div className="attendance-workspace">
     <div className="crm-page-heading"><div><h1>Attendance Management</h1><p>Sales and Marketing attendance, work hours, and exceptions.</p></div>
       <button type="button" className="crm-secondary-button" onClick={() => { setVersion((version) => version + 1); setLoading(true); }}><RefreshCw size={16} aria-hidden="true" />Refresh</button></div>
-    {error && <p role="alert" className="crm-blog-error">{error}</p>}
-    {message && <p role="status" className="crm-employee-notice">{message}</p>}
+    {confirmation}
+    <PortalAlert message={error} title="Attendance error" onDismiss={() => setError('')} />
+    <PortalAlert message={message} tone="success" title="Attendance updated" onDismiss={() => setMessage('')} />
     {overview && <><AttendanceStats summary={overview} admin />
       {overview.pendingExceptions > 0 && <p role="status">{overview.pendingExceptions} attendance request(s) awaiting review.</p>}
       {overview.repeatedFailures > 0 && <p role="status">{overview.repeatedFailures} employee(s) had three or more rejected attendance submissions this hour.</p>}</>}
@@ -350,6 +357,6 @@ function EmployeeMonth({ employee, month, version }) {
       .catch((error) => { if (!controller.signal.aborted) setError(attendanceError(error)); });
     return () => controller.abort();
   }, [employee, month, version]);
-  if (error) return <p role="alert">{error}</p>;
+  if (error) return <PortalAlert message={error} title="Calendar unavailable" />;
   return rows ? <AttendanceCalendar rows={rows} month={month} /> : <p role="status">Loading employee calendar…</p>;
 }

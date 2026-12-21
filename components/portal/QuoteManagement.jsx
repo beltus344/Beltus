@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, CalendarDays, Check, Eye, Mail, Pencil, Plus, Printer, ReceiptText, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
@@ -51,7 +53,8 @@ function toForm(quote) {
   };
 }
 
-export default function QuoteManagement({ role = 'admin', onClientCreated }) {
+export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false }) {
+  const [confirmAction, confirmation] = usePortalConfirm();
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
@@ -67,7 +70,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
   const [bulkAction, setBulkAction] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [showForm, setShowForm] = useState(false);
+  const [showForm, setShowForm] = useState(initialCreate);
   const [showClientForm, setShowClientForm] = useState(false);
   const [createdClient, setCreatedClient] = useState(null);
   const creationKey = useRef(null);
@@ -238,7 +241,10 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
     if (billingId || !canSendInvoice(quote)) return;
     const action = hasInvoice(quote) ? `Email invoice ${quote.invoiceNumber}` : `Issue a ${money(quote.total)} invoice for ${quote.quoteNumber} without waiting for acceptance`;
     const detail = quote.quoteDelivery?.status === 'Pending' ? ' This will replace the queued quotation email.' : '';
-    if (!window.confirm(`${action}? The invoice will be available in ${quote.clientName}’s portal and emailed to their registered address.${detail}`)) return;
+    if (!(await confirmAction({
+      tone: 'send', title: 'Send invoice?', actionLabel: 'Send invoice',
+      message: `${action}? The invoice will be available in ${quote.clientName}’s portal and emailed to their registered address.${detail}`,
+    }))) return;
     setViewingId(null);
     setBillingId(quote._id);
     setNotice(''); setError('');
@@ -264,7 +270,10 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
   const canDeleteQuote = (quote) => isAdmin || (isEmployee && editableStatuses.includes(quote.status) && !isBillingRecord(quote));
   const deleteQuote = async (quote) => {
     const linkedInvoice = isBillingRecord(quote) ? ' and any linked invoice' : '';
-    if (!canDeleteQuote(quote) || !window.confirm(`Permanently delete quote ${quote.quoteNumber}${linkedInvoice}?`)) return;
+    if (!canDeleteQuote(quote) || !(await confirmAction({
+      tone: 'delete', title: 'Delete quote?', actionLabel: 'Delete quote',
+      message: `Permanently delete quote ${quote.quoteNumber}${linkedInvoice}? This cannot be undone.`,
+    }))) return;
     try { await apiRequest(`/quotes/${quote._id}`, { method: 'DELETE' }); setQuotes((current) => current.filter((item) => item._id !== quote._id)); setNotice(`${quote.quoteNumber} was deleted.`); }
     catch (deleteError) { setError(deleteError.message || 'Could not delete this quote.'); }
   };
@@ -290,7 +299,10 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
         return;
       }
       const linkedInvoices = selected.some(isBillingRecord) ? ' and any linked invoices' : '';
-      if (!window.confirm(`Permanently delete ${selectedIds.length} selected quote(s)${linkedInvoices}?`)) return;
+      if (!(await confirmAction({
+        tone: 'delete', title: 'Delete selected quotes?', actionLabel: 'Delete quotes',
+        message: `Permanently delete ${selectedIds.length} selected quote${selectedIds.length === 1 ? '' : 's'}${linkedInvoices}? This cannot be undone.`,
+      }))) return;
     }
     setError(''); setNotice('');
     const actionResults = await Promise.allSettled(selectedIds.map((id) => bulkAction === 'delete'
@@ -322,8 +334,10 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
 
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>{isAdmin ? 'Send a quote, then issue an invoice here or wait for client acceptance.' : 'Create and track client quotations and invoices.'}</p></div><div className="crm-package-heading-actions crm-quotes-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate} disabled={loading}><Plus size={16} /> Create quote</button></div></div>
-    {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
-    {error && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => setError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
+    {confirmation}
+    <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
+      tone={error ? (notice ? 'warning' : 'error') : 'success'}
+      onDismiss={() => { setNotice(''); setError(''); }} />
     <section className="crm-panel crm-full-panel crm-quotes-panel">
       <div className="crm-quote-status-filters">{filterStatuses.map((status) => <button key={status} type="button" className={statusFilter === status ? 'active' : ''} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status} <span>{countFor(status)}</span></button>)}</div>
       <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Quote, invoice or client" aria-label="Search quotes, invoices or clients" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{filterClients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
@@ -399,8 +413,11 @@ export default function QuoteManagement({ role = 'admin', onClientCreated }) {
           <button className="crm-icon-button" type="button" disabled={saving} onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button>
         </div>
       </div>
-      {error && <p className="crm-package-error" role="alert">{error}</p>}
-      {createdClient && createdClient.id === form.clientId && <p className="crm-employee-notice" role="status">{createdClient.name} · {createdClient.clientId} added. {clientInvitationNotice(createdClient.invitationStatus)}</p>}
+      {createdClient && createdClient.id === form.clientId && (
+        <PortalAlert title="Client added" tone={['Failed', 'Needs review'].includes(createdClient.invitationStatus) ? 'warning' : 'success'}
+          message={`${createdClient.name} · ${createdClient.clientId}. ${clientInvitationNotice(createdClient.invitationStatus)}`}
+          onDismiss={() => setCreatedClient(null)} />
+      )}
       <form className="crm-contact-form crm-quote-form" onSubmit={saveQuote}>
         <label>Client<select name="clientId" required disabled={Boolean(editingQuote?.invoiceNumber)} value={form.clientId} onChange={setField}><option value="">Choose client</option>{clients.map((client) => <option value={client.id} key={client.id}>{client.name}{client.clientId ? ` · ${client.clientId}` : ''} — {client.email}</option>)}</select></label>
         <label>Quote title<input name="title" required minLength="2" maxLength="180" value={form.title} onChange={setField} placeholder="e.g. Website development proposal" /></label>

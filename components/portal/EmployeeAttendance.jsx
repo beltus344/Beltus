@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert, { PortalLoadError } from './PortalAlert';
+
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Camera, Clock3, ImageOff, LogIn, LogOut, MapPin, Maximize2, X } from 'lucide-react';
@@ -47,7 +49,7 @@ export function AttendancePhoto({ record, scope = 'me', name, large = false }) {
           <X size={18} aria-hidden="true" />
         </button>
       </div>
-      {open && (photoFailed ? <p role="alert">Photo unavailable. Refresh attendance and try again.</p>
+      {open && (photoFailed ? <PortalAlert title="Photo unavailable" message="Refresh attendance and try again." onDismiss={() => dialog.current.close()} />
         : <Image unoptimized crossOrigin="use-credentials" src={src} width={720} height={720}
           alt={label} onError={() => setPhotoFailed(true)} />)}
     </dialog>
@@ -212,6 +214,7 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
 
   return {
     video, state, error, busy, begin, capturePhoto, submit,
+    dismissError: () => setError(''),
     async retryLocation() {
       setBusy(true);
       setError('');
@@ -336,9 +339,12 @@ export default function EmployeeAttendance() {
   const elapsed = record?.open ? Math.max(0, Math.floor((now - new Date(record.checkInAt)) / 60000)) : null;
   return <div className="attendance-workspace">
     <div className="crm-page-heading"><div><h1>My Attendance</h1><p>{formatTime(now, zone)} · {zone}</p></div></div>
-    {error && <p role="alert" className="crm-blog-error">{error}</p>}
-    {message && <p role="status" className="crm-employee-notice">{message}</p>}
-    {confirmed && <p role="status" className="crm-employee-notice">{record.open ? 'Login recorded.' : 'Logout recorded.'}</p>}
+    {data ? <PortalAlert message={error} title="Attendance error" onDismiss={() => setError('')} />
+      : error && <PortalLoadError title="Attendance unavailable" message={error}
+          onRetry={() => { setError(''); setVersion((current) => current + 1); }} />}
+    <PortalAlert message={message} tone="success" title="Request submitted" onDismiss={() => setMessage('')} />
+    {confirmed && <PortalAlert tone="success" title="Attendance updated"
+      message={record.open ? 'Login recorded.' : 'Logout recorded.'} onDismiss={() => setLastSaved(null)} />}
     {!data && !error && <p role="status">Loading attendance…</p>}
     {data && <>
       <section className="crm-panel attendance-panel">
@@ -404,7 +410,7 @@ export default function EmployeeAttendance() {
             <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.retryLocation}>{capture.state.stage === 'gps' ? 'Retry GPS' : 'Refresh GPS'}</button>
           </div>
         </div>}
-        {capture.error && <p role="alert" className="crm-blog-error">{capture.error}</p>}
+        <PortalAlert message={capture.error} title="Attendance capture" onDismiss={capture.dismissError} />
         {capture.state && <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.cancel}>Cancel capture</button>}
       </section>
       <section className="crm-panel attendance-panel">

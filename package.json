@@ -34,6 +34,7 @@
     "lucide-react": "^0.469.0",
     "marked": "^18.4.1",
     "next": "^16.4.6",
+    "pdfjs-dist": "6.5.438",
     "pizzip": "^3.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

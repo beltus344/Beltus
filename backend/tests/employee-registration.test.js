@@ -219,13 +219,24 @@ test('employee registration generates unique joining-date IDs for the profile an
     const savedPdf = Buffer.from(await ownPdf.arrayBuffer());
     assert.match(savedPdf.toString('ascii', 0, 5), /^%PDF-/);
     assert.deepEqual(Buffer.from(await (await request(adminPdfPath, 'GET')).arrayBuffer()), savedPdf);
-    assert.equal((await (await employeeApi(employee.id, '/employees/me/offer-letter')).json()).data.available, true);
+    const availability = await employeeApi(employee.id, '/employees/me/offer-letter');
+    assert.equal(availability.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual((await availability.json()).data, { available: true, issueDate: offerLetter.issueDate });
     const employeeRole = await Role.findOne({ name: 'Employee' });
     const otherEmployee = await User.create({
       employeeId: 'EMP-OTHER', email: 'another@example.invalid', passwordHash: 'test',
       firstName: 'Another', lastName: 'Employee', roles: [employeeRole._id],
     });
     assert.equal((await employeeApi(otherEmployee._id, ownPdfPath)).status, 404);
+    assert.deepEqual((await (await employeeApi(otherEmployee.id, '/employees/me/offer-letter')).json()).data,
+      { available: false, issueDate: null });
+    await EmployeeDetails.create({
+      userId: otherEmployee.id, employeeId: otherEmployee.employeeId, name: 'Another Employee',
+      email: otherEmployee.email, offerLetter: { issueDate: offerLetter.issueDate }, offerLetterPdf: Buffer.alloc(0),
+    });
+    assert.deepEqual((await (await employeeApi(otherEmployee.id, '/employees/me/offer-letter')).json()).data,
+      { available: false, issueDate: null });
+    assert.equal((await employeeApi(otherEmployee.id, ownPdfPath)).status, 404);
     assert.equal((await employeeApi(otherEmployee._id, adminPdfPath)).status, 403);
     const slipPath = '/employees/me/previous-salary-slip';
     const adminSlipPath = `/employees/${employee.id}/previous-salary-slip`;

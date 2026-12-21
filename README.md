@@ -230,12 +230,12 @@ Set `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, and optionally `BREVO_SENDER_NAME` in
 
 ### CRM workspace (beginner map)
 
-The `/portal` page is the CRM workspace. Contacts, opportunities, tasks, and profile preferences are stored in the browser under `beltuz-crm-data-v1`. Admin-created employee and client accounts are saved in MongoDB through the backend API. `lib/portalAuth.js` uses backend authentication; HTTP-only cookies keep session tokens out of browser local storage.
+The `/portal` page is the CRM workspace. The admin directory, tasks and profile preferences are stored in the browser under `beltus-crm-data-v1`. Admin-created employee and client accounts are saved in MongoDB through the backend API. `lib/portalAuth.js` uses backend authentication with HTTP-only cookies to keep session tokens out of browser local storage.
 
 Current features:
 
 - Overview cards for contacts, open opportunities, pipeline value, and outstanding tasks.
-- Contact directory with search and a form to add contacts.
+- Admins can search, add and permanently delete contacts in **Contacts → All contacts**. Confirming deletion removes the selected entry from the browser workspace. Client accounts, quotes and other contacts with the same email are unaffected.
 - Employee and client account sections create MongoDB-backed accounts with generated IDs and bcrypt-protected passwords. Employee profiles and qualification file metadata are stored in MongoDB; qualification documents are uploaded as private Cloudinary assets. Workspace profile photos are uploaded to Cloudinary and their asset metadata is saved on the signed-in user record in MongoDB.
 - Sales pipeline with New, Qualified, Proposal, Won, and Lost stages; move a deal using its stage menu.
 - Follow-up task list with completion controls and a simple add-task action.

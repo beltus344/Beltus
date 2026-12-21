@@ -1,5 +1,7 @@
 'use client';
 
+import PortalAlert from './PortalAlert';
+
 import { Fragment, useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api/client';
 import styles from './EmployeePayments.module.css';
@@ -71,9 +73,9 @@ function useAction() {
 
 function Notice({ resource, action }) {
   const error = resource?.error || (action?.message?.error && action.message.text);
-  if (error) return <p className={styles.error} role="alert">{error}</p>;
+  if (error) return <PortalAlert title="Salary and payslips" message={error} onDismiss={() => action?.setMessage(null)} />;
   if (resource?.loading) return <p role="status">Loading…</p>;
-  if (action?.message?.text) return <p className={styles.success} role="status">{action.message.text}</p>;
+  if (action?.message?.text) return <PortalAlert title="Email verification" message={action.message.text} tone="success" onDismiss={() => action.setMessage(null)} />;
   return null;
 }
 
@@ -260,8 +262,8 @@ export function PayrollWorkspace({ access }) {
   return <div className={styles.workspace}>
     <div className="crm-page-heading"><div><h1>Employee Payments</h1><p>Generate and send an individual salary slip.</p></div></div>
     {!access && <p role="status">Checking access…</p>}
-    {access?.unavailable && <p className={styles.error} role="alert">Payroll access could not be checked. Reload the page to try again.</p>}
-    {access && !access.unavailable && !access.superAdmin && <p className={styles.error} role="alert">Only Super Admin can issue salary slips.</p>}
+    {access?.unavailable && <PortalAlert title="Payroll unavailable" message="Payroll access could not be checked. Reload the page to try again." onRetry={() => window.location.reload()} />}
+    {access && !access.unavailable && !access.superAdmin && <PortalAlert tone="warning" title="Payroll access restricted" message="Only a Super Admin can issue salary slips." />}
     {access?.superAdmin && <>
       <section className={`crm-panel ${styles.panel}`}>
         <h2>Salary payment form</h2>
