@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 import { authenticate } from '../middleware/authenticate.js';
 import { Counter } from '../models/counter.model.js';
 import { Quote } from '../models/quote.model.js';
@@ -20,7 +21,7 @@ const billedStatuses = ['Accepted', 'Invoiced'];
 const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const itemSchema = z.object({
   title: z.string().trim().min(1).max(160),
-  description: z.string().trim().max(1000).default(''),
+  description: z.string().trim().max(MAX_ITEM_DESCRIPTION, `Use at most ${MAX_ITEM_DESCRIPTION} characters.`).default(''),
   packageId: idSchema.nullable().optional().default(null),
   packageName: z.string().trim().max(120).optional().default(''),
   packageNote: z.string().trim().max(500).optional().default(''),

@@ -1,9 +1,9 @@
 'use client';
 
-import PortalAlert from './PortalAlert';
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock3, ExternalLink, Eye, Plus, RefreshCw, RotateCcw, Search, Send, UserRound, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Activity, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, Clock3, ExternalLink, Eye, Plus, RefreshCw, RotateCcw, Search, Send, Trash2, UserRound, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
 import { openStages } from '@/lib/admin-overview.mjs';
 
@@ -27,7 +27,10 @@ const employeeMatchesService = (employee, serviceType) => {
 };
 
 export default function ProjectManagement({ session, projects = [], initialView, onProjectsChange = () => {} }) {
-  const isAdmin = session?.role === 'admin';
+  const isAdmin = session?.role === 'admin' && !session.quoteClientAdmin;
+  const [confirmAction, confirmation] = usePortalConfirm();
+  const [deletingId, setDeletingId] = useState('');
+  const listVersion = useRef(0);
   const canSubmit = isAdmin || isSales(session);
   const [employees, setEmployees] = useState([]);
   const [registeredClients, setRegisteredClients] = useState([]);
@@ -81,18 +84,25 @@ export default function ProjectManagement({ session, projects = [], initialView,
       .catch(() => setRegisteredClients([]));
   }, [canSubmit]);
 
+  const loadProjects = useCallback(async () => {
+    const version = ++listVersion.current;
+    const { projects: latest } = await apiRequest('/projects', { cache: 'no-store' });
+    if (version === listVersion.current) onProjectsChange(latest || []);
+  }, [onProjectsChange]);
+
   useEffect(() => {
     if (!['admin', 'employee'].includes(session?.role)) return undefined;
-    const timer = window.setInterval(() => {
-      apiRequest('/projects', { cache: 'no-store' }).then(({ projects: latest }) => onProjectsChange(latest || [])).catch(() => {});
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [onProjectsChange, session?.role]);
+    const timer = window.setInterval(() => loadProjects().catch(() => {}), 15000);
+    return () => {
+      window.clearInterval(timer);
+      listVersion.current += 1;
+    };
+  }, [loadProjects, session?.role]);
 
   useEffect(() => {
     if (!selected) return;
     const latest = projects.find((project) => project._id === selected._id);
-    if (latest && latest !== selected) setSelected(latest);
+    if (latest !== selected) setSelected(latest || null);
   }, [projects, selected]);
 
   const visibleProjects = useMemo(() => projects.filter((project) => {
@@ -102,11 +112,32 @@ export default function ProjectManagement({ session, projects = [], initialView,
 
   const refresh = async () => {
     setRefreshing(true);
+    try { await loadProjects(); }
+    finally { setRefreshing(false); }
+  };
+
+  const deleteProject = async (project) => {
+    if (!isAdmin || deletingId || busyId) return;
+    const confirmed = await confirmAction({
+      tone: 'delete', title: 'Delete project?', actionLabel: 'Delete project',
+      message: `Permanently delete “${project.title}” for ${project.clientCompany || project.clientName}? This removes the assignment, submission and activity history. This cannot be undone.`,
+    });
+    if (!confirmed) return;
+    setDeletingId(project._id);
+    setNotice('');
     try {
-      const { projects: latest } = await apiRequest('/projects', { cache: 'no-store' });
-      onProjectsChange(latest || []);
-      if (selected) setSelected((latest || []).find((project) => project._id === selected._id) || selected);
-    } finally { setRefreshing(false); }
+      await apiRequest(`/projects/${project._id}`, { method: 'DELETE' });
+      setNotice(`Deleted “${project.title}”.`);
+    } catch (error) {
+      setErrorMessage(error.message || 'Could not delete this project.');
+      if (error.code !== 'PROJECT_NOT_FOUND') return;
+    } finally {
+      setDeletingId('');
+    }
+
+    // Ignore any list response started before the project was removed.
+    listVersion.current += 1;
+    onProjectsChange((current) => current.filter((item) => item._id !== project._id));
   };
 
   const createProject = async (event) => {
@@ -188,6 +219,7 @@ export default function ProjectManagement({ session, projects = [], initialView,
 
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT WORK · OWNERSHIP · DELIVERY</div><h1>{isAdmin ? 'Sales pipeline' : 'Projects'}</h1><p>{isAdmin ? 'Review incoming work, assign the right team, and monitor every handoff.' : canSubmit ? 'Submit client opportunities for admin review and track their progress.' : 'Review your assigned projects, record progress, and submit completed work.'}</p></div><div className="crm-project-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => refresh().catch((error) => setErrorMessage(error.message || 'Could not refresh projects.'))} disabled={refreshing}><RefreshCw size={15} className={refreshing ? 'crm-project-refreshing' : ''} />Refresh</button>{canSubmit && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={17} />{isAdmin ? 'Create project' : 'Submit client project'}</button>}</div></div>
+    {confirmation}
     <PortalAlert title="Project update" message={notice} tone="success" onDismiss={() => setNotice('')} />
     <PortalAlert title="Project update failed" message={errorMessage} onDismiss={() => setErrorMessage('')} />
     <section className="crm-panel crm-full-panel crm-project-panel">
@@ -208,12 +240,20 @@ export default function ProjectManagement({ session, projects = [], initialView,
           <div className="crm-project-meta"><span><BriefcaseLabel />{project.serviceType}</span><span className={isOverdue ? 'is-overdue' : ''}><CalendarDays size={14} />Due {dateOnly(project.dueDate)}{isOverdue ? ' · Overdue' : ''}</span><span><Clock3 size={14} />Updated {dateTime(project.updatedAt)}</span></div>
           <div className="crm-project-ownership"><span><UserRound size={14} />Raised by <strong>{project.createdBy?.name || '—'}</strong>{project.createdBy?.employeeId ? ` · ${project.createdBy.employeeId}` : ''}{project.createdBy?.email ? ` · ${project.createdBy.email}` : ''}</span><span><UserRound size={14} />Assigned to <strong>{project.assignedTo?.name || 'Unassigned'}</strong>{project.assignedTo?.employeeId ? ` · ${project.assignedTo.employeeId}` : ''}{project.assignedTo?.email ? ` · ${project.assignedTo.email}` : ''}{project.assignedTo?.role ? ` · ${project.assignedTo.role}` : ''}{project.assignedTo?.department ? ` · ${project.assignedTo.department}` : ''}{project.assignedTo?.phone ? ` · ${project.assignedTo.phone}` : ''}{project.assignedAt ? ` · Assigned ${dateTime(project.assignedAt)}` : ''}</span></div>
           {project.submission?.submittedAt && <div className="crm-project-submission"><strong>Latest employee submission</strong><span>{project.submission.submittedBy?.name} · {dateTime(project.submission.submittedAt)}</span><p>{project.submission.notes}</p>{project.submission.deliverableUrl && <a href={project.submission.deliverableUrl} target="_blank" rel="noreferrer">Open deliverable <ExternalLink size={13} /></a>}</div>}
-          <div className="crm-project-actions"><button className="crm-secondary-button" type="button" onClick={() => setSelected(project)}><Eye size={15} /> Activity & details</button>
+          <div className="crm-project-actions" inert={deletingId === project._id}><button className="crm-secondary-button" type="button" onClick={() => setSelected(project)}><Eye size={15} /> Activity & details</button>
             {isAdmin && <div className="crm-project-assignment"><label className="crm-project-assign">Delivery team<select value={assignmentTeam} disabled={busyId === project._id || ['Submitted', 'Completed', 'Declined'].includes(project.status)} onChange={(event) => setAssignmentServiceTypes((current) => ({ ...current, [project._id]: event.target.value }))}><option>Web Development</option><option>Digital Marketing</option></select></label><label className="crm-project-assign">{project.assignedTo ? 'Assign / reassign employee' : 'Choose employee'}<select value="" disabled={!activeEmployees.some((employee) => employeeMatchesService(employee, assignmentTeam)) || busyId === project._id || ['Submitted', 'Completed', 'Declined'].includes(project.status)} onChange={(event) => assignProject(project, event.target.value, assignmentTeam)}><option value="">{activeEmployees.some((employee) => employeeMatchesService(employee, assignmentTeam)) ? `Choose ${assignmentTeam} employee` : `No active ${assignmentTeam} employees`}</option>{activeEmployees.filter((employee) => employeeMatchesService(employee, assignmentTeam)).map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.email}{employee.designation ? ` · ${employee.designation}` : ''}</option>)}</select></label></div>}
             {!isAdmin && assignedToMe && ['Assigned', 'Revision Requested'].includes(project.status) && <button className="crm-secondary-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'In Progress')}><ArrowUpRight size={15} /> Start work</button>}
             {!isAdmin && assignedToMe && project.status === 'In Progress' && <><button className="crm-secondary-button" type="button" onClick={() => setProgressProject(project)}><Activity size={15} /> Log progress</button><button className="crm-primary-button" type="button" onClick={() => setSubmitProject(project)}><Send size={15} /> Submit work</button></>}
             {isAdmin && project.status === 'Submitted' && <><button className="crm-secondary-button" type="button" onClick={() => setRevisionProject(project)}><RotateCcw size={15} /> Request revision</button><button className="crm-primary-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'Completed', 'Admin reviewed and accepted the submitted work.') }><Check size={15} /> Mark complete</button></>}
             {isAdmin && project.status === 'Pending Review' && <button className="crm-danger-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'Declined', 'Admin declined this submitted project.')}>Decline submission</button>}
+            {isAdmin && (
+              <button className="crm-danger-button crm-project-delete" type="button"
+                aria-label={`Delete project ${project.title}`} disabled={Boolean(deletingId || busyId)}
+                onClick={() => deleteProject(project)}>
+                <Trash2 size={15} aria-hidden="true" />
+                {deletingId === project._id ? 'Deleting…' : 'Delete project'}
+              </button>
+            )}
           </div>
         </article>;
       }) : <div className="crm-project-empty"><Activity size={22} /><strong>{projects.length ? 'No projects match these filters.' : isAdmin ? 'No projects yet.' : isSales(session) ? 'No projects submitted yet.' : 'No projects assigned to you yet.'}</strong><p>{canSubmit && !projects.length ? 'Create or submit a project to start tracking client work.' : 'New assignments and updates will appear here.'}</p></div>}</div>

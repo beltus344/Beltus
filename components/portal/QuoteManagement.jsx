@@ -5,6 +5,7 @@ import PortalAlert, { usePortalConfirm } from './PortalAlert';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, CalendarDays, Check, Eye, Mail, Pencil, Plus, Printer, ReceiptText, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { FEATURE_SEPARATOR, MAX_ITEM_DESCRIPTION } from '@/backend/src/config/quote-limits.mjs';
 import { hasInvoice, openQuotePdf } from '@/lib/api/quote-pdf';
 import ClientForm, { clientFormPayload, clientInvitationNotice } from '@/components/portal/ClientForm';
 
@@ -25,6 +26,17 @@ const defaultForm = () => {
   valid.setDate(valid.getDate() + 10);
   return { title: '', description: '', clientId: '', status: 'Draft', items: [emptyItem()], taxRate: '18', pricesIncludeTax: false, discountType: 'none', discountValue: '0', createdDate: dateInput(today), validUntil: dateInput(valid), terms: '' };
 };
+
+function quoteSaveError(error) {
+  if (!error.fields?.length) return error.message || 'Could not save this quote.';
+  return error.fields.map(({ field, message }) => {
+    const item = /^items\.(\d+)\.(.+)$/.exec(field);
+    const name = item ? item[2] : field;
+    const label = { clientId: 'Client', title: item ? 'Item title' : 'Quote title', items: 'Line items' }[name]
+      || name.replace(/([A-Z])/g, ' $1').replace(/^./, (letter) => letter.toUpperCase());
+    return `${item ? `Item ${Number(item[1]) + 1} · ` : ''}${label} — ${message}`;
+  }).join('\n');
+}
 
 function totalsFor(form) {
   const items = form.items.map((item) => {
@@ -177,7 +189,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       return;
     }
     const rate = Number(String(plan.price).replace(/[^\d.]/g, '')) || 0;
-    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join(', '), rate: String(rate) } : item) }));
+    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join(FEATURE_SEPARATOR), rate: String(rate) } : item) }));
   };
 
   const openCreate = () => { creationKey.current = null; setCreatedClient(null); setError(''); setEditingQuote(null); setForm(defaultForm()); setShowForm(true); };
@@ -222,7 +234,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
         setStatusFilter('All'); setClientFilter(''); setDateFilter('all'); setQuery('');
       }
       showDelivery(result, sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
-    } catch (saveError) { setError(saveError.message || 'Could not save this quote.'); }
+    } catch (saveError) { setError(quoteSaveError(saveError)); }
     finally { setSaving(false); }
   };
 
@@ -427,8 +439,11 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
         <div className="crm-quote-items-heading crm-form-wide"><div><h3>Line items</h3><p>Add services, quantities, rates, and item adjustments.</p></div><button className="crm-secondary-button" type="button" onClick={addItem}><Plus size={14} /> Add item</button></div>
         {form.items.map((item, index) => <div className="crm-quote-item crm-form-wide" key={index}><div className="crm-quote-item-title"><strong>Item {index + 1}</strong><button type="button" onClick={() => removeItem(index)} disabled={form.items.length === 1} aria-label={`Remove item ${index + 1}`}><X size={15} /></button></div>
           {packages.length > 0 && <label className="crm-form-wide">{isEmployee ? 'Choose an Admin package' : 'Start from a package'}<select value={item.packageId || ''} onChange={(event) => choosePackage(index, event.target.value)}><option value="">Choose a package (optional)</option>{packages.map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.price}</option>)}</select></label>}
-          <div className="crm-quote-item-grid"><label>Item title<input required value={item.title} onChange={(event) => updateItem(index, 'title', event.target.value)} placeholder="Service or deliverable" /></label><label>Qty<input type="number" min="0.01" step="0.01" required value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></label><label>Adjust (%)<input type="number" min="-100" max="1000" step="0.01" value={item.adjustmentPercent} onChange={(event) => updateItem(index, 'adjustmentPercent', event.target.value)} /></label><label>Rate (₹)<input type="number" min="0" step="0.01" required value={item.rate} onChange={(event) => updateItem(index, 'rate', event.target.value)} /></label><strong className="crm-quote-line-total">{money(totalsFor(form).items[index]?.amount || 0)}</strong></div>
-          <label className="crm-form-wide">Description <span>(optional)</span><textarea rows="2" maxLength="1000" value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" /></label>
+          <div className="crm-quote-item-grid"><label>Item title<input required maxLength={160} value={item.title} onChange={(event) => updateItem(index, 'title', event.target.value)} placeholder="Service or deliverable" /></label><label>Qty<input type="number" min="0.01" max="1000000" step="0.01" required value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></label><label>Adjust (%)<input type="number" min="-100" max="1000" step="0.01" value={item.adjustmentPercent} onChange={(event) => updateItem(index, 'adjustmentPercent', event.target.value)} /></label><label>Rate (₹)<input type="number" min="0" max="1000000000" step="0.01" required value={item.rate} onChange={(event) => updateItem(index, 'rate', event.target.value)} /></label><strong className="crm-quote-line-total">{money(totalsFor(form).items[index]?.amount || 0)}</strong></div>
+          <label className="crm-form-wide">Description <span>(optional)</span>
+            <textarea rows="2" maxLength={MAX_ITEM_DESCRIPTION} value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" />
+            <small>{(item.description || '').length.toLocaleString('en-IN')} / {MAX_ITEM_DESCRIPTION.toLocaleString('en-IN')} characters</small>
+          </label>
         </div>)}
         <div className="crm-quote-tax-grid crm-form-wide"><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={setField} readOnly={isEmployee} /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust this for this quote."}</small></label><label>Discount<select name="discountType" value={form.discountType} onChange={setField}><option value="none">No discount</option><option value="percent">Percentage (%)</option><option value="fixed">Fixed amount (₹)</option></select></label><label>Discount value<input name="discountValue" type="number" min="0" step="0.01" value={form.discountValue} onChange={setField} disabled={form.discountType === 'none'} /></label><label className="crm-quote-check"><input name="pricesIncludeTax" type="checkbox" checked={form.pricesIncludeTax} onChange={setField} /> Prices include tax</label></div>
         <div className="crm-quote-totals crm-form-wide"><div><span>Subtotal</span><strong>{money(totals.subtotal)}</strong></div><div><span>Discount</span><strong>− {money(totals.discount)}</strong></div><div><span>Tax</span><strong>{money(totals.tax)}</strong></div><div className="grand-total"><span>Total due</span><strong>{money(totals.total)}</strong></div></div>

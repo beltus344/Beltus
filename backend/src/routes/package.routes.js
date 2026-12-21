@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { MAX_FEATURE_LENGTH, MAX_PACKAGE_FEATURES } from '../config/quote-limits.mjs';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { Package } from '../models/package.model.js';
 import { Role } from '../models/role.model.js';
@@ -30,7 +31,7 @@ const packageSchema = z.object({
   note: z.string().trim().max(500).default(''),
   reporting: z.string().trim().max(200).default(''),
   badge: z.string().trim().max(60).default(''),
-  features: z.array(z.string().trim().min(1).max(160)).min(1).max(40),
+  features: z.array(z.string().trim().min(1).max(MAX_FEATURE_LENGTH)).min(1).max(MAX_PACKAGE_FEATURES),
   benefits: z.array(z.string().trim().min(1).max(160)).max(20).default([]),
 });
 const adminOnly = [authenticate, requirePermission('system.manage')];

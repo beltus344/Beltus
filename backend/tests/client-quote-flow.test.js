@@ -357,6 +357,37 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.deepEqual(await processEmail(draftJob), { delivered: false });
     assert.deepEqual(await processEmail({ data: { ...draftJob.data, attempt: 2, idempotencyKey: 'draft-2' } }), { delivered: true });
 
+    await t.test('long package descriptions survive quote submission, client delivery and invoicing', async () => {
+      const { client, quoteInput } = primary[0];
+      const features = Array.from({ length: 39 }, (_, i) => `Feature ${i + 1}`.padEnd(i === 38 ? 31 : 27, '.'));
+      const description = features.join(', ');
+      assert.equal(description.length, 1133);
+      const input = {
+        ...quoteInput, creationKey: randomUUID(),
+        items: [{ ...quoteInput.items[0], title: 'Dynamic Website', description }],
+      };
+      const { quote } = await expect('/quotes', 'POST', admin, input, 201);
+      assert.equal(quote.items[0].description, description);
+      const portal = await expect('/quotes/portal', 'GET', client);
+      assert.equal(portal.quotes.find((item) => item._id === quote._id).items[0].description, description);
+      const job = { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'long-description' };
+      assert.deepEqual(await processEmail({ data: job }), { delivered: true });
+      assert.equal(messages.at(-1).to, client.email);
+      assertClientTemplate(messages.at(-1).attachments[0].content);
+      const { invoice } = await expect(`/quotes/${quote._id}/invoice`, 'POST', admin);
+      assert.equal(invoice.items[0].description, description);
+
+      const longest = Array.from({ length: 40 }, (_, i) => `Feature ${i + 1}`.padEnd(160, '.')).join(', ');
+      const draftInput = { ...input, sendToClient: false, creationKey: randomUUID(), items: [{ ...input.items[0], description: longest }] };
+      const { quote: draft } = await expect('/quotes', 'POST', admin, draftInput, 201);
+      assert.equal(draft.items[0].description, longest);
+      const oversized = await request('/quotes', 'POST', admin, {
+        ...draftInput, creationKey: randomUUID(), items: [{ ...input.items[0], description: longest + '!' }],
+      });
+      assert.equal(oversized.status, 422);
+      assert.equal((await oversized.json()).error.fields[0].field, 'items.0.description');
+    });
+
     await t.test('failed admin invoice email leaves a downloadable invoice and can be retried once', async () => {
       const { client, quoteInput } = primary[0];
       const before = invoices.length;

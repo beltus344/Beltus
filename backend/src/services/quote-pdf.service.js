@@ -94,13 +94,17 @@ export function generateQuotePdf(quote) {
           .filter(Boolean).join('\n');
         const textHeight = doc.font('Helvetica').fontSize(8).heightOfString(itemText, { width: 270, lineGap: 2 });
         const rowHeight = Math.max(33, textHeight + 17);
-        if (y + rowHeight > doc.page.height - 100) { newPage(); drawTableHeader(); }
-        doc.strokeColor('#ebe7e2').lineWidth(.6).moveTo(left, y + rowHeight).lineTo(tableRight, y + rowHeight).stroke();
-        doc.fillColor('#34312e').font('Helvetica').fontSize(8).text(itemText, columns.item + 9, y + 8, { width: 270, lineGap: 2 });
+        const bottom = doc.page.maxY();
+        const fitsFreshPage = rowHeight <= bottom - top - 25;
+        if (y + (fitsFreshPage ? rowHeight : 60) > bottom) { newPage(); drawTableHeader(); }
+        // Write prices once, before PDFKit flows long descriptions onto continuation pages.
+        const startPage = doc.page;
         doc.fillColor('#5e5953').fontSize(8).text(String(item.quantity), columns.qty, y + 10, { width: 45, align: 'right' });
         doc.text(money(item.rate), columns.rate, y + 10, { width: 69, align: 'right' });
         doc.fillColor('#34312e').font('Helvetica-Bold').text(money(item.amount), columns.amount, y + 10, { width: 53, align: 'right' });
-        y += rowHeight;
+        doc.fillColor('#34312e').font('Helvetica').fontSize(8).text(itemText, columns.item + 9, y + 8, { width: 270, lineGap: 2 });
+        y = doc.page === startPage ? y + rowHeight : doc.y + 9;
+        if (y <= bottom) doc.strokeColor('#ebe7e2').lineWidth(.6).moveTo(left, y).lineTo(tableRight, y).stroke();
       }
 
       if (y + 100 > doc.page.height - 100) newPage();

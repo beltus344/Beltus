@@ -152,6 +152,15 @@ router.post('/', async (request, response, next) => {
   } catch (error) { next(error); }
 });
 
+router.delete('/:id', async (request, response) => {
+  const actor = await getActor(request);
+  if (!actor.isAdmin) throw new HttpError(403, 'ADMIN_REQUIRED', 'Only an admin can delete a project.');
+  const id = objectId.parse(request.params.id);
+  const { deletedCount } = await Project.deleteOne({ _id: id });
+  if (!deletedCount) throw new HttpError(404, 'PROJECT_NOT_FOUND', 'This project no longer exists.');
+  response.json({ ok: true, data: { id } });
+});
+
 router.patch('/:id/assign', async (request, response, next) => {
   try {
     const actor = await getActor(request);

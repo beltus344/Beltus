@@ -1,8 +1,9 @@
 import mongoose from 'mongoose';
+import { MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 
 const lineItemSchema = new mongoose.Schema({
   title: { type: String, required: true, trim: true, maxlength: 160 },
-  description: { type: String, trim: true, maxlength: 1000, default: '' },
+  description: { type: String, trim: true, maxlength: MAX_ITEM_DESCRIPTION, default: '' },
   packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package', default: null },
   packageName: { type: String, trim: true, maxlength: 120, default: '' },
   packageNote: { type: String, trim: true, maxlength: 500, default: '' },

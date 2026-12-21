@@ -448,6 +448,22 @@
 @media(max-width:700px){.crm-project-toolbar{align-items:stretch;flex-direction:column}.crm-project-toolbar .crm-search{width:100%}.crm-project-panel{padding:14px}.crm-project-card{padding:12px}.crm-project-card-heading{gap:8px}.crm-project-card-heading>strong{font-size:11px}.crm-project-meta,.crm-project-ownership{gap:7px 11px}.crm-project-actions{align-items:stretch}.crm-project-assign{width:100%}.crm-project-assign select{width:100%}.crm-project-modal .crm-contact-form{grid-template-columns:1fr}.crm-project-modal .crm-form-wide,.crm-project-modal .crm-form-actions{grid-column:auto}.crm-project-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-project-detail-grid>div:nth-child(3n){border-right:1px solid #efedea}.crm-project-detail-grid>div:nth-child(2n){border-right:0}.crm-project-detail-grid>div:nth-last-child(-n+3){border-bottom:1px solid #efedea}.crm-project-detail-grid>div:nth-last-child(-n+2){border-bottom:0}}
 .crm-project-assignment{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}
 .crm-project-assignment .crm-project-assign{min-width:190px}
+.crm-project-actions .crm-project-delete {
+  margin-inline-start: auto;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: #ad342c;
+  border-color: #f2d2ce;
+  background: #fff7f6;
+}
+.crm-project-delete:hover:not(:disabled) { background: #ffe8e5; border-color: #e7ada7; }
+.crm-project-delete:focus-visible { outline: 2px solid #ad342c; outline-offset: 2px; }
+.crm-project-delete:disabled { cursor: wait; opacity: .6; }
+@media (max-width: 700px) {
+  .crm-project-actions .crm-project-delete { min-height: 42px; width: 100%; }
+}
 @media(max-width:700px){.crm-project-assignment{width:100%;align-items:stretch;flex-direction:column}.crm-project-assignment .crm-project-assign{width:100%}}
 
 /* Responsive safety net for CRM tablet layouts and short mobile viewports. */

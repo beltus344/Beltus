@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { MAX_PACKAGE_FEATURES } from '../config/quote-limits.mjs';
 
 const packageSchema = new mongoose.Schema({
   category: { type: String, required: true, trim: true, maxlength: 80, index: true },
@@ -15,7 +16,7 @@ const packageSchema = new mongoose.Schema({
   note: { type: String, trim: true, maxlength: 500, default: '' },
   reporting: { type: String, trim: true, maxlength: 200, default: '' },
   badge: { type: String, trim: true, maxlength: 60, default: '' },
-  features: { type: [String], default: [], validate: [(items) => items.length <= 40, 'A package can have up to 40 features.'] },
+  features: { type: [String], default: [], validate: [(items) => items.length <= MAX_PACKAGE_FEATURES, `A package can have up to ${MAX_PACKAGE_FEATURES} features.`] },
   benefits: { type: [String], default: [], validate: [(items) => items.length <= 20, 'A package can have up to 20 benefits.'] },
   isCustom: { type: Boolean, default: false },
 }, { timestamps: true, collection: 'packages' });
