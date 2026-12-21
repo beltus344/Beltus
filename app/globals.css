@@ -1413,6 +1413,21 @@
   grid-auto-columns: max-content;
   gap: 8px;
 }
+.crm-package-export {
+  color: #ab461c;
+  border-color: #efc5ae;
+  background: #fff9f5;
+}
+.crm-package-export:hover:not(:disabled) {
+  background: #ffecdf;
+}
+.crm-package-export:disabled {
+  cursor: not-allowed;
+  opacity: .65;
+}
+.crm-package-export[aria-busy="true"] {
+  cursor: progress;
+}
 .crm-package-heading-actions > :is(button, a) {
   width: 100%;
   min-height: 44px;
@@ -1451,6 +1466,13 @@
   .crm-packages-heading .crm-package-heading-actions {
     grid-auto-columns: minmax(0, 1fr);
     width: 100%;
+  }
+  .crm-packages-heading .crm-package-heading-actions:has(.crm-package-export) {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .crm-package-export + a {
+    grid-column: 1 / -1;
   }
   .crm-package-heading-actions > :is(button, a) {
     gap: 5px;

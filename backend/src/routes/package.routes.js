@@ -4,6 +4,7 @@ import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { Package } from '../models/package.model.js';
 import { Role } from '../models/role.model.js';
 import { PackageCatalogState } from '../models/package-catalog-state.model.js';
+import { generatePackageCatalogPdf } from '../services/package-catalog-pdf.service.js';
 import { HttpError } from '../utils/http-error.js';
 import {
   amcPlans, customSoftwarePackages, ecommercePackages, leadPackages, marketingPackages,
@@ -97,10 +98,21 @@ router.get('/public', async (_request, response) => {
   response.json({ ok: true, data: { packages } });
 });
 
-router.get('/', authenticate, async (_request, response) => {
+async function loadCatalog() {
   await ensureInitialCatalog();
-  const packages = await Package.find({}).sort({ category: 1, createdAt: 1, name: 1 }).lean();
-  response.json({ ok: true, data: { packages: packages.map(packageDefaults) } });
+  const packages = await Package.find({}).sort({ category: 1, createdAt: 1, name: 1, _id: 1 }).lean();
+  return packages.map(packageDefaults);
+}
+
+router.get('/', authenticate, async (_request, response) => {
+  response.json({ ok: true, data: { packages: await loadCatalog() } });
+});
+
+router.get('/export.pdf', ...adminOnly, async (_request, response) => {
+  const packages = await loadCatalog();
+  if (!packages.length) throw new HttpError(404, 'EMPTY_CATALOG', 'There are no packages to export.');
+  const pdf = await generatePackageCatalogPdf(packages);
+  response.set('Cache-Control', 'private, no-store').attachment('Beltus-Packages.pdf').send(pdf);
 });
 
 async function requirePackageCreationAccess(request, _response, next) {

@@ -16,6 +16,7 @@
     "db:migrate:client-details": "node src/scripts/migrate-client-details.js"
   },
   "dependencies": {
+    "@expo-google-fonts/noto-sans-bengali": "0.4.4",
     "@sentry/node": "11.23.0",
     "@sentry/profiling-node": "11.23.0",
     "@socket.io/redis-adapter": "^8.3.0",

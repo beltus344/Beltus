@@ -2,6 +2,31 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
+import { generatePackageCatalogPdf } from '../src/services/package-catalog-pdf.service.js';
+
+test('the package PDF keeps long plans together across pages and links each category', async () => {
+  const plan = {
+    name: 'Complete package', category: 'websites', price: '₹29,999', priceType: 'One-time', taxRate: 0,
+    delivery: '20 days', minimumDuration: '6 months', support: '1 year', completionTime: '2 weeks',
+    suitableFor: 'Business owners', reporting: 'Monthly', note: 'পরিষেবা ও সহায়তা', badge: 'Recommended',
+    features: Array.from({ length: 40 }, (_, i) => `Feature ${i + 1} ${'W'.repeat(140)}`),
+    benefits: Array.from({ length: 20 }, (_, i) => `Benefit ${i + 1}`),
+    termsAndConditions: 'A'.repeat(5000),
+  };
+  const pdf = await generatePackageCatalogPdf([
+    plan,
+    { ...plan, category: 'Photography', name: 'Studio', features: ['Editing'], termsAndConditions: '' },
+  ]);
+  const source = pdf.toString('latin1');
+  assert.ok(source.startsWith('%PDF-'));
+  assert.ok(source.endsWith('%%EOF\n'));
+  assert.ok(source.match(/\/Type \/Page\b/g).length > 3);
+  for (const title of ['Contents', 'Website development', 'Complete package', 'Photography', 'Studio']) {
+    assert.ok(source.includes(`/Title (${title})`));
+  }
+  assert.ok(source.includes('/D (category-1)'));
+  assert.ok(source.includes('/D (contents)'));
+});
 
 const mongoUri = process.env.PACKAGES_TEST_MONGO_URI;
 if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
@@ -44,6 +69,17 @@ test('public catalogue reflects saved package changes and keeps management field
 
     assert.deepEqual(await publicPackages(), []);
     assert.equal((await fetch(base)).status, 401);
+    const exportUrl = `${base}/export.pdf`;
+    assert.equal((await fetch(exportUrl)).status, 401);
+    const employeeRole = await Role.create({ name: 'Employee' });
+    const employee = await User.create({
+      employeeId: 'EMP-PACKAGES', firstName: 'Employee', lastName: 'Tester', email: 'employee@example.invalid',
+      passwordHash: 'fixture', roles: [employeeRole.id],
+    });
+    const employeeToken = jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
+      subject: employee.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
+    });
+    assert.equal((await fetch(exportUrl, { headers: { authorization: `Bearer ${employeeToken}` } })).status, 403);
     const adminList = await fetch(base, { headers });
     assert.equal(adminList.status, 200);
     const { packages } = (await adminList.json()).data;
@@ -80,8 +116,21 @@ test('public catalogue reflects saved package changes and keeps management field
     }
     assert.equal(current.termsAndConditions, undefined);
     assert.equal(current.taxRate, undefined);
+    const exported = await fetch(exportUrl, { headers });
+    assert.equal(exported.status, 200);
+    assert.equal(exported.headers.get('content-type'), 'application/pdf');
+    assert.match(exported.headers.get('content-disposition'), /^attachment; filename=("?)Beltus-Packages\.pdf\1$/);
+    assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+    const pdf = Buffer.from(await exported.arrayBuffer()).toString('latin1');
+    assert.ok(pdf.startsWith('%PDF-'));
+    for (const { name } of await publicPackages()) assert.ok(pdf.includes(`/Title (${name})`), name);
+    assert.equal(pdf.split('/Title (Newly added package)').length - 1, 2);
+    assert.ok(!pdf.includes(`/Title (${existing.name})`));
     assert.equal((await fetch(recordUrl, { method: 'DELETE', headers })).status, 200);
     assert.ok((await publicPackages()).every(({ _id }) => _id !== existing._id));
+    const afterDelete = await fetch(exportUrl, { headers });
+    assert.equal(afterDelete.status, 200);
+    assert.ok(!Buffer.from(await afterDelete.arrayBuffer()).toString('latin1').includes('/Title (Updated package)'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await mongoose.disconnect();

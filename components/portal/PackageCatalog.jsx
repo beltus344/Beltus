@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, BadgeCheck, Building2, Check, CreditCard, Gift, Globe2, Megaphone, Plus, Search, ShoppingBag, Sparkles, Target, Trash2, X, Pencil } from 'lucide-react';
+import { ArrowUpRight, BadgeCheck, Building2, Check, CreditCard, Download, Gift, Globe2, LoaderCircle, Megaphone, Plus, Search, ShoppingBag, Sparkles, Target, Trash2, X, Pencil } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { builtInCategoryOptions, optionKey } from '@/backend/src/config/package-categories.mjs';
 
 const builtInGroups = [
   { id: 'websites', categories: ['websites'], label: 'Websites', title: 'Website development', icon: Globe2, description: 'Responsive business websites with delivery and support clearly scoped.' },
@@ -14,11 +15,6 @@ const builtInGroups = [
   { id: 'software', categories: ['school', 'software'], label: 'Software', title: 'Business software', icon: Building2, description: 'School management software and custom ERP or CRM projects.' },
   { id: 'amc', categories: ['amc'], label: 'AMC & support', title: 'Annual maintenance', icon: BadgeCheck, description: 'Ongoing technical care, security updates and support.' },
 ];
-const builtInCategoryOptions = [
-  ['websites', 'Website development'], ['ecommerce', 'E-Commerce'], ['seo', 'SEO'], ['marketing', 'Digital marketing'],
-  ['leads', 'Lead generation'], ['school', 'School software'], ['software', 'Custom software'], ['amc', 'AMC & support'],
-];
-const optionKey = (value) => value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
 const builtInCategoryKeys = new Set(builtInCategoryOptions.map(([value]) => value));
 const defaultTermsForCategory = (category) => ['websites', 'ecommerce'].includes(category) ? '50% Advance + 50% Before Delivery'
   : ['seo', 'marketing', 'leads'].includes(category) ? 'Monthly Advance Payment'
@@ -66,6 +62,8 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   const [editingPlan, setEditingPlan] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   const loadPackages = useCallback(async () => {
     setLoading(true);
@@ -79,6 +77,26 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   }, []);
 
   useEffect(() => { void loadPackages(); }, [loadPackages]);
+
+  const exportPackages = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError('');
+    try {
+      const pdf = await apiRequest('/packages/export.pdf', { cache: 'no-store', responseType: 'blob' });
+      if (!pdf.size || pdf.type?.split(';')[0] !== 'application/pdf') throw new Error();
+      const url = URL.createObjectURL(pdf);
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Beltus-Packages.pdf';
+      link.click();
+    } catch (error) {
+      setExportError(error.status === 403 ? 'You need package management access to export the catalogue.'
+        : error.status === 404 ? 'There are no packages to export.'
+          : 'Could not download the package catalogue. Please try exporting again.');
+    } finally { setExporting(false); }
+  };
 
   const customCategories = useMemo(() => {
     const labels = new Map();
@@ -189,7 +207,19 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   const packageCount = packages.length;
 
   return <>
-    <div className="crm-page-heading crm-packages-heading"><div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div><div className="crm-package-heading-actions">{(isAdmin || isEmployee) && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}<Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link></div></div>
+    <div className="crm-page-heading crm-packages-heading">
+      <div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div>
+      <div className="crm-package-heading-actions">
+        {(isAdmin || isEmployee) && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}
+        {isAdmin && <button type="button" className="crm-secondary-button crm-package-export" onClick={exportPackages}
+          disabled={loading || !packageCount || exporting} aria-busy={exporting} title="Download all packages, including those hidden by filters">
+          {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}
+          {exporting ? 'Exporting…' : 'Export PDF'}
+        </button>}
+        <Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link>
+      </div>
+    </div>
+    {exportError && <div className="crm-package-error" role="alert">{exportError}<button type="button" onClick={() => setExportError('')} aria-label="Dismiss export error"><X size={14} /></button></div>}
     {notice && <div className="crm-employee-notice" role="status">{notice}<button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice"><X size={14} /></button></div>}
     {error && !showForm && <div className="crm-package-error" role="alert">{error}<button type="button" onClick={() => void loadPackages()}>Retry</button></div>}
     <section className="crm-panel crm-full-panel">
