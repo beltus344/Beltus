@@ -108,23 +108,23 @@ router.get('/', authenticate, async (_request, response) => {
   response.json({ ok: true, data: { packages: await loadCatalog() } });
 });
 
-router.get('/export.pdf', ...adminOnly, async (_request, response) => {
+router.get('/export.pdf', authenticate, requirePackageStaff, async (_request, response) => {
   const packages = await loadCatalog();
   if (!packages.length) throw new HttpError(404, 'EMPTY_CATALOG', 'There are no packages to export.');
   const pdf = await generatePackageCatalogPdf(packages);
   response.set('Cache-Control', 'private, no-store').attachment('Beltus-Packages.pdf').send(pdf);
 });
 
-async function requirePackageCreationAccess(request, _response, next) {
+async function requirePackageStaff(request, _response, next) {
   const role = await Role.exists({
     _id: { $in: request.user.roleIds },
     $or: [{ name: 'Employee' }, { permissions: 'system.manage' }],
   });
-  if (!role) throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to add packages.');
+  if (!role) throw new HttpError(403, 'FORBIDDEN', 'You do not have permission to add or export packages.');
   next();
 }
 
-router.post('/', authenticate, requirePackageCreationAccess, async (request, response, next) => {
+router.post('/', authenticate, requirePackageStaff, async (request, response, next) => {
   try {
     const input = packageSchema.parse(request.body);
     const packageRecord = await Package.create({ ...packageDefaults(input), isCustom: true });

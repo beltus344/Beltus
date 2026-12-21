@@ -92,7 +92,7 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
       link.download = 'Beltus-Packages.pdf';
       link.click();
     } catch (error) {
-      setExportError(error.status === 403 ? 'You need package management access to export the catalogue.'
+      setExportError(error.status === 403 ? 'Your account does not have permission to export the catalogue.'
         : error.status === 404 ? 'There are no packages to export.'
           : 'Could not download the package catalogue. Please try exporting again.');
     } finally { setExporting(false); }
@@ -210,12 +210,14 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
     <div className="crm-page-heading crm-packages-heading">
       <div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div>
       <div className="crm-package-heading-actions">
-        {(isAdmin || isEmployee) && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>}
-        {isAdmin && <button type="button" className="crm-secondary-button crm-package-export" onClick={exportPackages}
-          disabled={loading || !packageCount || exporting} aria-busy={exporting} title="Download all packages, including those hidden by filters">
-          {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}
-          {exporting ? 'Exporting…' : 'Export PDF'}
-        </button>}
+        {(isAdmin || isEmployee) && <>
+          <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>
+          <button type="button" className="crm-secondary-button crm-package-export" onClick={exportPackages}
+            disabled={loading || !packageCount || exporting} aria-busy={exporting} title="Download all packages, including those hidden by filters">
+            {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}
+            {exporting ? 'Exporting…' : 'Export PDF'}
+          </button>
+        </>}
         <Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link>
       </div>
     </div>

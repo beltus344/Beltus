@@ -58,28 +58,26 @@ test('public catalogue reflects saved package changes and keeps management field
       return (await response.json()).data.packages;
     }
 
-    const role = await Role.create({ name: 'Admin', permissions: ['system.manage'] });
-    const admin = await User.create({
-      employeeId: 'TEST-PACKAGES', firstName: 'Package', lastName: 'Tester', email: 'packages@example.invalid', passwordHash: 'fixture', roles: [role.id],
-    });
-    const token = jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
-      subject: admin.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
-    });
-    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    async function accountHeaders(name, permissions = []) {
+      const role = await Role.create({ name, permissions });
+      const user = await User.create({
+        employeeId: `${name}-PACKAGES`, firstName: name, lastName: 'Tester', email: `${name}@example.invalid`,
+        passwordHash: 'fixture', roles: [role.id],
+      });
+      const token = jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
+        subject: user.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
+      });
+      return { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+    }
+    const headers = await accountHeaders('Admin', ['system.manage']);
+    const employeeHeaders = await accountHeaders('Employee');
+    const clientHeaders = await accountHeaders('Client');
 
     assert.deepEqual(await publicPackages(), []);
     assert.equal((await fetch(base)).status, 401);
     const exportUrl = `${base}/export.pdf`;
     assert.equal((await fetch(exportUrl)).status, 401);
-    const employeeRole = await Role.create({ name: 'Employee' });
-    const employee = await User.create({
-      employeeId: 'EMP-PACKAGES', firstName: 'Employee', lastName: 'Tester', email: 'employee@example.invalid',
-      passwordHash: 'fixture', roles: [employeeRole.id],
-    });
-    const employeeToken = jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
-      subject: employee.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
-    });
-    assert.equal((await fetch(exportUrl, { headers: { authorization: `Bearer ${employeeToken}` } })).status, 403);
+    assert.equal((await fetch(exportUrl, { headers: clientHeaders })).status, 403);
     const adminList = await fetch(base, { headers });
     assert.equal(adminList.status, 200);
     const { packages } = (await adminList.json()).data;
@@ -108,6 +106,8 @@ test('public catalogue reflects saved package changes and keeps management field
     };
     const recordUrl = `${base}/${existing._id}`;
     assert.equal((await fetch(recordUrl, { method: 'PATCH' })).status, 401);
+    assert.equal((await fetch(recordUrl, { method: 'PATCH', headers: employeeHeaders, body: JSON.stringify(update) })).status, 403);
+    assert.equal((await fetch(recordUrl, { method: 'DELETE', headers: employeeHeaders })).status, 403);
     assert.equal((await fetch(recordUrl, { method: 'PATCH', headers, body: JSON.stringify(update) })).status, 200);
 
     const current = (await publicPackages()).find(({ _id }) => _id === existing._id);
@@ -116,16 +116,19 @@ test('public catalogue reflects saved package changes and keeps management field
     }
     assert.equal(current.termsAndConditions, undefined);
     assert.equal(current.taxRate, undefined);
-    const exported = await fetch(exportUrl, { headers });
-    assert.equal(exported.status, 200);
-    assert.equal(exported.headers.get('content-type'), 'application/pdf');
-    assert.match(exported.headers.get('content-disposition'), /^attachment; filename=("?)Beltus-Packages\.pdf\1$/);
-    assert.equal(exported.headers.get('cache-control'), 'private, no-store');
-    const pdf = Buffer.from(await exported.arrayBuffer()).toString('latin1');
-    assert.ok(pdf.startsWith('%PDF-'));
-    for (const { name } of await publicPackages()) assert.ok(pdf.includes(`/Title (${name})`), name);
-    assert.equal(pdf.split('/Title (Newly added package)').length - 1, 2);
-    assert.ok(!pdf.includes(`/Title (${existing.name})`));
+    const savedPackages = await publicPackages();
+    for (const staffHeaders of [headers, employeeHeaders]) {
+      const exported = await fetch(exportUrl, { headers: staffHeaders });
+      assert.equal(exported.status, 200);
+      assert.equal(exported.headers.get('content-type'), 'application/pdf');
+      assert.match(exported.headers.get('content-disposition'), /^attachment; filename=("?)Beltus-Packages\.pdf\1$/);
+      assert.equal(exported.headers.get('cache-control'), 'private, no-store');
+      const pdf = Buffer.from(await exported.arrayBuffer()).toString('latin1');
+      assert.ok(pdf.startsWith('%PDF-'));
+      for (const { name } of savedPackages) assert.ok(pdf.includes(`/Title (${name})`), name);
+      assert.equal(pdf.split('/Title (Newly added package)').length - 1, 2);
+      assert.ok(!pdf.includes(`/Title (${existing.name})`));
+    }
     assert.equal((await fetch(recordUrl, { method: 'DELETE', headers })).status, 200);
     assert.ok((await publicPackages()).every(({ _id }) => _id !== existing._id));
     const afterDelete = await fetch(exportUrl, { headers });
