@@ -9,6 +9,7 @@
 !public/payslip.png
 !public/QuotationBill.png
 !public/InvoiceBill.png
+!public/bill_logo.png
 **/.env
 **/.env.*
 **/.npmrc

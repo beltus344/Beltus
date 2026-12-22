@@ -1,15 +1,34 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 
 export const ink = '#1D2530';
 export const muted = '#5E6876';
 export const orange = '#C54512';
 export const line = '#E3E6EA';
 
-export function billingLayout(doc, invoice) {
-  const name = invoice ? 'InvoiceBill.png' : 'QuotationBill.png';
+function billingAsset(name) {
   const fromPublic = fileURLToPath(new URL('../../../public/' + name, import.meta.url));
-  const template = existsSync(fromPublic) ? fromPublic : fileURLToPath(new URL('../templates/' + name, import.meta.url));
+  return existsSync(fromPublic) ? fromPublic : fileURLToPath(new URL('../templates/' + name, import.meta.url));
+}
+
+// Prepare the 6000 px source once at print resolution, including for concurrent invoices.
+let cachedLogo;
+function loadInvoiceLogo() {
+  const path = billingAsset('bill_logo.png');
+  const modified = statSync(path).mtimeMs;
+  if (cachedLogo?.path !== path || cachedLogo.modified !== modified) {
+    const image = sharp(path).resize(512, 512, { fit: 'contain', background: 'white' })
+      .flatten({ background: 'white' }).png().toBuffer();
+    cachedLogo = { path, modified, image };
+    image.catch(() => { if (cachedLogo?.image === image) cachedLogo = null; });
+  }
+  return cachedLogo.image;
+}
+
+export async function billingLayout(doc, invoice) {
+  const template = billingAsset(invoice ? 'InvoiceBill.png' : 'QuotationBill.png');
+  const logo = invoice ? await loadInvoiceLogo() : null;
   for (const [font, weight] of [['regular', '400Regular'], ['medium', '600SemiBold'], ['bold', '800ExtraBold']]) {
     doc.registerFont(font, fileURLToPath(import.meta.resolve(`@expo-google-fonts/noto-sans-bengali/${weight}/NotoSansBengali_${weight}.ttf`)));
   }
@@ -18,7 +37,12 @@ export function billingLayout(doc, invoice) {
     doc.addPage();
     doc.image(template, 0, 0, { width: doc.page.width, height: doc.page.height });
     // Invoice fields are positioned in the source template's 1055 × 1491 coordinate system.
-    if (invoice) doc.scale(doc.page.width / 1055, doc.page.height / 1491);
+    if (invoice) {
+      doc.scale(doc.page.width / 1055, doc.page.height / 1491);
+      // Mask only the old symbol. The template supplies the wordmark and contact details.
+      rect(36, 75, 110, 98, 'white');
+      doc.image(logo, 40, 73, { width: 103 });
+    }
   }
 
   function width(value, size, font = 'regular') {

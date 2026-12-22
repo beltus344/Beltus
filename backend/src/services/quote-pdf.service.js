@@ -4,23 +4,23 @@ import { drawQuotation } from './quotation-layout.js';
 import { drawInvoice } from './invoice-layout.js';
 import { pricedItems } from './billing-values.js';
 
-export function generateQuotePdf(record) {
+export async function generateQuotePdf(record) {
+  const invoice = record.documentType === 'Invoice';
+  const number = invoice ? record.invoiceNumber : record.quoteNumber;
+  const doc = new PDFDocument({
+    size: 'A4', margin: 0, bufferPages: true, autoFirstPage: false,
+    info: {
+      Title: `${number} - ${record.title}`, Author: 'Beltus',
+      ...(invoice && record.issuedAt && { CreationDate: new Date(record.issuedAt) }),
+    },
+  });
+  const layout = await billingLayout(doc, invoice);
   return new Promise((resolve, reject) => {
-    const invoice = record.documentType === 'Invoice';
-    const number = invoice ? record.invoiceNumber : record.quoteNumber;
-    const doc = new PDFDocument({
-      size: 'A4', margin: 0, bufferPages: true, autoFirstPage: false,
-      info: {
-        Title: `${number} - ${record.title}`, Author: 'Beltus',
-        ...(invoice && record.issuedAt && { CreationDate: new Date(record.issuedAt) }),
-      },
-    });
     const chunks = [];
     doc.on('data', (chunk) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
     try {
-      const layout = billingLayout(doc, invoice);
       const render = invoice ? drawInvoice : drawQuotation;
       render(layout, record, pricedItems(record));
       const { count } = doc.bufferedPageRange();

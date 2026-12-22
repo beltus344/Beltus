@@ -7,7 +7,9 @@ import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
 
 const templateFor = (kind) => readFileSync(new URL(`../src/templates/${kind}Bill.png`, import.meta.url));
 function assertClientTemplate(pdf, kind = 'Invoice') {
-  if (kind === 'Invoice') assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 1);
+  const content = pdf.toString('latin1');
+  if (kind === 'Invoice') assert.equal(content.match(/\/Type \/Page\b/g).length, 1);
+  assert.equal(/\/Width 512\s+\/Height 512\b/.test(content), kind === 'Invoice', 'Only invoices use the bill logo');
   const template = templateFor(kind);
   // PDFKit embeds the RGB PNG's compressed image data in the PDF image stream.
   const chunk = template.indexOf('IDAT');
@@ -16,10 +18,11 @@ function assertClientTemplate(pdf, kind = 'Invoice') {
   assert.ok(pdf.includes(template.subarray(chunk + 4, chunk + 4 + size)), 'The client template is missing from the PDF');
 }
 
-test('the backend ships and renders the original client invoice template', async () => {
-  for (const kind of ['Invoice', 'Quotation']) {
-    const original = new URL(`../../public/${kind}Bill.png`, import.meta.url);
-    if (existsSync(original)) assert.ok(templateFor(kind).equals(readFileSync(original)));
+test('the backend ships matching billing templates and renders the invoice with the bill logo', async () => {
+  for (const name of ['InvoiceBill.png', 'QuotationBill.png', 'bill_logo.png']) {
+    const original = new URL(`../../public/${name}`, import.meta.url);
+    const bundled = readFileSync(new URL(`../src/templates/${name}`, import.meta.url));
+    if (existsSync(original)) assert.ok(bundled.equals(readFileSync(original)), name);
   }
   const pdf = await generateQuotePdf({
     documentType: 'Invoice', invoiceNumber: 'INV-1', quoteNumber: 'QUO-1', issuedAt: new Date(),
