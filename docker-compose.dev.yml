@@ -117,6 +117,10 @@ services:
           initial_sync: true
           path: backend/src/config/quote-limits.mjs
           target: /app/backend/src/config/quote-limits.mjs
+        - action: sync
+          initial_sync: true
+          path: backend/src/config/quote-content.mjs
+          target: /app/backend/src/config/quote-content.mjs
         - action: rebuild
           path: package.json
         - action: rebuild
@@ -144,10 +148,14 @@ services:
         - action: sync
           path: public/payslip.png
           target: /app/public/payslip.png
-        - &sync-client-payslip
+        - &sync-quote-template
           action: sync
-          path: public/client_payslip.png
-          target: /app/public/client_payslip.png
+          path: public/QuotationBill.png
+          target: /app/public/QuotationBill.png
+        - &sync-invoice-template
+          action: sync
+          path: public/InvoiceBill.png
+          target: /app/public/InvoiceBill.png
         - action: rebuild
           path: backend/package.json
         - action: rebuild
@@ -163,4 +171,5 @@ services:
         - *sync-backend
         - *sync-logo
         - *sync-offer-letter
-        - *sync-client-payslip
+        - *sync-quote-template
+        - *sync-invoice-template

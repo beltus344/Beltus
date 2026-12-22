@@ -21,6 +21,7 @@ COPY --chown=node:node backend/src/config/employee-id.mjs ./backend/src/config/e
 COPY --chown=node:node backend/src/config/employee-email.mjs ./backend/src/config/employee-email.mjs
 COPY --chown=node:node backend/src/config/package-categories.mjs ./backend/src/config/package-categories.mjs
 COPY --chown=node:node backend/src/config/quote-limits.mjs ./backend/src/config/quote-limits.mjs
+COPY --chown=node:node backend/src/config/quote-content.mjs ./backend/src/config/quote-content.mjs
 COPY --chown=node:node proxy.js ./proxy.js
 COPY --chown=node:node AGENTS.md jsconfig.json next.config.mjs postcss.config.js tailwind.config.js instrumentation*.js sentry.*.config.js ./
 RUN chown node:node /app /app/backend /app/backend/src /app/backend/src/config

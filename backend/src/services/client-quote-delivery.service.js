@@ -10,7 +10,8 @@ import { Quote } from '../models/quote.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { generateQuotePdf } from './quote-pdf.service.js';
-import { registeredClientPhone } from './client-details.service.js';
+import { registeredBillingDetails } from './client-details.service.js';
+import { snapshotPackages } from './billing-package.service.js';
 
 const quoteDelivery = { model: Quote, field: 'quoteDelivery', template: 'client-quote', idField: 'quoteId' };
 const inviteDelivery = { model: User, field: 'clientInvite', template: 'client-invitation', idField: 'userId', role: 'Client', details: ClientDetails, passwordLength: 16 };
@@ -95,9 +96,15 @@ export async function findActiveAccount(id, roleName, session = null) {
 }
 
 export async function generateClientPdf(record) {
-  // Older quotes and invoices predate the saved phone number.
-  const clientPhone = record.clientPhone ?? await registeredClientPhone(record.clientId);
-  return generateQuotePdf({ ...record, clientPhone });
+  const saved = record.toObject ? record.toObject() : record;
+  const contact = saved.clientPhone == null || saved.clientAddress == null
+    ? await registeredBillingDetails(saved.clientId) : {};
+  const items = await snapshotPackages(saved.items, [], { legacy: true });
+  return generateQuotePdf({
+    ...saved, items,
+    clientPhone: saved.clientPhone ?? contact.clientPhone,
+    clientAddress: saved.clientAddress ?? contact.clientAddress,
+  });
 }
 
 async function quoteMessage(quote, client) {

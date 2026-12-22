@@ -5,8 +5,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
 
-const template = readFileSync(new URL('../src/templates/client_payslip.png', import.meta.url));
-function assertClientTemplate(pdf) {
+const templateFor = (kind) => readFileSync(new URL(`../src/templates/${kind}Bill.png`, import.meta.url));
+function assertClientTemplate(pdf, kind = 'Invoice') {
+  if (kind === 'Invoice') assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 1);
+  const template = templateFor(kind);
   // PDFKit embeds the RGB PNG's compressed image data in the PDF image stream.
   const chunk = template.indexOf('IDAT');
   assert.ok(chunk > 0);
@@ -15,8 +17,10 @@ function assertClientTemplate(pdf) {
 }
 
 test('the backend ships and renders the original client invoice template', async () => {
-  const original = new URL('../../public/client_payslip.png', import.meta.url);
-  if (existsSync(original)) assert.ok(template.equals(readFileSync(original)), 'Sync the bundled and public client templates');
+  for (const kind of ['Invoice', 'Quotation']) {
+    const original = new URL(`../../public/${kind}Bill.png`, import.meta.url);
+    if (existsSync(original)) assert.ok(templateFor(kind).equals(readFileSync(original)));
+  }
   const pdf = await generateQuotePdf({
     documentType: 'Invoice', invoiceNumber: 'INV-1', quoteNumber: 'QUO-1', issuedAt: new Date(),
     title: 'Web design', clientName: 'Test Client', clientEmail: 'invoice@example.invalid',
@@ -91,7 +95,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     await expect('/employees', 'GET', delegated, undefined, 403);
     const primary = [];
     for (const [index, staff] of [admin, employee].entries()) {
-      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, phone: '+91 90000 12345', sendInvitation: true };
+      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, phone: '+91 90000 12345', billingAddress: '12 Market Road, Kolkata', sendInvitation: true };
       const { client } = await expect('/clients', 'POST', staff, input, 201);
       assert.match(client.clientId, /^CLI-\d+$/);
       assert.equal(client.invitationStatus, 'Pending');
@@ -106,6 +110,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       await expect('/quotes', 'POST', staff, { ...quoteInput, clientId: staff.id }, 404);
       const { quote } = await expect('/quotes', 'POST', staff, quoteInput, 201);
       assert.equal(quote.status, 'Sent');
+      assert.equal(quote.quoteNumber, index ? 'QUO12DEC26-02' : 'QUO12DEC26');
+      assert.equal(quote.clientAddress, input.billingAddress);
       assert.equal(quote.total, 1120);
       assert.equal(quote.clientEmail, client.email);
       assert.equal(quote.clientCode, client.clientId);
@@ -158,7 +164,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const email = messages.find(({ to, attachments }) => to === client.email && attachments?.length);
       assert.equal(email.attachments[0].filename, `Beltus-${quote.quoteNumber}.pdf`);
       assert.match(email.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
-      assertClientTemplate(email.attachments[0].content);
+      assertClientTemplate(email.attachments[0].content, 'Quotation');
       assert.ok(email.html.includes(client.clientId));
       assert.ok(email.html.includes(quote.title));
       const invitation = messages.find(({ to, subject }) => to === client.email && subject.includes('sign-in details'));
@@ -206,6 +212,9 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(result.invoiceEmailSent, true);
         const { invoiceNumber } = result.invoice;
         assert.equal(result.invoice.clientId, client.id);
+        assert.equal(result.invoice.clientAddress, client.billingAddress);
+        assert.equal(result.invoice.quotationDate, quote.createdDate);
+        assert.match(invoiceNumber, /^INV\d{2}[A-Z]{3}\d{2}(-\d+)?$/);
         assert.equal(result.invoice.total, quote.total);
         const message = invoices.at(-1);
         assert.equal(message.to, client.email);
@@ -357,6 +366,40 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.deepEqual(await processEmail(draftJob), { delivered: false });
     assert.deepEqual(await processEmail({ data: { ...draftJob.data, attempt: 2, idempotencyKey: 'draft-2' } }), { delivered: true });
 
+    await t.test('edits and billing retain the original package, including commas inside features', async () => {
+      const { client, quoteInput } = primary[0];
+      const features = ['Design, build and launch', 'Mobile layout'];
+      const selected = await Package.create({
+        category: 'websites', name: 'Web studio', price: '500', priceType: 'One-time', features,
+        note: 'Includes deployment', delivery: '10 days', minimumDuration: '1 year', support: '12 months',
+        benefits: ['Easy updates'], termsAndConditions: 'Annual renewal',
+      });
+      const input = {
+        ...quoteInput, creationKey: randomUUID(), sendToClient: false,
+        items: [{ ...quoteInput.items[0], packageId: selected.id, description: features.join('\n'), packageNote: 'Override' }],
+      };
+      const { quote } = await expect('/quotes', 'POST', admin, input, 201);
+      assert.equal(quote.items[0].packageNote, selected.note);
+      assert.deepEqual(quote.items[0].packageDetails.features, features);
+      await Package.updateOne({ _id: selected.id }, { $set: { note: 'New note', features: ['Revised offering'] } });
+      const path = `/quotes/${quote._id}`;
+      const { quote: saved } = await expect(path, 'PATCH', admin, {
+        ...input, title: 'Updated title', status: 'Sent', items: quote.items,
+      });
+      assert.equal(saved.quoteNumber, quote.quoteNumber);
+      assert.deepEqual(saved.items[0].packageDetails.features, features);
+      const { invoice } = await expect(`${path}/invoice`, 'POST', admin);
+      assert.equal(invoice.items[0].packageNote, selected.note);
+      assert.equal(invoice.items[0].packageSupport, selected.support);
+      assert.equal(invoice.items[0].packageDelivery, selected.delivery);
+      assert.equal(invoice.items[0].packageMinimumDuration, selected.minimumDuration);
+      assert.deepEqual(invoice.items[0].packageDetails, quote.items[0].packageDetails);
+      const pdf = await request(`/quotes/portal/${quote._id}/pdf?document=quotation`, 'GET', client);
+      assert.equal(pdf.status, 200);
+      assert.ok(pdf.headers.get('content-disposition').includes(quote.quoteNumber));
+      assertClientTemplate(Buffer.from(await pdf.arrayBuffer()), 'Quotation');
+    });
+
     await t.test('long package descriptions survive quote submission, client delivery and invoicing', async () => {
       const { client, quoteInput } = primary[0];
       const features = Array.from({ length: 39 }, (_, i) => `Feature ${i + 1}`.padEnd(i === 38 ? 31 : 27, '.'));
@@ -373,9 +416,10 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const job = { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'long-description' };
       assert.deepEqual(await processEmail({ data: job }), { delivered: true });
       assert.equal(messages.at(-1).to, client.email);
-      assertClientTemplate(messages.at(-1).attachments[0].content);
+      assertClientTemplate(messages.at(-1).attachments[0].content, 'Quotation');
       const { invoice } = await expect(`/quotes/${quote._id}/invoice`, 'POST', admin);
       assert.equal(invoice.items[0].description, description);
+      assertClientTemplate(invoices.at(-1).attachments[0].content, 'Invoice');
 
       const longest = Array.from({ length: 40 }, (_, i) => `Feature ${i + 1}`.padEnd(160, '.')).join(', ');
       const draftInput = { ...input, sendToClient: false, creationKey: randomUUID(), items: [{ ...input.items[0], description: longest }] };
@@ -495,7 +539,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       }, 201);
       assert.equal(quote.quoteDelivery.status, 'Sent');
       assert.equal(outgoing[1].to, client.email);
-      assertClientTemplate(outgoing[1].attachments[0].content);
+      assertClientTemplate(outgoing[1].attachments[0].content, 'Quotation');
       assert.deepEqual(await processEmail({ data: { template: 'client-invitation', userId: client.id, attempt: 1, idempotencyKey: 'late-invite' } }), { delivered: false });
       assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'late-quote' } }), { delivered: false });
     });

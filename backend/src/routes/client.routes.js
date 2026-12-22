@@ -21,11 +21,12 @@ const clientSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string().min(12).max(128).optional(),
   phone: z.string().trim().max(40).optional(),
+  billingAddress: z.string().trim().max(360).optional(),
   service: z.string().trim().max(160).optional(),
   notes: z.string().trim().max(1000).optional(),
   status: z.enum(['Active', 'Inactive']).optional(),
 });
-const clientProfileSchema = clientSchema.pick({ name: true, company: true, phone: true }).strict();
+const clientProfileSchema = clientSchema.pick({ name: true, company: true, phone: true, billingAddress: true }).strict();
 
 function formatClient(user, clientDetails = null) {
   return {
@@ -53,7 +54,7 @@ async function saveClientProfile(user, input) {
     user.email = input.email;
     changes.email = user.email;
   }
-  for (const key of ['company', 'phone', 'service', 'notes']) {
+  for (const key of ['company', 'phone', 'billingAddress', 'service', 'notes']) {
     if (input[key] === undefined) continue;
     user.set(`clientProfile.${key}`, input[key]);
     changes[`details.${key}`] = input[key];
@@ -158,7 +159,7 @@ router.post('/', requireClientRegistrationAccess, async (request, response, next
     const email = input.email.toLowerCase();
     await releasePreviouslyDeletedClientEmail(email, role._id);
     const [firstName, ...lastParts] = input.name.split(/\s+/);
-    const profile = { company: input.company, phone: input.phone ?? '', service: input.service ?? '', notes: input.notes ?? '' };
+    const profile = { company: input.company, phone: input.phone ?? '', ...(input.billingAddress && { billingAddress: input.billingAddress }), service: input.service ?? '', notes: input.notes ?? '' };
     const user = await createClientUser({
       email,
       passwordHash: await bcrypt.hash(sendInvitation ? randomBytes(32).toString('hex') : input.password, 12),

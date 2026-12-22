@@ -7,7 +7,7 @@ import { Building2, X } from 'lucide-react';
 import PasswordInput from '@/components/ui/PasswordInput';
 
 export function clientFormPayload(form) {
-  return Object.fromEntries(['name', 'company', 'email', 'phone', 'service', 'notes'].map((key) => [key, String(form.get(key) || '').trim()]));
+  return Object.fromEntries(['name', 'company', 'email', 'phone', 'billingAddress', 'service', 'notes'].map((key) => [key, String(form.get(key) || '').trim()]));
 }
 
 export function clientInvitationNotice(status) {
@@ -60,6 +60,7 @@ export default function ClientForm({ client, invitation = false, onClose, onSubm
         <label>Email address<input name="email" type="email" required maxLength="254" defaultValue={client?.email || ''} placeholder="client@company.com" /></label>
         <label>Phone number<input name="phone" type="tel" maxLength="40" defaultValue={client?.phone || ''} placeholder="+91 …" /></label>
         <label>Service or project<input name="service" maxLength="160" defaultValue={client?.service || ''} placeholder="Project or service" /></label>
+        <label className="crm-form-wide">Billing address<textarea name="billingAddress" rows="2" maxLength="360" defaultValue={client?.billingAddress ?? client?.address ?? ''} placeholder="Street, city, state and PIN code for invoices" /></label>
         {invitation && <div className="crm-form-wide">
           <strong>Client password</strong>
           <p className="mt-1 text-sm leading-relaxed text-mist-500">The client will receive their ID, an automatically generated password and the beltus.in login link at their registered email address.</p>

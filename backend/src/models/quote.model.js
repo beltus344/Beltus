@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { billingPackageSchema } from './billing-package.schema.js';
 import { MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 
 const lineItemSchema = new mongoose.Schema({
@@ -6,6 +7,7 @@ const lineItemSchema = new mongoose.Schema({
   description: { type: String, trim: true, maxlength: MAX_ITEM_DESCRIPTION, default: '' },
   packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package', default: null },
   packageName: { type: String, trim: true, maxlength: 120, default: '' },
+  packageDetails: billingPackageSchema,
   packageNote: { type: String, trim: true, maxlength: 500, default: '' },
   packageDelivery: { type: String, trim: true, maxlength: 80, default: '' },
   packageSupport: { type: String, trim: true, maxlength: 100, default: '' },
@@ -26,6 +28,7 @@ const quoteSchema = new mongoose.Schema({
   clientCompany: { type: String, trim: true, maxlength: 160, default: '' },
   clientEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
   clientPhone: { type: String, trim: true, maxlength: 40 },
+  clientAddress: { type: String, trim: true, maxlength: 360 },
   status: { type: String, enum: ['Draft', 'Sent', 'Accepted', 'Invoiced', 'Cancelled', 'Declined', 'Expired'], default: 'Draft', index: true },
   items: { type: [lineItemSchema], validate: [(items) => items.length >= 1 && items.length <= 100, 'A quote must contain between 1 and 100 items.'] },
   currency: { type: String, enum: ['INR'], default: 'INR' },

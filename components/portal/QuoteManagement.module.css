@@ -1,0 +1,231 @@
+.workspace {
+  --ink: #262827;
+  --muted: #696d6c;
+  --accent: #b64a1c;
+  --border: #e8e6e3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+  container-type: inline-size;
+  font-size: 13px;
+  color: var(--ink);
+}
+.workspace :is(input, button, select) { font: inherit; color: inherit; min-width: 0; }
+.workspace button, .workspace select { cursor: pointer; }
+.workspace button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0 13px;
+  min-height: 40px;
+  font-weight: 600;
+  transition: background .16s, border-color .16s, color .16s;
+}
+.workspace button:enabled:hover { color: var(--accent); border-color: #e2bda8; background: #fff7f1; }
+.workspace :is(button, select):disabled { cursor: not-allowed; opacity: .55; }
+.workspace :focus-visible { outline: 2px solid #c65f2b; outline-offset: 2px; }
+.workspace input[type="checkbox"] { width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: #c65524; }
+.heading, .buttons, .toolbar, .bulk, .footer, .actions { display: flex; align-items: center; gap: 10px; }
+.heading, .footer { justify-content: space-between; flex-wrap: wrap; }
+.heading h1 { margin: 0; color: var(--ink); font-size: 30px; letter-spacing: -.045em; font-weight: 720; }
+.heading p { margin: 5px 0 0; color: var(--muted); }
+.buttons { flex-wrap: wrap; }
+.buttons button:first-child { width: 40px; padding: 0; }
+.buttons .primary, .actions :global(.crm-invoice-action) {
+  background: #bc4c1c;
+  color: #fff;
+  border-color: transparent;
+  box-shadow: 0 2px 4px #77331118;
+}
+.buttons .primary:enabled:hover, .actions :global(.crm-invoice-action):enabled:hover { color: white; background: #9f3e14; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.stat, .panel { border: 1px solid var(--border); border-radius: 17px; background: white; box-shadow: 0 3px 9px #2b1c0c05; }
+.stat {
+  --tint: #fff0e5;
+  --icon: var(--accent);
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: clamp(14px, 1.6cqw, 22px);
+}
+.stat[data-tone="purple"] { --tint: #f3edff; --icon: #7749a8; }
+.stat[data-tone="blue"] { --tint: #e8f2fe; --icon: #2769a6; }
+.stat[data-tone="green"] {
+  --tint: #ffffff1f;
+  --icon: #9de5cd;
+  --muted: #c6ded5;
+  color: #fff;
+  border-color: #22423c;
+  background: radial-gradient(ellipse at 100% 0, #35695b, transparent 78%), #203d38;
+}
+.stat span { display: flex; align-items: center; gap: 9px; font-weight: 600; }
+.stat svg { color: var(--icon); background: var(--tint); width: 33px; height: 33px; padding: 8px; flex: none; border-radius: 10px; }
+.stat strong { font-size: clamp(22px, 2.45cqw, 32px); line-height: 1.15; margin-top: 10px; letter-spacing: -.045em; overflow-wrap: anywhere; }
+.stat small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.panel { min-width: 0; }
+.tabs { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border); padding: 0 18px; }
+.tabs button { background: none; border-radius: 0; flex: none; padding: 0 5px; border: 0; border-bottom: 2px solid transparent; color: var(--muted); min-height: 52px; }
+.tabs span { display: inline-grid; place-items: center; background: #f3f3f1; padding: 2px 6px; font-size: 11px; border-radius: 10px; }
+.tabs [aria-pressed=true] { border-color: #cf5924; color: var(--accent); }
+.tabs [aria-pressed=true] span { background: #ffecdf; }
+.toolbar { padding: 16px 20px; }
+.toolbar select, .bulk select, .search {
+  background: white;
+  border: 1px solid #dededa;
+  border-radius: 9px;
+  padding: 0 11px;
+  height: 40px;
+  max-width: 26%;
+}
+.search { flex: 1; display: flex; align-items: center; gap: 9px; min-width: 0; max-width: none; color: var(--muted); }
+.search:focus-within { border-color: #c95d28; box-shadow: 0 0 0 3px #c95d2814; }
+.search input { flex: 1; width: 100%; border: 0; outline: none !important; padding: 0; color: var(--ink); background: transparent; }
+.toolbar .reset, .empty button { border: 0; color: var(--accent); padding: 0 5px; }
+.bulk { padding: 10px 20px; flex-wrap: wrap; background: #fff5ee; }
+.bulk select { max-width: none; }
+.empty { display: grid; justify-items: center; gap: 12px; border-top: 1px solid var(--border); padding: 56px 12px; color: var(--muted); text-align: center; }
+.empty svg { color: #cb6739; }
+.head, .row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1.18fr) minmax(0, 1.42fr) 105px minmax(104px, 1fr) minmax(0, .93fr) 166px;
+  align-items: center;
+  gap: 10px;
+  padding: 17px 20px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+.head { background: #f8f8f6; color: var(--muted); font-size: 10px; font-weight: 650; text-transform: uppercase; letter-spacing: .065em; padding-block: 12px; }
+.head > :nth-last-child(-n+2), .amount { text-align: right; }
+.row:hover { background: #fdfbf8; }
+.row[data-selected=true] { background: #fff7f0; }
+.head > :first-child, .select { display: flex; align-items: center; }
+.identity, .client, .dates { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.identity .reference { color: #a64922; background: none; padding: 0; min-height: 0; border: 0; font-weight: 700; font-size: 13px; justify-self: start; text-align: left; }
+.identity .reference:hover { text-decoration: underline; }
+.row small { color: var(--muted); font-size: 11px; }
+.client small:first-of-type, .identity span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.client .delivery { display: flex; align-items: center; gap: 4px; color: #985417; }
+.delivery[data-status=Sent] { color: #207359; }
+.delivery[data-status=Failed] { color: #b53f3f; }
+.status { --fg: #595c61; --bg: #f0f0ef; }
+.status[data-status=Sent] { --fg: #265e9e; --bg: #eaf3ff; }
+.status[data-status=Accepted], .status[data-status=Invoiced] { --fg: #1c674f; --bg: #e3f6ed; }
+.status[data-status=Cancelled], .status[data-status=Declined] { --fg: #9d3a31; --bg: #fff0ed; }
+.status :is(select, span) { display: inline-block; background-color: var(--bg); color: var(--fg); border: none; padding: 7px 9px; border-radius: 18px; font-size: 11px; font-weight: 650; max-width: 100%; }
+.amount { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 13px; overflow-wrap: anywhere; }
+.actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.actions button { border-radius: 8px; min-height: 30px; width: 30px; padding: 0; color: #555c5a; }
+.actions .delete:enabled:hover { background: #ffeded; color: #b52424; border-color: #ffbcbc; }
+.actions :global(.crm-invoice-action) { flex: 1 0 100%; width: auto; font-size: 12px; }
+.footer { border-top: 1px solid var(--border); padding: 16px 20px; font-size: 12px; color: var(--muted); }
+.footer strong { color: var(--ink); margin-left: 6px; font-size: 14px; }
+
+@container (max-width: 910px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat strong { margin-top: 4px; }
+  .table { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 14px 14px; }
+  .head { grid-column: 1/-1; padding: 9px 0; display: flex; background: transparent; }
+  .head > :first-child::after { content: 'Select visible'; margin-left: 10px; }
+  .head > :not(:first-child) { display: none; }
+  .row {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    grid-template-areas: 'select identity status' 'client client client' 'dates dates amount' 'actions actions actions';
+    align-content: start;
+    gap: 12px 8px;
+  }
+  .select { grid-area: select; align-self: start; margin-top: 1px; }
+  .identity { grid-area: identity; }
+  .identity span { white-space: normal; }
+  .client { grid-area: client; border-block: 1px solid var(--border); padding: 10px 0; }
+  .status { grid-area: status; align-self: start; }
+  .status select { width: 92px; }
+  .dates { grid-area: dates; }
+  .amount { grid-area: amount; max-width: 120px; }
+  .actions { grid-area: actions; gap: 6px; }
+  .actions button { flex: 1; width: auto; min-height: 36px; }
+}
+@container (max-width: 640px) {
+  .heading h1 { font-size: 26px; }
+  .heading p { line-height: 1.45; }
+  .buttons { width: 100%; gap: 6px; }
+  .buttons button { padding: 0 8px; font-size: 12px; }
+  .buttons .primary { flex: auto; }
+  .stat { padding: 12px; }
+  .stat span { font-size: 12px; gap: 6px; }
+  .stat svg { width: 26px; height: 26px; padding: 5px; }
+  .stat strong { font-size: clamp(17px, 5cqw, 23px); }
+  .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; }
+  .toolbar select { max-width: 100%; }
+  .toolbar .reset, .search { grid-column: 1/-1; }
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 6px; }
+  .tabs button { min-height: 40px; font-size: 11px; gap: 3px; }
+  .tabs span { font-size: 10px; padding: 2px 4px; }
+  .table { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 375px) {
+  .tabs button { flex-direction: column; padding: 5px 0; }
+  .stat span { flex-direction: column; align-items: flex-start; }
+  .stat strong { font-size: 16px; }
+  .table { padding-inline: 8px; }
+  .buttons button { font-size: 11px; gap: 3px; }
+}
+.editor:global(.crm-modal) { width: min(900px, 100%); border-radius: 18px; padding: clamp(16px, 3vw, 30px); overflow-wrap: anywhere; }
+.editor :global(.crm-modal-heading) h2 { font-size: 24px; letter-spacing: -.035em; }
+.editor :global(.crm-modal-heading) p, .editor :global(.crm-quote-view-description),
+.editor :global(.crm-quote-view-terms), .editor :global(.crm-quote-view-dates) { font-size: 12px; color: #666860; }
+.editor :global(.crm-quote-form) { gap: 16px; }
+.editor:global(.crm-modal) .formSection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  grid-column: 1/-1;
+  color: #2f302f;
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -.02em;
+}
+.formSection span { padding: 5px 7px; font-size: 11px; background: #ffede1; color: #b74c1a; border-radius: 7px; }
+.editor :global(.crm-quote-form) label { font-size: 12px; color: #40403f; min-width: 0; }
+.editor :global(.crm-quote-form) :is(input:not([type=checkbox]), select, textarea) {
+  font-size: 13px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border-color: #deded9;
+  line-height: 1.5;
+  min-width: 0;
+  height: auto;
+}
+.editor :global(.crm-quote-form) textarea { min-height: 74px; }
+.editor :global(.crm-quote-form) small, .editor :global(.crm-quote-items-heading) p { color: #696d6c; font-size: 11px; font-weight: 400; }
+.editor :global(.crm-quote-item), .editor :global(.crm-quote-tax-grid) { background: #faf9f7; padding: 16px; border-radius: 12px; gap: 12px; min-width: 0; }
+.editor :global(.crm-quote-item) { grid-template-columns: minmax(0, 1fr); }
+.editor :global(.crm-quote-line-total), .editor :global(.crm-quote-item-title) strong { color: #a64922; font-size: 13px; }
+.editor :global(.crm-quote-tax-grid) { align-items: start; }
+.editor :global(.crm-quote-check) { margin-top: 28px; max-width: 100%; }
+.editor :global(.crm-quote-totals) { justify-self: end; width: min(100%, 340px); }
+.editor :global(.crm-quote-view-description) { white-space: pre-wrap; }
+.editor :global(.crm-quote-totals) div, .editor :global(.crm-quote-view-total) p { font-size: 13px; }
+.editor :global(.crm-quote-totals) :global(.grand-total), .editor :global(.crm-quote-view-total) :global(.grand-total) { font-size: 16px; }
+.editor :global(.crm-form-actions) { flex-wrap: wrap; }
+.editor :global(.crm-form-actions) button, .editor :global(.crm-quote-items-heading) button { min-height: 39px; font-size: 12px; }
+@media (max-width: 780px) {
+  .editor :global(.crm-quote-item-grid), .editor :global(.crm-quote-tax-grid) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editor :global(.crm-quote-line-total) { grid-column: 1/-1; }
+  .editor :global(.crm-quote-item), .editor :global(.crm-quote-tax-grid) { padding: 10px; }
+}
+@media (max-width: 560px) {
+  .editor :global(.crm-quote-form), .editor :global(.crm-quote-tax-grid) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .editor :global(.crm-quote-check) { margin-top: 0; }
+  .editor :global(.crm-quote-items-heading) { flex-wrap: wrap; }
+  .editor :global(.crm-form-actions) button { flex: auto; }
+  .editor :global(.crm-modal-heading) h2 { font-size: 20px; }
+}

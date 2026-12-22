@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { billingPackageSchema } from './billing-package.schema.js';
 import { MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 
 const invoiceItemSchema = new mongoose.Schema({
@@ -6,6 +7,7 @@ const invoiceItemSchema = new mongoose.Schema({
   description: { type: String, trim: true, maxlength: MAX_ITEM_DESCRIPTION, default: '' },
   packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package', default: null },
   packageName: { type: String, trim: true, maxlength: 120, default: '' },
+  packageDetails: billingPackageSchema,
   packageNote: { type: String, trim: true, maxlength: 500, default: '' },
   packageDelivery: { type: String, trim: true, maxlength: 80, default: '' },
   packageSupport: { type: String, trim: true, maxlength: 100, default: '' },
@@ -28,6 +30,9 @@ const invoiceSchema = new mongoose.Schema({
   clientCompany: { type: String, trim: true, maxlength: 160, default: '' },
   clientEmail: { type: String, required: true, trim: true, lowercase: true, maxlength: 254 },
   clientPhone: { type: String, trim: true, maxlength: 40 },
+  clientAddress: { type: String, trim: true, maxlength: 360 },
+  quotationDate: Date,
+  clientCode: String,
   items: { type: [invoiceItemSchema], required: true },
   currency: { type: String, enum: ['INR'], default: 'INR' },
   taxRate: { type: Number, min: 0, max: 100, default: 18 },

@@ -20,6 +20,7 @@ import BlogManagement from '@/components/portal/BlogManagement';
 import PackageCatalog from '@/components/portal/PackageCatalog';
 import ClientForm, { clientFormPayload, clientInvitationNotice } from '@/components/portal/ClientForm';
 import QuoteManagement from '@/components/portal/QuoteManagement';
+import QuoteItems from './QuoteItems';
 import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
@@ -1542,6 +1543,7 @@ function ClientPortal({ session, onLogout }) {
           name: String(form.get('name') || '').trim(),
           company: String(form.get('company') || '').trim(),
           phone: String(form.get('phone') || '').trim(),
+          billingAddress: String(form.get('billingAddress') || '').trim(),
         }),
       });
       setAccount((current) => ({ ...current, ...client }));
@@ -1595,7 +1597,7 @@ function ClientPortal({ session, onLogout }) {
           <div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the contact details linked to your client account.</p></div></div>
           <section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2></div></div>
             <div className="crm-photo-editor"><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your workspace.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={uploadPhoto} /></label>{account.profileImage && <button className="crm-remove-photo" type="button" onClick={removePhoto}>Remove photo</button>}</div></div>
-            <form className="crm-settings-form" onSubmit={saveSettings}><label>Contact name<input name="name" required minLength="2" maxLength="160" value={account.name} onChange={(event) => setAccount((current) => ({ ...current, name: event.target.value }))} /></label><label>Company<input name="company" required maxLength="160" value={account.company || ''} onChange={(event) => setAccount((current) => ({ ...current, company: event.target.value }))} /></label><label>Account email<input value={account.email} readOnly /><small>Contact your account manager if your sign-in email needs to change.</small></label><label>Phone number<input name="phone" type="tel" maxLength="40" value={account.phone || ''} onChange={(event) => setAccount((current) => ({ ...current, phone: event.target.value }))} /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button></div></form>
+            <form className="crm-settings-form" onSubmit={saveSettings}><label>Contact name<input name="name" required minLength="2" maxLength="160" value={account.name} onChange={(event) => setAccount((current) => ({ ...current, name: event.target.value }))} /></label><label>Company<input name="company" required maxLength="160" value={account.company || ''} onChange={(event) => setAccount((current) => ({ ...current, company: event.target.value }))} /></label><label>Account email<input value={account.email} readOnly /><small>Contact your account manager if your sign-in email needs to change.</small></label><label>Phone number<input name="phone" type="tel" maxLength="40" value={account.phone || ''} onChange={(event) => setAccount((current) => ({ ...current, phone: event.target.value }))} /></label><label className="crm-form-wide">Billing address<textarea name="billingAddress" rows="2" maxLength="360" defaultValue={account.billingAddress ?? account.address ?? ''} /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button></div></form>
           </section>
         </>}
       </div>
@@ -1648,7 +1650,7 @@ function ClientServices() {
   const openPdf = async (quote, download = false, documentType = 'quote') => {
     setBusyQuote(quote._id); setError('');
     try {
-      await openQuotePdf(quote, { clientPortal: true, download });
+      await openQuotePdf(quote, { clientPortal: true, download, quotation: documentType === 'quote' });
     } catch (pdfError) { setError(pdfError.message || `Could not open this ${documentType} PDF.`); }
     finally { setBusyQuote(''); }
   };
@@ -1678,8 +1680,8 @@ function ClientServices() {
     finally { setBusyQuote(''); }
   };
   const moneyLabel = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(amount) || 0);
-  const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : '—';
-  const quoteDetails = (quote) => <div className="crm-service-quote-details"><p>{quote.description || 'No additional description.'}</p><div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Quote line items"><table className="crm-table"><thead><tr><th>SERVICE</th><th>QTY</th><th>RATE</th><th>AMOUNT</th></tr></thead><tbody>{quote.items.map((item) => <tr key={item._id}><td><strong>{item.packageName || item.title}</strong><small>{item.description}</small></td><td data-label="Quantity">{item.quantity}</td><td data-label="Rate">{moneyLabel(item.rate)}</td><td data-label="Amount">{moneyLabel(item.amount)}</td></tr>)}</tbody></table></div><div className="crm-service-total"><span>Subtotal</span><strong>{moneyLabel(quote.subtotal)}</strong><span>Discount</span><strong>− {moneyLabel(quote.discountTotal)}</strong><span>Tax ({quote.taxRate}%)</span><strong>{moneyLabel(quote.taxTotal)}</strong><b>Total due</b><b>{moneyLabel(quote.total)}</b></div>{quote.terms && <div className="crm-service-terms"><strong>Payment terms & conditions</strong><p>{quote.terms}</p></div>}</div>;
+  const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
+  const quoteDetails = (quote) => <div className="crm-service-quote-details"><p>{quote.description || 'No additional description.'}</p><QuoteItems items={quote.items} /><div className="crm-service-total"><span>Subtotal</span><strong>{moneyLabel(quote.subtotal)}</strong><span>Discount</span><strong>− {moneyLabel(quote.discountTotal)}</strong><span>Tax ({quote.pricesIncludeTax || quote.taxTotal ? quote.taxRate : 0}%)</span><strong>{moneyLabel(quote.taxTotal)}</strong><b>Total due</b><b>{moneyLabel(quote.total)}</b></div>{quote.terms && <div className="crm-service-terms"><strong>Payment terms & conditions</strong><p>{quote.terms}</p></div>}</div>;
   return <>
     <div className="crm-page-heading"><div><div className="crm-eyebrow">YOUR BELTUS SERVICES</div><h1>Services & quotes</h1><p>Review your services, respond to quotes and download invoices.</p></div></div>
     {confirmation}
@@ -1704,6 +1706,7 @@ function ClientServices() {
           <div className="crm-service-quote-actions">
             <button className="crm-secondary-button" type="button" onClick={() => setOpenQuote((current) => current === quote._id ? null : quote._id)}><Eye size={15} /> {openQuote === quote._id ? 'Hide details' : 'View details'}</button>
             {hasInvoice(quote) ? <>
+              <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote)}><FileText size={15} /> View quote PDF</button>
               <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, false, 'invoice')}><FileText size={15} /> View invoice PDF</button>
               <button className="crm-primary-button" type="button" disabled={busyQuote === quote._id} onClick={() => openPdf(quote, true, 'invoice')}><ArrowDownToLine size={15} /> Download invoice</button>
               {!quote.invoiceEmailSentAt && <button className="crm-secondary-button" type="button" disabled={busyQuote === quote._id} onClick={() => void resendInvoice(quote)}><Mail size={15} /> Email invoice</button>}

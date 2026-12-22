@@ -3,20 +3,20 @@
 import PortalAlert, { usePortalConfirm } from './PortalAlert';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, CalendarDays, Check, Eye, Mail, Pencil, Plus, Printer, ReceiptText, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, CalendarDays, Check, Clock3, Eye, FileText, Mail, Pencil, Plus, Printer, ReceiptText, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
-import { FEATURE_SEPARATOR, MAX_ITEM_DESCRIPTION } from '@/backend/src/config/quote-limits.mjs';
+import QuoteItems from './QuoteItems';
+import styles from './QuoteManagement.module.css';
+import { calculateTotals, MAX_ITEM_DESCRIPTION } from '@/backend/src/config/quote-limits.mjs';
 import { hasInvoice, openQuotePdf } from '@/lib/api/quote-pdf';
 import ClientForm, { clientFormPayload, clientInvitationNotice } from '@/components/portal/ClientForm';
 
 const filterStatuses = ['All', 'Draft', 'Sent', 'Invoiced', 'Accepted', 'Cancelled', 'Declined', 'Expired'];
 const statuses = filterStatuses.filter((status) => status !== 'All' && status !== 'Invoiced');
 const money = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(amount) || 0);
-const dateInput = (value) => {
-  const date = value ? new Date(value) : new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
-const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(value)) : '—';
+const indiaDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' });
+const dateInput = (value) => indiaDay.format(value ? new Date(value) : new Date());
+const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
 const senderName = (quote) => quote.sentByName || quote.createdByName || (quote.sentByRole === 'Employee' || quote.createdByRole === 'Employee' ? 'Employee' : 'Admin');
 const senderEmail = (quote) => quote.sentByEmail || quote.createdByEmail || '';
 const emptyItem = () => ({ title: '', description: '', quantity: '1', adjustmentPercent: '0', rate: '', taxable: true, packageId: '', packageName: '' });
@@ -38,22 +38,6 @@ function quoteSaveError(error) {
   }).join('\n');
 }
 
-function totalsFor(form) {
-  const items = form.items.map((item) => {
-    const rate = Number(item.rate || 0);
-    const qty = Number(item.quantity || 0);
-    const amount = Math.max(0, qty * rate * (1 + Number(item.adjustmentPercent || 0) / 100));
-    return { ...item, amount };
-  });
-  const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-  const rate = Number(form.taxRate) || 0;
-  const taxable = items.filter((item) => item.taxable).reduce((sum, item) => sum + item.amount, 0);
-  const discount = Math.min(subtotal, form.discountType === 'percent' ? subtotal * Math.min(Number(form.discountValue) || 0, 100) / 100 : form.discountType === 'fixed' ? Number(form.discountValue) || 0 : 0);
-  const taxableDiscount = subtotal ? discount * taxable / subtotal : 0;
-  const tax = form.pricesIncludeTax && taxable ? (taxable - taxableDiscount) * rate / 100 : 0;
-  return { items, subtotal, discount, tax, total: subtotal - discount + tax };
-}
-
 function toForm(quote) {
   return {
     ...defaultForm(),
@@ -70,7 +54,12 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
-  const [quotes, setQuotes] = useState([]);
+  const [quotes, setQuoteRows] = useState([]);
+  const mutation = useRef(0);
+  const setQuotes = (update) => {
+    mutation.current += 1;
+    setQuoteRows(update);
+  };
   const [packages, setPackages] = useState([]);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -80,6 +69,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const [dateFilter, setDateFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkAction, setBulkAction] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(initialCreate);
@@ -94,24 +84,26 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
 
-  const printQuote = async (quote) => {
+  const printQuote = async (quote, quotation = false) => {
     setError('');
     try {
-      await openQuotePdf(quote);
+      await openQuotePdf(quote, { quotation });
     } catch (pdfError) {
       setError(pdfError.message || 'Could not open the PDF for printing.');
     }
   };
 
   const loadQuotes = useCallback(async ({ silent = false } = {}) => {
-    if (quoteRefreshInFlight.current) return;
-    quoteRefreshInFlight.current = true;
+    if (silent && quoteRefreshInFlight.current) return;
+    const request = Symbol();
+    const version = mutation.current;
+    quoteRefreshInFlight.current = request;
     if (!silent) { setLoading(true); setError(''); }
     try {
       const quoteRequest = apiRequest('/quotes', { cache: 'no-store' });
       if (silent) {
         const quoteResult = await quoteRequest;
-        setQuotes(quoteResult.quotes || []);
+        if (mutation.current === version && quoteRefreshInFlight.current === request) setQuoteRows(quoteResult.quotes || []);
       } else {
         const clientRequest = apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
           setError('Could not load clients for quotes. Select Refresh to try again.');
@@ -119,16 +111,19 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
         });
         const [quoteResult, packageResult, clientResult] = await Promise.all([
           quoteRequest,
-          apiRequest('/packages', { cache: 'no-store' }).catch(() => ({ packages: [] })),
+          apiRequest('/packages', { cache: 'no-store' }).catch(() => {
+            setError('Could not load packages. Select Refresh to try again.');
+            return { packages: [] };
+          }),
           clientRequest,
         ]);
-        setQuotes(quoteResult.quotes || []);
+        if (mutation.current === version && quoteRefreshInFlight.current === request) setQuoteRows(quoteResult.quotes || []);
         setPackages(packageResult.packages || []);
         setClients(clientResult.clients || []);
       }
     } catch (loadError) { if (!silent) setError(loadError.message || 'Could not load quotes from the CRM backend.'); }
     finally {
-      quoteRefreshInFlight.current = false;
+      if (quoteRefreshInFlight.current === request) quoteRefreshInFlight.current = false;
       if (!silent) setLoading(false);
     }
   }, []);
@@ -151,18 +146,27 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     return Array.from(options.values());
   }, [clients, quotes]);
 
-  const filteredQuotes = useMemo(() => quotes.filter((quote) => {
-    const matchesStatus = statusFilter === 'All' || quote.status === statusFilter;
-    const matchesClient = !clientFilter || String(quote.clientId) === clientFilter;
-    const created = new Date(quote.createdDate);
-    const now = new Date();
-    const matchesDate = dateFilter === 'all'
-      || (dateFilter === '30days' && created >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30))
-      || (dateFilter === 'month' && created.getFullYear() === now.getFullYear() && created.getMonth() === now.getMonth())
-      || (dateFilter === 'year' && created.getFullYear() === now.getFullYear());
-    const search = [quote.title, quote.quoteNumber, quote.invoiceNumber, quote.clientName, quote.clientCode, quote.clientEmail].join(' ').toLowerCase();
-    return matchesStatus && matchesClient && matchesDate && search.includes(query.trim().toLowerCase());
-  }), [quotes, statusFilter, clientFilter, dateFilter, query]);
+  const filteredQuotes = useMemo(() => {
+    const today = dateInput();
+    const firstDay = dateInput(Date.now() - 29 * 86400000);
+    return quotes.filter((quote) => {
+      const matchesStatus = statusFilter === 'All' || quote.status === statusFilter;
+      const matchesClient = !clientFilter || String(quote.clientId) === clientFilter;
+      const created = dateInput(quote.createdDate);
+      const matchesDate = dateFilter === 'all'
+        || (dateFilter === '30days' && created >= firstDay && created <= today)
+        || (dateFilter === 'month' && created.slice(0, 7) === today.slice(0, 7))
+        || (dateFilter === 'year' && created.slice(0, 4) === today.slice(0, 4));
+      const search = [quote.title, quote.quoteNumber, quote.invoiceNumber, quote.clientName, quote.clientCompany, quote.clientCode, quote.clientEmail, senderName(quote)].join(' ').toLowerCase();
+      return matchesStatus && matchesClient && matchesDate && search.includes(query.trim().toLowerCase());
+    });
+  }, [quotes, statusFilter, clientFilter, dateFilter, query]);
+
+  const filtered = Boolean(query || clientFilter || dateFilter !== 'all' || statusFilter !== 'All');
+  const resetFilters = () => {
+    setQuery(''); setClientFilter(''); setDateFilter('all'); setStatusFilter('All');
+  };
+  const visibleSelection = filteredQuotes.filter((q) => selectedIds.includes(q._id)).map((q) => q._id);
 
   const setField = (event) => {
     const { name, value, type, checked } = event.target;
@@ -181,7 +185,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     const plan = packages.find((item) => item._id === packageId);
     if (!plan) {
       setForm((current) => {
-        const items = current.items.map((item, row) => row === index ? { ...item, packageId: '', packageName: '' } : item);
+        const items = current.items.map((item, row) => row === index ? { ...item, packageId: '', packageName: '', packageNote: '', packageDelivery: '', packageSupport: '', packageMinimumDuration: '' } : item);
         const remainingPlan = [...items].reverse().find((item) => item.packageId);
         const defaults = packages.find((item) => item._id === remainingPlan?.packageId);
         return { ...current, items, taxRate: String(defaults?.taxRate ?? 18), terms: defaults?.termsAndConditions ?? defaults?.terms ?? '' };
@@ -189,7 +193,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       return;
     }
     const rate = Number(String(plan.price).replace(/[^\d.]/g, '')) || 0;
-    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join(FEATURE_SEPARATOR), rate: String(rate) } : item) }));
+    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join('\n'), rate: String(rate) } : item) }));
   };
 
   const openCreate = () => { creationKey.current = null; setCreatedClient(null); setError(''); setEditingQuote(null); setForm(defaultForm()); setShowForm(true); };
@@ -218,6 +222,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const saveQuote = async (event) => {
     event.preventDefault();
     if (saving) return;
+    if (form.validUntil < form.createdDate) { setError('Choose a valid-until date on or after the created date.'); return; }
     const sendToClient = !editingQuote && event.nativeEvent.submitter?.value !== 'draft';
     if (isEmployee && !editingQuote && !form.items.some((item) => item.packageId)) { setError('Select at least one package so the Admin-set tax rate and terms are applied.'); return; }
     if (form.items.some((item) => !item.title.trim())) { setError('Add a title to every line item.'); return; }
@@ -231,7 +236,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       setQuotes((current) => editingQuote ? current.map((quote) => quote._id === result.quote._id ? result.quote : quote) : [result.quote, ...current.filter(({ _id }) => _id !== result.quote._id)]);
       setShowForm(false); setEditingQuote(null);
       if (!editingQuote) {
-        setStatusFilter('All'); setClientFilter(''); setDateFilter('all'); setQuery('');
+        resetFilters(); setSelectedIds([]);
       }
       showDelivery(result, sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
     } catch (saveError) { setError(quoteSaveError(saveError)); }
@@ -274,7 +279,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     if (!canSendInvoice(quote)) return null;
     const waiting = quote.quoteDelivery?.status === 'Sending';
     const label = hasInvoice(quote) ? 'Email invoice' : 'Send invoice';
-    return <button type="button" className="crm-invoice-action" disabled={Boolean(billingId) || waiting}
+    return <button type="button" className="crm-invoice-action" disabled={Boolean(billingId) || bulkBusy || waiting}
       title={waiting ? 'The quotation email is being sent' : label} onClick={() => void sendInvoice(quote)}>
       <ReceiptText size={15} /> {billingId === quote._id ? 'Sending…' : label}
     </button>;
@@ -299,13 +304,13 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     } catch (sendError) { setError(sendError.message || 'Could not send quote email.'); }
   };
   const applyBulkAction = async () => {
-    if (!selectedIds.length || !bulkAction) return;
-    if (bulkAction !== 'delete' && quotes.some((quote) => selectedIds.includes(quote._id) && !editableStatuses.includes(quote.status))) {
+    if (!visibleSelection.length || !bulkAction || bulkBusy) return;
+    if (bulkAction !== 'delete' && quotes.some((quote) => visibleSelection.includes(quote._id) && !editableStatuses.includes(quote.status))) {
       setError('Deselect quotes with a locked status before changing the selection.');
       return;
     }
     if (bulkAction === 'delete') {
-      const selected = quotes.filter(({ _id }) => selectedIds.includes(_id));
+      const selected = quotes.filter(({ _id }) => visibleSelection.includes(_id));
       if (selected.some((quote) => !canDeleteQuote(quote))) {
         setError('Your selection includes quotes you cannot delete. Deselect them and try again.');
         return;
@@ -313,15 +318,18 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       const linkedInvoices = selected.some(isBillingRecord) ? ' and any linked invoices' : '';
       if (!(await confirmAction({
         tone: 'delete', title: 'Delete selected quotes?', actionLabel: 'Delete quotes',
-        message: `Permanently delete ${selectedIds.length} selected quote${selectedIds.length === 1 ? '' : 's'}${linkedInvoices}? This cannot be undone.`,
+        message: `Permanently delete ${visibleSelection.length} selected quote${visibleSelection.length === 1 ? '' : 's'}${linkedInvoices}? This cannot be undone.`,
       }))) return;
     }
     setError(''); setNotice('');
-    const actionResults = await Promise.allSettled(selectedIds.map((id) => bulkAction === 'delete'
+    setBulkBusy(true);
+    const actionResults = await Promise.allSettled(visibleSelection.map((id) => bulkAction === 'delete'
       ? apiRequest(`/quotes/${id}`, { method: 'DELETE' })
       : apiRequest(`/quotes/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status: bulkAction }) })));
     const failed = actionResults.filter((result) => result.status === 'rejected').length;
+    mutation.current += 1;
     await loadQuotes();
+    setBulkBusy(false);
     setSelectedIds([]); setBulkAction('');
     const emailFailures = actionResults.filter((result) => result.status === 'fulfilled' && result.value.invoiceEmailSent === false).length;
     if (failed || emailFailures) setError([
@@ -341,81 +349,127 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'beltus-quotes.csv'; link.click(); URL.revokeObjectURL(url);
   };
 
-  const totals = totalsFor(form);
+  const totals = calculateTotals(form);
   const countFor = (status) => status === 'All' ? quotes.length : quotes.filter((quote) => quote.status === status).length;
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT PROPOSALS</div><h1>Quotes</h1><p>{isAdmin ? 'Send a quote, then issue an invoice here or wait for client acceptance.' : 'Create and track client quotations and invoices.'}</p></div><div className="crm-package-heading-actions crm-quotes-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => void loadQuotes()} disabled={loading}><RefreshCw size={15} /> {loading ? 'Refreshing…' : 'Refresh'}</button><button className="crm-secondary-button" type="button" onClick={exportCsv}><ArrowDownToLine size={15} /> Export CSV</button><button className="crm-primary-button" type="button" onClick={openCreate} disabled={loading}><Plus size={16} /> Create quote</button></div></div>
-    {confirmation}
-    <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
-      tone={error ? (notice ? 'warning' : 'error') : 'success'}
-      onDismiss={() => { setNotice(''); setError(''); }} />
-    <section className="crm-panel crm-full-panel crm-quotes-panel">
-      <div className="crm-quote-status-filters">{filterStatuses.map((status) => <button key={status} type="button" className={statusFilter === status ? 'active' : ''} aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>{status} <span>{countFor(status)}</span></button>)}</div>
-      <div className="crm-package-toolbar crm-quotes-toolbar"><div><h2>Quotes <span className="crm-count-pill">{filteredQuotes.length}</span></h2></div><div className="crm-quote-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Quote, invoice or client" aria-label="Search quotes, invoices or clients" /></label><select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client"><option value="">All clients</option>{filterClients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}</select></div></div>
-      <div className="crm-quote-list-controls">
-        <div className="crm-quote-bulk-controls">
-          <label>Bulk actions<select value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}>
+    <div className={styles.workspace}>
+      <div className={styles.heading}>
+        <div><h1>Quotes</h1><p>{isAdmin ? 'Manage proposals, follow up with clients and issue invoices.' : 'Prepare proposals and track your client decisions.'}</p></div>
+        <div className={styles.buttons}>
+          <button type="button" onClick={() => void loadQuotes()} disabled={loading} aria-label="Refresh" title="Refresh">
+            <RefreshCw size={16} />
+          </button>
+          <button type="button" onClick={exportCsv}><ArrowDownToLine size={16} /> Export CSV</button>
+          <button className={styles.primary} type="button" onClick={openCreate} disabled={loading}><Plus size={18} /> Create quote</button>
+        </div>
+      </div>
+      <div className={styles.stats}>
+        {[
+          ['All quotes', quotes, FileText, 'orange'],
+          ['Drafts', quotes.filter((q) => q.status === 'Draft'), Pencil, 'purple'],
+          ['Awaiting decision', quotes.filter((q) => q.status === 'Sent'), Clock3, 'blue'],
+          ['Invoiced value', quotes.filter(hasInvoice), ReceiptText, 'green'],
+        ].map(([title, rows, Icon, tone]) => {
+          const value = money(rows.reduce((sum, row) => sum + Number(row.total || 0), 0));
+          const count = `${rows.length} quote${rows.length === 1 ? '' : 's'}`;
+          return <div key={title} className={styles.stat} data-tone={tone}>
+            <span><Icon size={17} />{title}</span>
+            <strong>{loading ? '—' : tone === 'green' ? value : rows.length}</strong>
+            <small>{loading ? 'Loading…' : tone === 'green' ? count : value}</small>
+          </div>;
+        })}
+      </div>
+      {confirmation}
+      <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
+        tone={error ? (notice ? 'warning' : 'error') : 'success'}
+        onDismiss={() => { setNotice(''); setError(''); }} />
+      <section className={styles.panel} aria-label="Quote register">
+        <div className={styles.tabs}>{filterStatuses.map((status) =>
+          <button key={status} type="button" aria-pressed={statusFilter === status} onClick={() => setStatusFilter(status)}>
+            {status} <span>{countFor(status)}</span>
+          </button>)}</div>
+        <div className={styles.toolbar}>
+          <label className={styles.search}><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search quote, invoice or client" aria-label="Search quotes, invoices or clients" /></label>
+          <select value={clientFilter} onChange={(event) => setClientFilter(event.target.value)} aria-label="Filter by client">
+            <option value="">All clients</option>{filterClients.map((client) => <option key={client.id} value={client.id}>{client.company || client.name}</option>)}
+          </select>
+          <select aria-label="Date created" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}>
+            <option value="all">All dates</option><option value="30days">Last 30 days</option><option value="month">This month</option><option value="year">This year</option>
+          </select>
+          {filtered && <button type="button" className={styles.reset} onClick={resetFilters}>Clear filters</button>}
+        </div>
+        {visibleSelection.length > 0 && <div className={styles.bulk}>
+          <strong>{visibleSelection.length} selected</strong>
+          <select aria-label="Bulk actions" value={bulkAction} onChange={(event) => setBulkAction(event.target.value)}>
             <option value="">Choose action</option>
             {editableStatuses.map((status) => <option key={status} value={status}>Set {status}</option>)}
             <option value="delete">Delete selected</option>
-          </select></label>
-          <button className="crm-secondary-button" type="button" disabled={!selectedIds.length || !bulkAction} onClick={() => void applyBulkAction()}>
-            Apply{selectedIds.length ? ` (${selectedIds.length})` : ''}
-          </button>
-        </div>
-        <label>Date created<select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}>
-          <option value="all">All dates</option><option value="30days">Last 30 days</option><option value="month">This month</option><option value="year">This year</option>
-        </select></label>
-      </div>
-      {loading ? <div className="crm-quote-empty">Loading quotes…</div> : <div className="crm-table-wrap crm-quote-table-wrap">
-        <table className="crm-table crm-quote-table" role="table" aria-label="Quotes and invoices">
-          <thead role="rowgroup"><tr role="row">
-            <th role="columnheader" scope="col"><label className="crm-quote-selection">
-              <input type="checkbox" checked={filteredQuotes.length > 0 && filteredQuotes.every((quote) => selectedIds.includes(quote._id))} onChange={(event) => selectVisible(event.target.checked)} />
-              <span>Select visible quotes</span>
-            </label></th>
-            <th role="columnheader" scope="col">QUOTE / INVOICE</th><th role="columnheader" scope="col">CLIENT</th><th role="columnheader" scope="col">CREATED / SENT BY</th><th role="columnheader" scope="col">STATUS</th><th role="columnheader" scope="col">DATES</th><th role="columnheader" scope="col" className="crm-table-amount">TOTAL</th><th role="columnheader" scope="col">ACTIONS</th>
-          </tr></thead>
-          <tbody role="rowgroup">{filteredQuotes.length ? filteredQuotes.map((quote) => <tr key={quote._id} role="row" className="crm-quote-record">
-        <td role="cell" className="crm-quote-record-selection"><label className="crm-quote-selection"><input type="checkbox" checked={selectedIds.includes(quote._id)} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></label></td>
-        <td role="cell" className="crm-quote-record-title">
-          <strong className="crm-quote-number">{(hasInvoice(quote) && quote.invoiceNumber) || quote.quoteNumber}</strong>
-          <small>{hasInvoice(quote) && `${quote.quoteNumber} · `}{quote.title}</small>
-        </td>
-        <td role="cell" data-label="Client">
-          <strong>{quote.clientCompany || quote.clientName}</strong>
-          <small>{[quote.clientCode, quote.clientEmail].filter(Boolean).join(' · ')}</small>
-          {hasInvoice(quote)
-            ? <small className={quote.invoiceEmailSentAt ? 'crm-delivery-sent' : 'crm-delivery-pending'}>Invoice email · {quote.invoiceEmailSentAt ? 'Sent' : 'Unconfirmed'}</small>
-            : quote.quoteDelivery && <small className={quote.emailSentAt ? 'crm-delivery-sent' : undefined}>Quote email · {quote.quoteDelivery.status}</small>}
-        </td>
-        <td role="cell" data-label="Created / sent by"><strong>{senderName(quote)}</strong><small>{senderEmail(quote)}</small></td>
-        <td role="cell" data-label="Status">
-          <label className={`crm-quote-status status-${quote.status.toLowerCase()}`}>
-            {editableStatuses.includes(quote.status)
-              ? <select disabled={billingId === quote._id} value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select>
-              : <span>{quote.status}</span>}
-          </label>
-        </td>
-        <td role="cell" data-label="Dates">
-          <time dateTime={quote.createdDate}>{dateLabel(quote.createdDate)}</time>
-          <small>{hasInvoice(quote) ? `Issued ${dateLabel(quote.invoiceIssuedAt || quote.acceptedAt)}` : `Valid until ${dateLabel(quote.validUntil)}`}</small>
-        </td>
-        <td role="cell" data-label="Total" className="crm-table-amount"><strong>{money(quote.total)}</strong></td>
-        <td role="cell" className="crm-quote-record-actions"><div className="crm-quote-actions">
-          <button type="button" onClick={() => setViewingId(quote._id)} title="View details" aria-label={`View ${quote.quoteNumber}`}><Eye size={15} /></button>
-          {editableStatuses.includes(quote.status) && <button type="button" disabled={billingId === quote._id} onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}
-          <button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.invoiceNumber || quote.quoteNumber}`}><Printer size={15} /></button>
-          {['Draft', 'Sent'].includes(quote.status) && !quote.emailSentAt && !['Pending', 'Sending', 'Sent', 'Needs review'].includes(quote.quoteDelivery?.status) &&
-            <button type="button" disabled={billingId === quote._id} onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email quote ${quote.quoteNumber}`}><Mail size={15} /></button>}
-          {canDeleteQuote(quote) && <button className="delete" type="button" disabled={billingId === quote._id} onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}
-          {invoiceButton(quote)}
-        </div></td>
-      </tr>) : <tr role="row"><td role="cell" colSpan="8" className="crm-empty">{quotes.length ? 'No quotes match these filters.' : 'No quotes yet. Create a quote to start a client proposal.'}</td></tr>}</tbody></table></div>}
-    </section>
+          </select>
+          <button type="button" disabled={!bulkAction || bulkBusy} onClick={() => void applyBulkAction()}>{bulkBusy ? 'Applying…' : 'Apply'}</button>
+          <button type="button" aria-label="Deselect all" onClick={() => setSelectedIds([])}><X size={15} /></button>
+        </div>}
+        {loading ? <div className={styles.empty}>Loading quotes…</div> : !filteredQuotes.length ?
+          <div className={styles.empty}>
+            <FileText size={26} />
+            <strong>{filtered ? 'No quotes match these filters.' : 'No quotes yet'}</strong>
+            <button type="button" onClick={filtered ? resetFilters : openCreate}>{filtered ? 'Show all quotes' : 'Create your first quote'}</button>
+          </div> :
+          <div role="table" className={styles.table} aria-label="Quotes and invoices">
+            <div role="row" className={styles.head}>
+              <div role="columnheader"><input type="checkbox" aria-label="Select visible quotes"
+                checked={visibleSelection.length === filteredQuotes.length} onChange={(event) => selectVisible(event.target.checked)} /></div>
+              {['Quote / Invoice', 'Client', 'Status', 'Dates', 'Total', 'Actions'].map((s) => <div key={s} role="columnheader">{s}</div>)}
+            </div>
+            {filteredQuotes.map((quote) => {
+              const billed = hasInvoice(quote);
+              const active = selectedIds.includes(quote._id);
+              const delivery = billed ? quote.invoiceEmailSentAt ? 'Sent' : 'Unconfirmed' : quote.quoteDelivery?.status;
+              const busy = bulkBusy || billingId === quote._id;
+              const canEmail = ['Draft', 'Sent'].includes(quote.status) && !quote.emailSentAt && !['Pending', 'Sending', 'Sent', 'Needs review'].includes(delivery);
+              return <div key={quote._id} role="row" className={styles.row} data-selected={active}>
+                <div role="cell" className={styles.select}><input type="checkbox" checked={active} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></div>
+                <div role="cell" className={styles.identity}>
+                  <button className={styles.reference} type="button" onClick={() => setViewingId(quote._id)}>{(billed && quote.invoiceNumber) || quote.quoteNumber}</button>
+                  {billed && quote.invoiceNumber && <small>{quote.quoteNumber}</small>}
+                  <span title={quote.title}>{quote.title}</span>
+                  <small title={senderEmail(quote)}>By {senderName(quote)}</small>
+                </div>
+                <div role="cell" className={styles.client}>
+                  <strong>{quote.clientCompany || quote.clientName}</strong>
+                  <small title={quote.clientEmail}>{quote.clientEmail}</small>
+                  {delivery && <small className={styles.delivery} data-status={delivery}><Mail size={12} />{billed ? 'Invoice' : 'Quote'} email · {delivery}</small>}
+                </div>
+                <div role="cell" className={styles.status} data-status={quote.status}>
+                  {editableStatuses.includes(quote.status) ?
+                    <select disabled={busy} value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>
+                      {editableStatuses.map((status) => <option key={status}>{status}</option>)}
+                    </select> : <span>{quote.status}</span>}
+                </div>
+                <div role="cell" className={styles.dates}>
+                  <time dateTime={quote.createdDate}>{dateLabel(quote.createdDate)}</time>
+                  <small>{billed ? `Issued ${dateLabel(quote.invoiceIssuedAt || quote.acceptedAt)}` : `Until ${dateLabel(quote.validUntil)}`}</small>
+                </div>
+                <div role="cell" className={styles.amount}>{money(quote.total)}</div>
+                <div role="cell" className={styles.actions}>
+                  <button type="button" onClick={() => setViewingId(quote._id)} title="View details" aria-label={`View ${quote.quoteNumber}`}><Eye size={16} /></button>
+                  {editableStatuses.includes(quote.status) && <button type="button" disabled={busy} onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}
+                  <button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.invoiceNumber || quote.quoteNumber}`}><Printer size={16} /></button>
+                  {canEmail && <button type="button" disabled={busy} onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email quote ${quote.quoteNumber}`}><Mail size={16} /></button>}
+                  {canDeleteQuote(quote) && <button className={styles.delete} type="button" disabled={busy} onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}
+                  {invoiceButton(quote)}
+                </div>
+              </div>;
+            })}
+          </div>}
+        {filteredQuotes.length > 0 && <footer className={styles.footer}>
+          <span>{filteredQuotes.length} of {quotes.length} quotes</span>
+          <span>Filtered total <strong>{money(filteredQuotes.reduce((sum, row) => sum + Number(row.total || 0), 0))}</strong></span>
+        </footer>}
+      </section>
+    </div>
 
-    {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-quote-modal" role="dialog" aria-modal={!showClientForm} aria-labelledby="quote-form-title">
+    {showForm && <div className="crm-modal-backdrop" role="presentation"><section className={`crm-modal crm-quote-modal ${styles.editor}`} role="dialog" aria-modal={!showClientForm} aria-labelledby="quote-form-title">
       <div className="crm-modal-heading">
         <div className="crm-quote-heading-copy"><div className="crm-eyebrow">QUOTE DETAILS</div><h2 id="quote-form-title">{editingQuote ? `Edit ${editingQuote.quoteNumber}` : 'Create a quote'}</h2>
           <p>{isEmployee ? 'Choose an Admin package. Its tax rate and terms are locked for this quote.' : 'Client, services, tax, discount and validity.'}</p>
@@ -431,22 +485,24 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
           onDismiss={() => setCreatedClient(null)} />
       )}
       <form className="crm-contact-form crm-quote-form" onSubmit={saveQuote}>
+        <div className={styles.formSection}><span>01</span> Client & dates</div>
         <label>Client<select name="clientId" required disabled={Boolean(editingQuote?.invoiceNumber)} value={form.clientId} onChange={setField}><option value="">Choose client</option>{clients.map((client) => <option value={client.id} key={client.id}>{client.name}{client.clientId ? ` · ${client.clientId}` : ''} — {client.email}</option>)}</select></label>
         <label>Quote title<input name="title" required minLength="2" maxLength="180" value={form.title} onChange={setField} placeholder="e.g. Website development proposal" /></label>
         <label>Created date<input name="createdDate" type="date" required value={form.createdDate} onChange={setField} /></label>
-        <label>Valid until<input name="validUntil" type="date" required value={form.validUntil} onChange={setField} /></label>
+        <label>Valid until<input name="validUntil" type="date" min={form.createdDate} required value={form.validUntil} onChange={setField} /></label>
         <label className="crm-form-wide">Description<textarea name="description" rows="3" maxLength="10000" value={form.description} onChange={setField} placeholder="Introduce the proposal or describe the project scope." /></label>
-        <div className="crm-quote-items-heading crm-form-wide"><div><h3>Line items</h3><p>Add services, quantities, rates, and item adjustments.</p></div><button className="crm-secondary-button" type="button" onClick={addItem}><Plus size={14} /> Add item</button></div>
+        <div className="crm-quote-items-heading crm-form-wide"><div><h3 className={styles.formSection}><span>02</span> Line items</h3><p>Each item gets its own pricing and description pages.</p></div><button className="crm-secondary-button" type="button" disabled={form.items.length >= 100} onClick={addItem}><Plus size={14} /> Add item</button></div>
         {form.items.map((item, index) => <div className="crm-quote-item crm-form-wide" key={index}><div className="crm-quote-item-title"><strong>Item {index + 1}</strong><button type="button" onClick={() => removeItem(index)} disabled={form.items.length === 1} aria-label={`Remove item ${index + 1}`}><X size={15} /></button></div>
           {packages.length > 0 && <label className="crm-form-wide">{isEmployee ? 'Choose an Admin package' : 'Start from a package'}<select value={item.packageId || ''} onChange={(event) => choosePackage(index, event.target.value)}><option value="">Choose a package (optional)</option>{packages.map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.price}</option>)}</select></label>}
-          <div className="crm-quote-item-grid"><label>Item title<input required maxLength={160} value={item.title} onChange={(event) => updateItem(index, 'title', event.target.value)} placeholder="Service or deliverable" /></label><label>Qty<input type="number" min="0.01" max="1000000" step="0.01" required value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></label><label>Adjust (%)<input type="number" min="-100" max="1000" step="0.01" value={item.adjustmentPercent} onChange={(event) => updateItem(index, 'adjustmentPercent', event.target.value)} /></label><label>Rate (₹)<input type="number" min="0" max="1000000000" step="0.01" required value={item.rate} onChange={(event) => updateItem(index, 'rate', event.target.value)} /></label><strong className="crm-quote-line-total">{money(totalsFor(form).items[index]?.amount || 0)}</strong></div>
-          <label className="crm-form-wide">Description <span>(optional)</span>
-            <textarea rows="2" maxLength={MAX_ITEM_DESCRIPTION} value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" />
+          <div className="crm-quote-item-grid"><label>Item title<input required maxLength={160} value={item.title} onChange={(event) => updateItem(index, 'title', event.target.value)} placeholder="Service or deliverable" /></label><label>Qty<input type="number" min="0.01" max="1000000" step="0.01" required value={item.quantity} onChange={(event) => updateItem(index, 'quantity', event.target.value)} /></label><label>Adjust (%)<input type="number" min="-100" max="1000" step="0.01" value={item.adjustmentPercent} onChange={(event) => updateItem(index, 'adjustmentPercent', event.target.value)} /></label><label>Rate (₹)<input type="number" min="0" max="1000000000" step="0.01" required value={item.rate} onChange={(event) => updateItem(index, 'rate', event.target.value)} /></label><strong className="crm-quote-line-total">{money(totals.items[index]?.amount || 0)}</strong></div>
+          <label className="crm-form-wide">Description (optional)
+            <textarea rows={item.packageId ? 4 : 2} maxLength={MAX_ITEM_DESCRIPTION} value={item.description} onChange={(event) => updateItem(index, 'description', event.target.value)} placeholder="Briefly describe this work" />
             <small>{(item.description || '').length.toLocaleString('en-IN')} / {MAX_ITEM_DESCRIPTION.toLocaleString('en-IN')} characters</small>
           </label>
         </div>)}
-        <div className="crm-quote-tax-grid crm-form-wide"><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={setField} readOnly={isEmployee} /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust this for this quote."}</small></label><label>Discount<select name="discountType" value={form.discountType} onChange={setField}><option value="none">No discount</option><option value="percent">Percentage (%)</option><option value="fixed">Fixed amount (₹)</option></select></label><label>Discount value<input name="discountValue" type="number" min="0" step="0.01" value={form.discountValue} onChange={setField} disabled={form.discountType === 'none'} /></label><label className="crm-quote-check"><input name="pricesIncludeTax" type="checkbox" checked={form.pricesIncludeTax} onChange={setField} /> Prices include tax</label></div>
-        <div className="crm-quote-totals crm-form-wide"><div><span>Subtotal</span><strong>{money(totals.subtotal)}</strong></div><div><span>Discount</span><strong>− {money(totals.discount)}</strong></div><div><span>Tax</span><strong>{money(totals.tax)}</strong></div><div className="grand-total"><span>Total due</span><strong>{money(totals.total)}</strong></div></div>
+        <div className={styles.formSection}><span>03</span> Pricing & terms</div>
+        <div className="crm-quote-tax-grid crm-form-wide"><label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" value={form.taxRate} onChange={setField} readOnly={isEmployee} /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust this for this quote."}</small></label><label>Discount<select name="discountType" value={form.discountType} onChange={setField}><option value="none">No discount</option><option value="percent">Percentage (%)</option><option value="fixed">Fixed amount (₹)</option></select></label><label>Discount value<input name="discountValue" type="number" min="0" max={form.discountType === 'percent' ? 100 : 1000000000} step="0.01" value={form.discountValue} onChange={setField} disabled={form.discountType === 'none'} /></label><label className="crm-quote-check"><input name="pricesIncludeTax" type="checkbox" checked={form.pricesIncludeTax} onChange={setField} /> Prices include tax</label></div>
+        <div className="crm-quote-totals crm-form-wide"><div><span>Subtotal</span><strong>{money(totals.subtotal)}</strong></div><div><span>Discount</span><strong>− {money(totals.discountTotal)}</strong></div><div><span>Tax</span><strong>{money(totals.taxTotal)}</strong></div><div className="grand-total"><span>Total due</span><strong>{money(totals.total)}</strong></div></div>
         <label className="crm-form-wide">Terms & Conditions<textarea name="terms" rows="4" maxLength="5000" value={form.terms} onChange={setField} readOnly={isEmployee} placeholder="Payment terms, delivery notes, and other conditions" /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust these for this quote."}</small></label>
         {editingQuote && (isEmployee && !editableStatuses.includes(form.status) ? <label>Status (set by Admin)<input value={form.status} readOnly /></label> : <label>Status<select name="status" value={form.status} onChange={setField}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select></label>)}
         <div className="crm-form-actions crm-form-wide">
@@ -457,12 +513,43 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       </form></section></div>}
     {showClientForm && <ClientForm invitation onClose={() => setShowClientForm(false)} onSubmit={addClientToQuote} />}
 
-    {viewingQuote && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-quote-view-modal" role="dialog" aria-modal="true" aria-labelledby="quote-view-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{hasInvoice(viewingQuote) ? `INVOICE · ${viewingQuote.invoiceNumber || viewingQuote.quoteNumber}` : viewingQuote.quoteNumber}</div><h2 id="quote-view-title">{viewingQuote.title}</h2><p>{viewingQuote.clientName} · {viewingQuote.clientEmail}</p><p>Created by {senderName(viewingQuote)}{senderEmail(viewingQuote) ? ` · ${senderEmail(viewingQuote)}` : ''}{viewingQuote.sentByName ? ` · Sent by ${senderName({ sentByName: viewingQuote.sentByName, sentByEmail: viewingQuote.sentByEmail })}${viewingQuote.sentByEmail ? ` · ${viewingQuote.sentByEmail}` : ''}` : ''}</p></div><button className="crm-icon-button" type="button" onClick={() => setViewingId(null)} aria-label="Close"><X size={18} /></button></div><div className="crm-quote-view-description">{viewingQuote.description || 'No quote description added.'}</div><div className="crm-table-wrap"><table className="crm-table"><thead><tr><th>ITEM</th><th>QTY</th><th>RATE</th><th>AMOUNT</th></tr></thead><tbody>{viewingQuote.items.map((item) => <tr key={item._id}><td><strong>{item.title}</strong><small>{item.description}</small></td><td>{item.quantity}</td><td>{money(item.rate)}</td><td>{money(item.amount)}</td></tr>)}</tbody></table></div><div className="crm-quote-view-total"><p>Subtotal <strong>{money(viewingQuote.subtotal)}</strong></p><p>Discount <strong>− {money(viewingQuote.discountTotal)}</strong></p><p>Tax ({viewingQuote.taxRate}%) <strong>{money(viewingQuote.taxTotal)}</strong></p><p className="grand-total">Total due <strong>{money(viewingQuote.total)}</strong></p></div><div className="crm-quote-view-dates"><span><CalendarDays size={14} />Created {dateLabel(viewingQuote.createdDate)}</span><span>{hasInvoice(viewingQuote) ? `Issued ${dateLabel(viewingQuote.invoiceIssuedAt || viewingQuote.acceptedAt)}` : `Valid until ${dateLabel(viewingQuote.validUntil)}`}</span></div>{viewingQuote.terms && <div className="crm-quote-view-terms"><strong>Terms & Conditions</strong><p>{viewingQuote.terms}</p></div>}
-      <div className="crm-form-actions">
-        <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote)}><Printer size={14} /> Print / Save PDF</button>
-        {invoiceButton(viewingQuote)}
-        {editableStatuses.includes(viewingQuote.status) && <button className="crm-primary-button" type="button" onClick={() => { const quote = viewingQuote; setViewingId(null); openEdit(quote); }}><Pencil size={14} /> Edit quote</button>}
-      </div>
-    </section></div>}
+    {viewingQuote && <div className="crm-modal-backdrop" role="presentation">
+      <section className={`crm-modal crm-quote-view-modal ${styles.editor}`} role="dialog" aria-modal="true" aria-labelledby="quote-view-title">
+        <div className="crm-modal-heading">
+          <div>
+            <div className="crm-eyebrow">
+              {hasInvoice(viewingQuote) && `INVOICE ${viewingQuote.invoiceNumber} · `}QUOTE {viewingQuote.quoteNumber}
+            </div>
+            <h2 id="quote-view-title">{viewingQuote.title}</h2>
+            <p>{[viewingQuote.clientName, viewingQuote.clientCompany, viewingQuote.clientPhone, viewingQuote.clientEmail].filter(Boolean).join(' · ')}</p>
+            <p>Created by {viewingQuote.createdByName || senderName(viewingQuote)}
+              {viewingQuote.createdByEmail && ` · ${viewingQuote.createdByEmail}`}
+              {viewingQuote.sentByEmail && viewingQuote.sentByEmail !== viewingQuote.createdByEmail &&
+                ` · Sent by ${senderName(viewingQuote)} · ${viewingQuote.sentByEmail}`}
+            </p>
+          </div>
+          <button className="crm-icon-button" type="button" onClick={() => setViewingId(null)} aria-label="Close"><X size={18} /></button>
+        </div>
+        <div className="crm-quote-view-dates">
+          <span><CalendarDays size={14} />Created {dateLabel(viewingQuote.createdDate)}</span>
+          <span>{hasInvoice(viewingQuote) ? `Issued ${dateLabel(viewingQuote.invoiceIssuedAt || viewingQuote.acceptedAt)}` : `Valid until ${dateLabel(viewingQuote.validUntil)}`}</span>
+        </div>
+        {viewingQuote.description && <div className="crm-quote-view-description">{viewingQuote.description}</div>}
+        <QuoteItems items={viewingQuote.items} />
+        <div className="crm-quote-view-total">
+          <p>Subtotal <strong>{money(viewingQuote.subtotal)}</strong></p>
+          <p>Discount <strong>− {money(viewingQuote.discountTotal)}</strong></p>
+          <p>Tax ({viewingQuote.pricesIncludeTax || viewingQuote.taxTotal ? viewingQuote.taxRate : 0}%) <strong>{money(viewingQuote.taxTotal)}</strong></p>
+          <p className="grand-total">Total due <strong>{money(viewingQuote.total)}</strong></p>
+        </div>
+        {viewingQuote.terms && <div className="crm-quote-view-terms"><strong>Terms & Conditions</strong><p>{viewingQuote.terms}</p></div>}
+        <div className="crm-form-actions">
+          {hasInvoice(viewingQuote) && <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote, true)}><FileText size={14} /> Quotation PDF</button>}
+          <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote)}><Printer size={14} /> {hasInvoice(viewingQuote) ? 'Invoice PDF' : 'Print / Save PDF'}</button>
+          {invoiceButton(viewingQuote)}
+          {editableStatuses.includes(viewingQuote.status) && <button className="crm-primary-button" type="button" onClick={() => { setViewingId(null); openEdit(viewingQuote); }}><Pencil size={14} /> Edit quote</button>}
+        </div>
+      </section>
+    </div>}
   </>;
 }

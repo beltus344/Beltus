@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
+import { calculateTotals, MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 import { authenticate } from '../middleware/authenticate.js';
-import { Counter } from '../models/counter.model.js';
+import { nextDocumentNumber } from '../services/billing-number.service.js';
+import { snapshotPackages } from '../services/billing-package.service.js';
 import { Quote } from '../models/quote.model.js';
 import { Package } from '../models/package.model.js';
 import { Invoice } from '../models/invoice.model.js';
 import { User } from '../models/user.model.js';
 import { Role } from '../models/role.model.js';
-import { getOrCreateClientDetails, clientName, registeredClientPhone } from '../services/client-details.service.js';
+import { getOrCreateClientDetails, clientName, registeredBillingDetails } from '../services/client-details.service.js';
 import { mailer } from '../config/email.js';
 import { HttpError } from '../utils/http-error.js';
 import {
@@ -20,6 +21,7 @@ const router = Router();
 const billedStatuses = ['Accepted', 'Invoiced'];
 const idSchema = z.string().regex(/^[a-f\d]{24}$/i);
 const itemSchema = z.object({
+  _id: idSchema.optional(),
   title: z.string().trim().min(1).max(160),
   description: z.string().trim().max(MAX_ITEM_DESCRIPTION, `Use at most ${MAX_ITEM_DESCRIPTION} characters.`).default(''),
   packageId: idSchema.nullable().optional().default(null),
@@ -92,29 +94,6 @@ async function senderDetails(request) {
   };
 }
 
-function calculateTotals(input) {
-  const items = input.items.map((item) => {
-    const grossAmount = Math.max(0, item.quantity * item.rate * (1 + item.adjustmentPercent / 100));
-    const amount = grossAmount;
-    return { ...item, amount: Math.round(amount * 100) / 100 };
-  });
-  const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
-  const taxableSubtotal = items.filter((item) => item.taxable).reduce((sum, item) => sum + item.amount, 0);
-  const discountTotal = Math.min(subtotal, input.discountType === 'percent'
-    ? subtotal * Math.min(input.discountValue, 100) / 100
-    : input.discountType === 'fixed' ? input.discountValue : 0);
-  const taxableDiscount = subtotal ? discountTotal * taxableSubtotal / subtotal : 0;
-  const taxTotal = input.pricesIncludeTax && taxableSubtotal
-    ? (taxableSubtotal - taxableDiscount) * input.taxRate / 100 : 0;
-  return {
-    items,
-    subtotal: Math.round(subtotal * 100) / 100,
-    discountTotal: Math.round(discountTotal * 100) / 100,
-    taxTotal: Math.round(taxTotal * 100) / 100,
-    total: Math.round((subtotal - discountTotal + taxTotal) * 100) / 100,
-  };
-}
-
 async function findClient(clientId) {
   const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
   const client = clientRole && await User.findOne({ _id: clientId, isActive: true, deletedAt: null, roles: clientRole._id }).lean();
@@ -127,12 +106,14 @@ async function findClient(clientId) {
     clientCompany: details?.details?.company || client.clientProfile?.company || '',
     clientEmail: client.email,
     clientPhone: details?.details?.phone ?? client.clientProfile?.phone ?? '',
+    clientAddress: details?.details?.billingAddress ?? details?.details?.address ?? client.clientProfile?.billingAddress ?? client.clientProfile?.address ?? '',
   };
 }
 
-async function buildQuote(input) {
+async function buildQuote(input, previous) {
   const client = await findClient(input.clientId);
-  return { ...input, ...client, ...calculateTotals(input), currency: 'INR' };
+  const items = await snapshotPackages(input.items, previous?.items);
+  return { ...input, ...client, ...calculateTotals({ ...input, items }), currency: 'INR' };
 }
 
 async function validateEmployeePackageDefaults(request, input, currentQuote = null) {
@@ -172,21 +153,24 @@ async function withInvoice(writeQuote, issuer = null) {
       if (!client) throw new HttpError(409, 'INVOICE_CLIENT_INACTIVE', 'The invoice requires an active client account.');
       current.clientEmail = client.email;
       current.clientCode = client.employeeId;
-      const clientPhone = await registeredClientPhone(current.clientId, session);
-      const counter = await Counter.findOneAndUpdate({ _id: 'invoice' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after', session });
-      const invoiceNumber = `INV-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
+      const contact = await registeredBillingDetails(current.clientId, session);
+      const issuedAt = new Date();
+      const invoiceNumber = await nextDocumentNumber('INV', issuedAt, session);
+      const items = await snapshotPackages(current.items, [], { legacy: true, session });
       [invoice] = await Invoice.create([{
         invoiceNumber,
         quoteId: current._id,
         quoteNumber: current.quoteNumber,
+        quotationDate: current.createdDate,
+        clientCode: current.clientCode,
         title: current.title,
         description: current.description,
         clientId: current.clientId,
         clientName: current.clientName,
         clientCompany: current.clientCompany,
         clientEmail: current.clientEmail,
-        clientPhone,
-        items: current.items.map((item) => item.toObject ? item.toObject() : item),
+        ...contact,
+        items,
         currency: current.currency,
         taxRate: current.taxRate,
         pricesIncludeTax: current.pricesIncludeTax,
@@ -196,7 +180,7 @@ async function withInvoice(writeQuote, issuer = null) {
         taxTotal: current.taxTotal,
         discountTotal: current.discountTotal,
         total: current.total,
-        issuedAt: current.acceptedAt || new Date(),
+        issuedAt,
         acceptedAt: current.acceptedAt,
         terms: current.terms,
         sentByName: issuer?.name ?? current.sentByName,
@@ -226,14 +210,14 @@ async function saveQuote(status, writeQuote, issuer) {
 
 function invoiceDocument(quote, invoice) {
   return {
-    ...invoice.toObject(), clientCode: quote.clientCode, createdDate: quote.createdDate,
+    ...invoice.toObject(), clientCode: invoice.clientCode ?? quote.clientCode, createdDate: invoice.quotationDate || quote.createdDate,
     validUntil: quote.validUntil, documentType: 'Invoice',
   };
 }
 
 async function sendQuotePdf(request, response, record) {
   let quote = record;
-  if (billedStatuses.includes(record.status)) {
+  if (billedStatuses.includes(record.status) && request.query.document !== 'quotation') {
     const billed = await billedQuote(record);
     quote = invoiceDocument(billed.quote, billed.invoice);
   }
@@ -371,9 +355,8 @@ router.get('/clients', async (_request, response) => {
 });
 
 function startOfToday() {
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
-  return today;
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  return new Date(today + 'T00:00:00Z');
 }
 
 router.get('/', async (request, response) => {
@@ -426,8 +409,7 @@ router.post('/', async (request, response, next) => {
     if (existing) return await returnExisting(existing);
     await validateEmployeePackageDefaults(request, input);
     const data = await buildQuote(input);
-    const counter = await Counter.findOneAndUpdate({ _id: 'quote' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
-    const quoteNumber = `QUO-${new Date().getFullYear()}${String(counter.value).padStart(4, '0')}`;
+    const quoteNumber = await nextDocumentNumber('QUO', input.createdDate);
     const sender = await senderDetails(request);
     const result = await saveQuote(data.status, (session) => new Quote({
       ...data, quoteNumber, acceptedAt: data.status === 'Accepted' ? new Date() : null,
@@ -458,7 +440,7 @@ router.patch('/:id', async (request, response, next) => {
       throw new HttpError(409, 'INVOICE_CLIENT_MISMATCH', 'A billed quote cannot be reassigned to another client.');
     }
     await validateEmployeePackageDefaults(request, input, current);
-    const data = await buildQuote(input);
+    const data = await buildQuote(input, current);
     const acceptedAt = data.status === 'Accepted' ? current.acceptedAt || new Date() : current.acceptedAt;
     if (quoteDeliveryInProgress(current)) throw new HttpError(409, 'QUOTE_EMAIL_IN_PROGRESS', 'Wait for quote email delivery to finish before editing.');
     const result = await saveQuote(data.status, (session) => Quote.findOneAndUpdate({
