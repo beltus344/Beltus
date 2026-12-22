@@ -137,6 +137,13 @@ async function validateEmployeePackageDefaults(request, input, currentQuote = nu
   }
 }
 
+async function invoiceContact(clientId, session = null) {
+  const client = await findActiveAccount(clientId, 'Client', session);
+  if (!client) throw new HttpError(409, 'INVOICE_CLIENT_INACTIVE', 'The invoice requires an active client account.');
+  const details = await registeredBillingDetails(clientId, session);
+  return { clientEmail: client.email, clientCode: client.employeeId, ...details };
+}
+
 // Commit the quote transition and invoice together. Email only after commit.
 async function withInvoice(writeQuote, issuer = null) {
   return Quote.db.transaction(async (session) => {
@@ -149,11 +156,9 @@ async function withInvoice(writeQuote, issuer = null) {
       throw new HttpError(409, 'INVOICE_CLIENT_MISMATCH', 'This invoice belongs to another client.');
     }
     if (!invoice) {
-      const client = await findActiveAccount(current.clientId, 'Client', session);
-      if (!client) throw new HttpError(409, 'INVOICE_CLIENT_INACTIVE', 'The invoice requires an active client account.');
-      current.clientEmail = client.email;
-      current.clientCode = client.employeeId;
-      const contact = await registeredBillingDetails(current.clientId, session);
+      const contact = await invoiceContact(current.clientId, session);
+      current.clientEmail = contact.clientEmail;
+      current.clientCode = contact.clientCode;
       const issuedAt = new Date();
       const invoiceNumber = await nextDocumentNumber('INV', issuedAt, session);
       const items = await snapshotPackages(current.items, [], { legacy: true, session });
@@ -162,13 +167,11 @@ async function withInvoice(writeQuote, issuer = null) {
         quoteId: current._id,
         quoteNumber: current.quoteNumber,
         quotationDate: current.createdDate,
-        clientCode: current.clientCode,
         title: current.title,
         description: current.description,
         clientId: current.clientId,
         clientName: current.clientName,
         clientCompany: current.clientCompany,
-        clientEmail: current.clientEmail,
         ...contact,
         items,
         currency: current.currency,
@@ -217,12 +220,20 @@ function invoiceDocument(quote, invoice) {
 
 async function sendQuotePdf(request, response, record) {
   let quote = record;
-  if (billedStatuses.includes(record.status) && request.query.document !== 'quotation') {
+  if (request.query.document === 'invoice-preview') {
+    if (!request.quoteRole) throw new HttpError(403, 'QUOTE_ACCESS_DENIED', 'Only staff can review draft invoices.');
+    if (record.status !== 'Draft' || record.invoiceNumber) {
+      throw new HttpError(409, 'INVOICE_PREVIEW_UNAVAILABLE', 'Only unbilled drafts can be reviewed. Refresh the quote list.');
+    }
+    // Render a read-only snapshot. Issuing an invoice also allocates a permanent number.
+    quote = { ...record, ...await invoiceContact(record.clientId), documentType: 'Invoice', invoicePreview: true };
+  } else if (billedStatuses.includes(record.status) && request.query.document !== 'quotation') {
     const billed = await billedQuote(record);
     quote = invoiceDocument(billed.quote, billed.invoice);
   }
   const buffer = await generateClientPdf(quote);
-  const number = quote.documentType === 'Invoice' ? quote.invoiceNumber : quote.quoteNumber;
+  const number = quote.invoicePreview ? `Draft-Invoice-${quote.quoteNumber}`
+    : quote.documentType === 'Invoice' ? quote.invoiceNumber : quote.quoteNumber;
   const safeNumber = String(number).replace(/[^a-zA-Z0-9_-]/g, '');
   const mode = request.query.download === 'true' ? 'attachment' : 'inline';
   response.set({
@@ -409,14 +420,17 @@ router.post('/', async (request, response, next) => {
     if (existing) return await returnExisting(existing);
     await validateEmployeePackageDefaults(request, input);
     const data = await buildQuote(input);
-    const quoteNumber = await nextDocumentNumber('QUO', input.createdDate);
     const sender = await senderDetails(request);
-    const result = await saveQuote(data.status, (session) => new Quote({
-      ...data, quoteNumber, acceptedAt: data.status === 'Accepted' ? new Date() : null,
+    const createQuote = async (session) => new Quote({
+      ...data, quoteNumber: await nextDocumentNumber('QUO', input.createdDate, session),
+      acceptedAt: data.status === 'Accepted' ? new Date() : null,
       createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role,
       ...(key && { _id: key, creationHash: hash }),
       ...(sendToClient && { quoteDelivery: pendingQuoteDelivery(), sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role }),
-    }).save({ session }));
+    }).save({ session });
+    // Commit the number and quote together, sharing the invoice transaction for accepted quotes.
+    const result = await saveQuote(data.status, (session) =>
+      session ? createQuote(session) : Quote.db.transaction(createQuote));
     if (sendToClient) result.quote = await dispatchQuoteEmail(result.quote);
     return quoteCreateResponse(response, 201, result);
   } catch (error) {

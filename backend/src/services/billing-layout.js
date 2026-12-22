@@ -33,16 +33,28 @@ export async function billingLayout(doc, invoice) {
     doc.registerFont(font, fileURLToPath(import.meta.resolve(`@expo-google-fonts/noto-sans-bengali/${weight}/NotoSansBengali_${weight}.ttf`)));
   }
 
-  function page() {
-    doc.addPage();
-    doc.image(template, 0, 0, { width: doc.page.width, height: doc.page.height });
-    // Invoice fields are positioned in the source template's 1055 × 1491 coordinate system.
-    if (invoice) {
-      doc.scale(doc.page.width / 1055, doc.page.height / 1491);
-      // Mask only the old symbol. The template supplies the wordmark and contact details.
-      rect(36, 75, 110, 98, 'white');
-      doc.image(logo, 40, 73, { width: 103 });
+  function page(extraHeight = 0) {
+    if (!invoice) {
+      doc.addPage();
+      doc.image(template, 0, 0, { width: doc.page.width, height: doc.page.height });
+      return;
     }
+    // Extend only the item table for long invoices. Keep the header and totals at A4 scale.
+    const height = 1491 + extraHeight;
+    const pageHeight = 841.89 * height / 1491;
+    // Keep the PDF media box within 14,400 units even for very large orders.
+    const userUnit = Math.ceil(pageHeight / 14400);
+    doc.addPage({ margin: 0, userUnit, size: [595.28 / userUnit, pageHeight / userUnit] });
+    doc.scale(doc.page.width / 1055, doc.page.height / height);
+    doc.image(template, 0, 0, { width: 1055, height: 1491 });
+    if (extraHeight) {
+      doc.save().rect(0, 930 + extraHeight, 1055, 561).clip();
+      doc.image(template, 0, extraHeight, { width: 1055, height: 1491 });
+      doc.restore();
+    }
+    // Mask only the old symbol. The template supplies the wordmark and contact details.
+    rect(36, 75, 110, 98, 'white');
+    doc.image(logo, 40, 73, { width: 103 });
   }
 
   function width(value, size, font = 'regular') {
@@ -110,5 +122,5 @@ export async function billingLayout(doc, invoice) {
     doc.save().translate(x, y).scale(size / 24).lineWidth(2).lineCap('round').lineJoin('round')
       .moveTo(20, 6).lineTo(9, 17).lineTo(4, 12).stroke('#C36B3C').restore();
   }
-  return { page, text, block, wrap, rect, rule, check };
+  return { page, text, block, wrap, rect, rule, check, moveDown: (height) => doc.translate(0, height) };
 }

@@ -121,7 +121,9 @@
 .actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .actions button { border-radius: 8px; min-height: 30px; width: 30px; padding: 0; color: #555c5a; }
 .actions .delete:enabled:hover { background: #ffeded; color: #b52424; border-color: #ffbcbc; }
-.actions :global(.crm-invoice-action) { flex: 1 0 100%; width: auto; font-size: 12px; }
+.actions :global(.crm-invoice-action), .actions .reviewInvoice { flex: 1 0 100%; width: auto; font-size: 12px; }
+.actions .reviewInvoice { color: #894017; background: #fff5ec; border-color: #efccaf; }
+.actions .reviewInvoice:enabled:hover { background: #ffe9d6; border-color: #dc9b6f; }
 .footer { border-top: 1px solid var(--border); padding: 16px 20px; font-size: 12px; color: var(--muted); }
 .footer strong { color: var(--ink); margin-left: 6px; font-size: 14px; }
 

@@ -3,6 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
+import { formatDocumentNumber } from '../src/services/billing-number.service.js';
 import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
 
 const templateFor = (kind) => readFileSync(new URL(`../src/templates/${kind}Bill.png`, import.meta.url));
@@ -113,7 +114,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       await expect('/quotes', 'POST', staff, { ...quoteInput, clientId: staff.id }, 404);
       const { quote } = await expect('/quotes', 'POST', staff, quoteInput, 201);
       assert.equal(quote.status, 'Sent');
-      assert.equal(quote.quoteNumber, index ? 'QUO12DEC26-02' : 'QUO12DEC26');
+      assert.equal(quote.quoteNumber, index ? 'QUO100112DEC26' : 'QUO100012DEC26');
       assert.equal(quote.clientAddress, input.billingAddress);
       assert.equal(quote.total, 1120);
       assert.equal(quote.clientEmail, client.email);
@@ -127,7 +128,10 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.notEqual(primary[0].client.clientId, primary[1].client.clientId);
     assert.equal((await expect('/clients', 'GET', admin)).clients.length, 2);
     assert.equal(await Quote.countDocuments(), 2);
-    const draft = (await expect('/quotes', 'POST', admin, { ...primary[0].quoteInput, sendToClient: false, creationKey: randomUUID() }, 201)).quote;
+    const draft = (await expect('/quotes', 'POST', admin, {
+      ...primary[0].quoteInput, createdDate: '2027-01-01', sendToClient: false, creationKey: randomUUID(),
+    }, 201)).quote;
+    assert.equal(draft.quoteNumber, 'QUO100201JAN27');
     await expect('/clients', 'POST', primary[0].client, { name: 'Forbidden' }, 403);
     await expect('/quotes', 'POST', primary[0].client, primary[0].quoteInput, 403);
 
@@ -201,6 +205,32 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.equal((await request(`/quotes/portal/${primary[0].quote._id}/pdf`, 'GET', primary[1].client)).status, 404);
     assert.equal((await request(`/quotes/${primary[0].quote._id}/pdf`, 'GET', employee)).status, 404);
 
+    await t.test('draft invoice review is private, read-only and keeps the quotation PDF available', async () => {
+      const pdf = `/quotes/${draft._id}/pdf`;
+      const preview = `${pdf}?document=invoice-preview`;
+      const saved = await Quote.findById(draft._id).lean();
+      const queued = await queue.getJobCounts();
+      for (const [staff, download] of [[admin, false], [delegated, true]]) {
+        const response = await request(`${preview}&download=${download}`, 'GET', staff);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('content-type'), 'application/pdf');
+        assert.match(response.headers.get('cache-control'), /private, no-store/);
+        assert.equal(response.headers.get('content-disposition'),
+          `${download ? 'attachment' : 'inline'}; filename="Beltus-Draft-Invoice-${draft.quoteNumber}.pdf"`);
+        const buffer = Buffer.from(await response.arrayBuffer());
+        assertClientTemplate(buffer);
+        assert.ok(buffer.includes(Buffer.from(`Draft invoice - ${draft.quoteNumber}`)));
+      }
+      const quotation = await request(pdf, 'GET', admin);
+      assertClientTemplate(Buffer.from(await quotation.arrayBuffer()), 'Quotation');
+      assert.equal((await request(preview, 'GET', employee)).status, 404);
+      assert.equal((await request(preview, 'GET', primary[0].client)).status, 403);
+      assert.equal((await request(`/quotes/portal/${draft._id}/pdf?document=invoice-preview`, 'GET', primary[0].client)).status, 404);
+      assert.equal((await request(`/quotes/${primary[0].quote._id}/pdf?document=invoice-preview`, 'GET', admin)).status, 409);
+      assert.deepEqual(await Quote.findById(draft._id).lean(), saved);
+      assert.deepEqual(await queue.getJobCounts(), queued);
+    });
+
     assert.equal(await Invoice.countDocuments(), 0);
     assert.equal(invoices.length, 0);
     for (const [index, { client, quote }] of primary.entries()) {
@@ -217,7 +247,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(result.invoice.clientId, client.id);
         assert.equal(result.invoice.clientAddress, client.billingAddress);
         assert.equal(result.invoice.quotationDate, quote.createdDate);
-        assert.match(invoiceNumber, /^INV\d{2}[A-Z]{3}\d{2}(-\d+)?$/);
+        assert.equal(invoiceNumber, formatDocumentNumber('INV', 1000 + index, new Date(result.invoice.issuedAt)));
+        assert.equal(result.invoice.quoteNumber, quote.quoteNumber);
         assert.equal(result.invoice.total, quote.total);
         const message = invoices.at(-1);
         assert.equal(message.to, client.email);
@@ -258,6 +289,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const before = invoices.length;
       const result = await expect(issue, 'POST', delegated, { clientId: primary[0].client.id, email: 'override@example.invalid' });
       const { invoice } = result;
+      assert.equal(invoice.invoiceNumber, formatDocumentNumber('INV', 1002, new Date(invoice.issuedAt)));
+      assert.equal(invoice.quoteNumber, 'QUO100312DEC26');
       assert.equal(result.quote.status, 'Invoiced');
       assert.equal(result.quote.acceptedAt, null);
       assert.equal(invoice.acceptedAt, null);
@@ -286,6 +319,21 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.equal((await expect(issue, 'POST', admin)).invoice.invoiceNumber, invoice.invoiceNumber);
       assert.equal(invoices.length, before + 1);
       assert.equal(await Invoice.countDocuments({ quoteId: quote._id }), 1);
+    });
+
+    await t.test('parallel submissions allocate one serial per distinct quote across dates', async () => {
+      const input = { ...primary[0].quoteInput, sendToClient: false, creationKey: randomUUID() };
+      const submit = (body) => request('/quotes', 'POST', admin, body);
+      const duplicated = await Promise.all([submit(input), submit(input)]);
+      assert.deepEqual(duplicated.map(({ status }) => status).sort(), [200, 201]);
+      for (const response of duplicated) {
+        assert.equal((await response.json()).data.quote.quoteNumber, 'QUO100412DEC26');
+      }
+      const quotes = await Promise.all(['2026-12-31', '2027-01-01'].map((createdDate) =>
+        expect('/quotes', 'POST', admin, { ...input, createdDate, creationKey: randomUUID() }, 201)));
+      assert.deepEqual(quotes.map(({ quote }) => quote.quoteNumber.slice(0, -7)).sort(), ['QUO1005', 'QUO1006']);
+      assert.ok(quotes[0].quote.quoteNumber.endsWith('31DEC26'));
+      assert.ok(quotes[1].quote.quoteNumber.endsWith('01JAN27'));
     });
 
     await t.test('a pending quote email is superseded and direct invoice email can be retried without a second invoice', async () => {

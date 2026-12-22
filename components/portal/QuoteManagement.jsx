@@ -19,6 +19,7 @@ const dateInput = (value) => indiaDay.format(value ? new Date(value) : new Date(
 const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
 const senderName = (quote) => quote.sentByName || quote.createdByName || (quote.sentByRole === 'Employee' || quote.createdByRole === 'Employee' ? 'Employee' : 'Admin');
 const senderEmail = (quote) => quote.sentByEmail || quote.createdByEmail || '';
+const canReviewInvoice = (quote) => quote.status === 'Draft' && !quote.invoiceNumber;
 const emptyItem = () => ({ title: '', description: '', quantity: '1', adjustmentPercent: '0', rate: '', taxable: true, packageId: '', packageName: '' });
 const defaultForm = () => {
   const today = new Date();
@@ -84,11 +85,15 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
 
-  const printQuote = async (quote, quotation = false) => {
+  const printQuote = async (quote, options) => {
     setError('');
     try {
-      await openQuotePdf(quote, { quotation });
+      await openQuotePdf(quote, options);
     } catch (pdfError) {
+      if (options?.invoicePreview && pdfError.status === 409) {
+        setError('The draft is no longer available for review. Refresh the quote list to check its status.');
+        return;
+      }
       setError(pdfError.message || 'Could not open the PDF for printing.');
     }
   };
@@ -238,7 +243,11 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       if (!editingQuote) {
         resetFilters(); setSelectedIds([]);
       }
-      showDelivery(result, sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
+      if (canReviewInvoice(result.quote)) {
+        setNotice(`Draft ${result.quote.quoteNumber} saved. Select Review invoice to preview the invoice PDF.`);
+      } else {
+        showDelivery(result, sendToClient ? `Quote ${result.quote.quoteNumber} is available in the Client Portal. Check its email status in the list.` : `Quote ${result.quote.quoteNumber} saved.`);
+      }
     } catch (saveError) { setError(quoteSaveError(saveError)); }
     finally { setSaving(false); }
   };
@@ -276,6 +285,12 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     } finally { setBillingId(null); }
   };
   const invoiceButton = (quote) => {
+    if (canReviewInvoice(quote)) {
+      return <button type="button" className={`crm-secondary-button ${styles.reviewInvoice}`} disabled={bulkBusy}
+        title="Preview the invoice PDF without issuing or sending it" onClick={() => void printQuote(quote, { invoicePreview: true })}>
+        <ReceiptText size={15} /> Review invoice
+      </button>;
+    }
     if (!canSendInvoice(quote)) return null;
     const waiting = quote.quoteDelivery?.status === 'Sending';
     const label = hasInvoice(quote) ? 'Email invoice' : 'Send invoice';
@@ -544,8 +559,8 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
         </div>
         {viewingQuote.terms && <div className="crm-quote-view-terms"><strong>Terms & Conditions</strong><p>{viewingQuote.terms}</p></div>}
         <div className="crm-form-actions">
-          {hasInvoice(viewingQuote) && <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote, true)}><FileText size={14} /> Quotation PDF</button>}
-          <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote)}><Printer size={14} /> {hasInvoice(viewingQuote) ? 'Invoice PDF' : 'Print / Save PDF'}</button>
+          <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote, { quotation: true })}><FileText size={14} /> Quotation PDF</button>
+          {hasInvoice(viewingQuote) && <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote)}><Printer size={14} /> Invoice PDF</button>}
           {invoiceButton(viewingQuote)}
           {editableStatuses.includes(viewingQuote.status) && <button className="crm-primary-button" type="button" onClick={() => { setViewingId(null); openEdit(viewingQuote); }}><Pencil size={14} /> Edit quote</button>}
         </div>

@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { documentPrefix } from '../src/services/billing-number.service.js';
+import { formatDocumentNumber } from '../src/services/billing-number.service.js';
 import { inWords, pricedItems } from '../src/services/billing-values.js';
 import { itemContent } from '../src/config/quote-content.mjs';
 import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
+import { drawInvoice } from '../src/services/invoice-layout.js';
 
-test('document dates use the Indian day and three-letter months', () => {
-  assert.equal(documentPrefix('QUO', new Date('2026-12-21T18:30:00Z')), 'QUO22DEC26');
-  assert.equal(documentPrefix('INV', new Date('2026-09-02T18:29:59Z')), 'INV02SEP26');
+test('document numbers put the serial before the Indian date, including at midnight and year-end', () => {
+  assert.equal(formatDocumentNumber('QUO', 1000, new Date('2026-12-21T18:30:00Z')), 'QUO100022DEC26');
+  assert.equal(formatDocumentNumber('INV', 1000, new Date('2026-09-02T18:29:59Z')), 'INV100002SEP26');
+  assert.equal(formatDocumentNumber('INV', 1001, new Date('2026-12-31T18:30:00Z')), 'INV100101JAN27');
+  assert.equal(formatDocumentNumber('QUO', 10000, new Date('2027-01-01')), 'QUO1000001JAN27');
 });
 
 test('item shares reconcile to the invoice with mixed taxes and fractional discounts', () => {
@@ -26,9 +29,170 @@ test('a pricing and description pair for each package preserves the original fea
     description: features.join(', '), packageDetails: { features, priceType: 'One-time' } };
   assert.deepEqual(itemContent(item).features, features);
   assert.equal(itemContent(item).custom, '');
-  const pdf = await generateQuotePdf({ title: 'Two services', quoteNumber: 'QUO22DEC26', items: [item, item],
+  const pdf = await generateQuotePdf({ title: 'Two services', quoteNumber: 'QUO100022DEC26', items: [item, item],
     subtotal: 2000, total: 2000, clientName: 'Test client', createdDate: '2026-12-22' });
   assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 4);
+});
+
+test('a draft invoice is clearly marked and has no issue date, issuer or permanent number', () => {
+  const record = {
+    invoicePreview: true, quoteNumber: 'QUO100022DEC26', createdDate: '2026-12-22', createdByName: 'Admin',
+    sentByName: 'Previous sender', items: [{ title: 'Hosting', quantity: 1, rate: 100 }], subtotal: 100, total: 100,
+  };
+  const text = [];
+  drawInvoice({
+    page() {}, rect() {}, rule() {}, block() {}, moveDown() {}, check() {},
+    wrap: (value) => [value], text: (value) => text.push(String(value)),
+  }, record, pricedItems(record));
+  for (const label of ['DRAFT INVOICE', 'FOR REVIEW ONLY', 'Unassigned', 'Not issued', 'Prepared by Admin',
+    record.quoteNumber, 'Hosting', '₹100.00']) assert.ok(text.includes(label), label);
+  assert.doesNotMatch(text.join(' '), /Issued by|INV\d+|undefined/);
+});
+
+test('compact customer details, phone below address and at most four actual description points per item', () => {
+  const quoteNumber = 'QUO22DEC26-03';
+  const descriptions = [
+    { description: 'Design\nHosting\nSupport\nLaunch' },
+    { description: '• Design • Hosting • Support • Launch' },
+    { packageDetails: { features: ['Design', 'Hosting', 'Support', 'Launch', 'Maintenance'] } },
+    { description: 'Hosting' },
+    { description: '' },
+  ];
+  for (const count of [1, 2, 3, 6, 7, 10, 11, 100]) {
+    const text = [];
+    const checks = [];
+    const boxes = [];
+    const fields = new Map();
+    const layout = {
+      page() {}, moveDown() {}, rule() {},
+      rect: (...args) => boxes.push(args),
+      text(value) {
+        if (/^Service \d+$/.test(value)) checks.push(0);
+        text.push(String(value));
+      },
+      block(value, x, y, width, height) {
+        fields.set(value, { x, y, width, height });
+        text.push(value);
+      },
+      wrap: (value) => value.split('\n'),
+      check: () => { checks[checks.length - 1]++; },
+    };
+    const items = Array.from({ length: count }, (_, i) => ({
+      title: `Service ${i}`, quantity: 1, amount: 100, rate: 100, ...descriptions[i % descriptions.length],
+    }));
+    const record = { quoteNumber, items, total: 100 * count, clientName: 'Test client',
+      clientPhone: '5550100', clientEmail: 'client@example.invalid', clientAddress: count === 2 ? 'Test Road\nKolkata' : 'Test Road' };
+    drawInvoice(layout, record, pricedItems(record));
+    assert.equal(checks.length, count);
+    assert.deepEqual(checks, items.map((_, i) => [4, 4, 4, 1, 0][i % descriptions.length]));
+    assert.ok(!text.includes('Maintenance'));
+    const address = fields.get(record.clientAddress);
+    const phone = fields.get(record.clientPhone);
+    const email = fields.get(record.clientEmail);
+    assert.equal(phone.x, address.x);
+    assert.ok(phone.y >= address.y + address.height);
+    assert.ok(email.y >= phone.y + phone.height);
+    assert.deepEqual(text.slice(text.indexOf('Customer Details'), text.indexOf('Customer Details') + 9), [
+      'Customer Details', 'Customer name', record.clientName, 'Billing address', record.clientAddress,
+      'Phone', record.clientPhone, 'Email', record.clientEmail,
+    ]);
+    const customerBox = boxes.find(([x, y, w]) => x < 30 && y === 355 && w > 1000);
+    assert.ok(customerBox && customerBox[3] <= (count === 2 ? 165 : 145));
+    assert.ok(email.y + email.height <= customerBox[1] + customerBox[3]);
+    assert.ok(boxes.some(([, y, width]) => y === customerBox[1] + customerBox[3] && width > 1000),
+      'The items table should use the space saved by the shorter customer section');
+    for (const value of ['Customer Details', record.clientName, record.clientAddress, record.clientPhone, record.clientEmail]) {
+      assert.ok(text.includes(value));
+    }
+    assert.equal(text.filter((s) => s?.includes(quoteNumber)).length, 1);
+    assert.doesNotMatch(text.join(' '), /package details|in quotation|see quotation|full item details/i);
+    assert.deepEqual(text.slice(text.indexOf('Design'), text.indexOf('Design') + 4), ['Design', 'Hosting', 'Support', 'Launch']);
+  }
+});
+
+test('multi-item invoices keep the single-item column boundaries and stack points under each title', () => {
+  const item = { title: 'Service', quantity: 2, rate: 100, description: 'Design\nHosting\nSupport\nLaunch' };
+  function render(count) {
+    const record = { items: Array(count).fill(item), total: count * 200 };
+    const columns = [];
+    const rows = [];
+    let bottom;
+    drawInvoice({
+      page(extra) { bottom = 931 + extra; },
+      moveDown() {}, rule() {}, block() {},
+      wrap: (value) => [value],
+      rect(x, y, width, height) {
+        if (width < 2 && y + height === bottom) columns.push(x);
+      },
+      text(value, x, y, width) {
+        if (value === 'Service') rows.push({ y, cells: [], points: [] });
+        const row = rows.at(-1);
+        if (row && row.y === y) row.cells.push([x, width]);
+        if (['Design', 'Hosting', 'Support', 'Launch'].includes(value)) {
+          assert.ok(x > columns[0] && x + width < columns[1]);
+          assert.equal(y, row.points.at(-1));
+        }
+      },
+      check(x, y) {
+        const row = rows.at(-1);
+        assert.ok(x > columns[0] && x < columns[1]);
+        assert.ok(y > (row.points.at(-1) ?? row.y));
+        row.points.push(y);
+      },
+    }, record, pricedItems(record));
+    assert.equal(columns.length, 7);
+    assert.equal(rows.length, count);
+    for (const [i, row] of rows.entries()) {
+      assert.equal(row.cells.length, 7);
+      assert.equal(row.points.length, 4);
+      assert.ok(row.points.at(-1) < (rows[i + 1]?.y ?? bottom));
+    }
+    return { columns, rows };
+  }
+  const single = render(1);
+  for (const count of [2, 3, 4, 7, 100]) {
+    const { columns, rows } = render(count);
+    assert.deepEqual(columns, single.columns);
+    for (const row of rows) assert.deepEqual(row.cells, single.rows[0].cells);
+  }
+});
+
+test('invoice checklists keep only the first four points from saved, custom and legacy descriptions', () => {
+  const features = Array.from({ length: 39 }, (_, i) => `Design, test and publish page ${i + 1}`);
+  const addition = 'Review the complete website with the client and prepare handover documents';
+  features[1] = addition;
+  const manual = ['Analytics', 'Search', 'Reporting', 'Training', 'Follow-up', 'Support'];
+  const service = { quantity: 1, rate: 100, amount: 100 };
+  const items = [
+    { ...service, title: 'Website', packageDetails: { features }, description: features.join('\n') },
+    { ...service, title: 'Consulting', description: manual.join(' • ') },
+    { ...service, title: 'Legacy', packageId: 'saved', description: manual.join(', ') },
+  ];
+  for (const count of [1, 2, 3]) {
+    const record = { items: items.slice(0, count), total: 100 * count };
+    const printed = [];
+    let pageCount = 0;
+    let bottom;
+    let reading = false;
+    drawInvoice({
+      page(extra) { pageCount++; bottom = 931 + extra; },
+      rect() {}, block() {}, rule() {}, moveDown() {},
+      wrap(value) { return value === addition ? [value.slice(0, 36), value.slice(36)] : [value]; },
+      check(x, y) {
+        assert.ok(x > 79 && x < 418 && y >= 524 && y < bottom);
+        printed.push('');
+        reading = true;
+      },
+      text(value, x, y, width, size) {
+        if (x === 33 || String(value).startsWith('Total items')) reading = false;
+        if (!reading) return;
+        assert.ok(x > 79 && x + width <= 418 && y + size <= bottom);
+        printed[printed.length - 1] += value;
+      },
+    }, record, pricedItems(record));
+    assert.equal(pageCount, 1);
+    assert.deepEqual(printed, [...features.slice(0, 4), ...Array(count - 1).fill(manual.slice(0, 4)).flat()]);
+  }
 });
 
 test('invoices stay on one page for long packages, notes, terms and large orders', async () => {
@@ -39,7 +203,7 @@ test('invoices stay on one page for long packages, notes, terms and large orders
   };
   for (const count of [1, 2, 10, 11, 100]) {
     const pdf = await generateQuotePdf({
-      documentType: 'Invoice', invoiceNumber: 'INV22DEC26', quoteNumber: 'QUO22DEC26',
+      documentType: 'Invoice', invoiceNumber: 'INV100022DEC26', quoteNumber: 'QUO100122DEC26',
       title: 'Website project', issuedAt: '2026-12-22', clientName: 'Test client',
       terms: 'Payment condition.\n'.repeat(250), description: 'Project notes. '.repeat(650),
       items: Array.from({ length: count }, (_, i) => ({ ...item, title: `Service ${i + 1}` })),
