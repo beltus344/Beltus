@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 import { authenticate } from '../middleware/authenticate.js';
-import { nextDocumentNumber } from '../services/billing-number.service.js';
+import { nextDocumentNumber, previewInvoiceNumber } from '../services/billing-number.service.js';
 import { snapshotPackages } from '../services/billing-package.service.js';
 import { Quote } from '../models/quote.model.js';
 import { Package } from '../models/package.model.js';
@@ -225,15 +225,19 @@ async function sendQuotePdf(request, response, record) {
     if (record.status !== 'Draft' || record.invoiceNumber) {
       throw new HttpError(409, 'INVOICE_PREVIEW_UNAVAILABLE', 'Only unbilled drafts can be reviewed. Refresh the quote list.');
     }
-    // Render a read-only snapshot. Issuing an invoice also allocates a permanent number.
-    quote = { ...record, ...await invoiceContact(record.clientId), documentType: 'Invoice', invoicePreview: true };
+    const contact = await invoiceContact(record.clientId);
+    const issuedAt = new Date();
+    quote = {
+      ...record, ...contact, documentType: 'Invoice', issuedAt,
+      invoiceNumber: await previewInvoiceNumber(issuedAt),
+      sentByName: record.sentByName || record.createdByName,
+    };
   } else if (billedStatuses.includes(record.status) && request.query.document !== 'quotation') {
     const billed = await billedQuote(record);
     quote = invoiceDocument(billed.quote, billed.invoice);
   }
   const buffer = await generateClientPdf(quote);
-  const number = quote.invoicePreview ? `Draft-Invoice-${quote.quoteNumber}`
-    : quote.documentType === 'Invoice' ? quote.invoiceNumber : quote.quoteNumber;
+  const number = quote.documentType === 'Invoice' ? quote.invoiceNumber : quote.quoteNumber;
   const safeNumber = String(number).replace(/[^a-zA-Z0-9_-]/g, '');
   const mode = request.query.download === 'true' ? 'attachment' : 'inline';
   response.set({

@@ -136,24 +136,14 @@ export function drawInvoice(layout, record, items) {
   const tableTop = tableHeader + 37;
   const table = planRows(layout, items, tableTop);
   page(table.extra);
-  if (record.invoicePreview) {
-    // Cover the template's original-recipient label as well as its invoice title.
-    rect(29, 28, 1001, 38, '#FFF1E6');
-    text('DRAFT INVOICE', 310, 28, 436, 27, 'bold', orange, 'center');
-    text('FOR REVIEW ONLY', 764, 36, 248, 16, 'bold', muted, 'right');
-    text('Unassigned', 532, 102, 229, 19, 'medium', muted);
-    text('Not issued', 790, 102, 230, 19, 'medium', muted);
-  } else {
-    text(record.invoiceNumber, 532, 102, 229, 20, 'bold', orange);
-    text(dateLabel(record.issuedAt || record.acceptedAt), 790, 102, 230, 19, 'medium');
-  }
+  text(record.invoiceNumber, 532, 102, 229, 20, 'bold', orange);
+  text(dateLabel(record.issuedAt || record.acceptedAt), 790, 102, 230, 19, 'medium');
   text(record.quoteNumber, 532, 170, 229, 19, 'bold');
   text(dateLabel(record.quotationDate || record.createdDate), 790, 170, 230, 19, 'medium');
   text('INR', 536, 217, 264, 15, 'bold', orange);
   text(record.clientCode || '', 800, 217, 212, 15, 'medium', muted, 'right');
   block(record.title, 536, 250, 478, 61, 23, 'bold');
-  const byline = record.invoicePreview ? record.createdByName && 'Prepared by ' + record.createdByName
-    : record.sentByName && 'Issued by ' + record.sentByName;
+  const byline = record.sentByName && 'Issued by ' + record.sentByName;
   text([record.clientCompany, byline].filter(Boolean).join('   ·   '),
     536, 318, 475, 16, 'medium', muted);
   customerDetails(layout, record, addressHeight, tableHeader);

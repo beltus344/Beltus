@@ -6,8 +6,7 @@ import { pricedItems } from './billing-values.js';
 
 export async function generateQuotePdf(record) {
   const invoice = record.documentType === 'Invoice';
-  const number = record.invoicePreview ? `Draft invoice - ${record.quoteNumber}`
-    : invoice ? record.invoiceNumber : record.quoteNumber;
+  const number = invoice ? record.invoiceNumber : record.quoteNumber;
   const doc = new PDFDocument({
     size: 'A4', margin: 0, bufferPages: true, autoFirstPage: false,
     ...(invoice && { pdfVersion: '1.6' }),

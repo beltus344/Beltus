@@ -205,21 +205,23 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     assert.equal((await request(`/quotes/portal/${primary[0].quote._id}/pdf`, 'GET', primary[1].client)).status, 404);
     assert.equal((await request(`/quotes/${primary[0].quote._id}/pdf`, 'GET', employee)).status, 404);
 
-    await t.test('draft invoice review is private, read-only and keeps the quotation PDF available', async () => {
+    await t.test('private review shows the next invoice number without issuing or reserving it', async () => {
       const pdf = `/quotes/${draft._id}/pdf`;
       const preview = `${pdf}?document=invoice-preview`;
       const saved = await Quote.findById(draft._id).lean();
       const queued = await queue.getJobCounts();
       for (const [staff, download] of [[admin, false], [delegated, true]]) {
         const response = await request(`${preview}&download=${download}`, 'GET', staff);
+        const expected = formatDocumentNumber('INV', 1000, new Date(response.headers.get('date')));
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('content-type'), 'application/pdf');
         assert.match(response.headers.get('cache-control'), /private, no-store/);
         assert.equal(response.headers.get('content-disposition'),
-          `${download ? 'attachment' : 'inline'}; filename="Beltus-Draft-Invoice-${draft.quoteNumber}.pdf"`);
+          `${download ? 'attachment' : 'inline'}; filename="Beltus-${expected}.pdf"`);
         const buffer = Buffer.from(await response.arrayBuffer());
         assertClientTemplate(buffer);
-        assert.ok(buffer.includes(Buffer.from(`Draft invoice - ${draft.quoteNumber}`)));
+        assert.ok(buffer.includes(Buffer.from(`${expected} - ${draft.title}`)));
+        assert.doesNotMatch(buffer.toString('latin1'), /draft invoice|for review only/i);
       }
       const quotation = await request(pdf, 'GET', admin);
       assertClientTemplate(Buffer.from(await quotation.arrayBuffer()), 'Quotation');
@@ -274,6 +276,14 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(invoices.length, before + 1);
       });
     }
+
+    await t.test('review refreshes the number after other invoices have been issued', async () => {
+      const response = await request(`/quotes/${draft._id}/pdf?document=invoice-preview`, 'GET', admin);
+      assert.equal(response.status, 200);
+      const expected = formatDocumentNumber('INV', 1002, new Date(response.headers.get('date')));
+      assert.equal(response.headers.get('content-disposition'), `inline; filename="Beltus-${expected}.pdf"`);
+      assert.equal(await Invoice.countDocuments(), 2);
+    });
 
     await t.test('only an admin can directly invoice a sent quote, with one PDF and no recorded acceptance', async () => {
       const { client, quoteInput } = primary[1];

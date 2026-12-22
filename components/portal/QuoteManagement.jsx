@@ -287,7 +287,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const invoiceButton = (quote) => {
     if (canReviewInvoice(quote)) {
       return <button type="button" className={`crm-secondary-button ${styles.reviewInvoice}`} disabled={bulkBusy}
-        title="Preview the invoice PDF without issuing or sending it" onClick={() => void printQuote(quote, { invoicePreview: true })}>
+        title="Preview the invoice without sending it. The number and date may change before issue." onClick={() => void printQuote(quote, { invoicePreview: true })}>
         <ReceiptText size={15} /> Review invoice
       </button>;
     }

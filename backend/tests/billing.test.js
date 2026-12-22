@@ -34,19 +34,20 @@ test('a pricing and description pair for each package preserves the original fea
   assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 4);
 });
 
-test('a draft invoice is clearly marked and has no issue date, issuer or permanent number', () => {
+test('invoice review shows the invoice number and Indian issue date in the standard layout', () => {
   const record = {
-    invoicePreview: true, quoteNumber: 'QUO100022DEC26', createdDate: '2026-12-22', createdByName: 'Admin',
-    sentByName: 'Previous sender', items: [{ title: 'Hosting', quantity: 1, rate: 100 }], subtotal: 100, total: 100,
+    status: 'Draft', documentType: 'Invoice', quoteNumber: 'QUO100022DEC26', createdDate: '2026-12-22',
+    invoiceNumber: 'INV100123DEC26', issuedAt: new Date('2026-12-22T18:30:00Z'),
+    sentByName: 'Admin', items: [{ title: 'Hosting', quantity: 1, rate: 100 }], subtotal: 100, total: 100,
   };
   const text = [];
   drawInvoice({
     page() {}, rect() {}, rule() {}, block() {}, moveDown() {}, check() {},
     wrap: (value) => [value], text: (value) => text.push(String(value)),
   }, record, pricedItems(record));
-  for (const label of ['DRAFT INVOICE', 'FOR REVIEW ONLY', 'Unassigned', 'Not issued', 'Prepared by Admin',
-    record.quoteNumber, 'Hosting', '₹100.00']) assert.ok(text.includes(label), label);
-  assert.doesNotMatch(text.join(' '), /Issued by|INV\d+|undefined/);
+  for (const label of [record.invoiceNumber, '23 Dec 2026', 'Issued by Admin', record.quoteNumber,
+    '22 Dec 2026', 'Hosting', '₹100.00']) assert.ok(text.includes(label), label);
+  assert.doesNotMatch(text.join(' '), /draft invoice|for review only|unassigned|not issued|prepared by|undefined/i);
 });
 
 test('compact customer details, phone below address and at most four actual description points per item', () => {
