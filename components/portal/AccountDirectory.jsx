@@ -80,8 +80,8 @@ function Status({ value }) {
 function Contact({ account }) {
   const { email, phone, invitationStatus } = account;
   return <div className={styles.contact}>
-    <a href={'mailto:' + email}><Mail size={15} /><span>{email}</span></a>
-    {phone && <a href={'tel:' + phone.replace(/[^\d+]/g, '')}><Phone size={15} /><span>{phone}</span></a>}
+    <a href={'mailto:' + email} title={email}><Mail size={15} /><span>{email}</span></a>
+    {phone && <a href={'tel:' + phone.replace(/[^\d+]/g, '')} title={phone}><Phone size={15} /><span>{phone}</span></a>}
     {invitationStatus && <small data-state={invitationStatus}>
       {invitationStatus === 'Sent' && <CircleCheck size={13} />}Sign-in email: {invitationStatus}
     </small>}
@@ -97,13 +97,17 @@ function ProfileLink({ account, onView, className, children, config }) {
 }
 
 function Identity({ account, config, card = false }) {
+  const subtitle = config.subtitle(account);
   return <>
-    <DirectoryAvatar account={account} size={card ? 88 : 44} />
-    <span><strong>{account.name}</strong><small>{config.subtitle(account)}</small></span>
+    <DirectoryAvatar account={account} size={card ? 112 : 44} />
+    <span><strong title={account.name}>{account.name}</strong><small title={subtitle}>{subtitle}</small></span>
   </>;
 }
 
 function AccountCard({ account, actions, tone, config }) {
+  const detail = config.detail(account);
+  const actionLabel = actions.edit ? 'Edit details' : 'Create quote';
+  const onAction = actions.edit ?? actions.quote;
   return <article className={styles.card} data-tone={tone} aria-label={account.name}>
     <div className={styles.cover}>
       <svg viewBox="0 0 360 100" preserveAspectRatio="none" aria-hidden="true">
@@ -116,15 +120,16 @@ function AccountCard({ account, actions, tone, config }) {
     <div className={styles.identity}><Identity config={config} account={account} card /></div>
     <span className={styles.identifier}>{account[config.idKey]}</span>
     <div className={styles.info}>
-      <span><Building2 size={15} />{config.detail(account)}</span>
+      <span><Building2 size={15} /><span title={detail}>{detail}</span></span>
       <Contact account={account} />
     </div>
     <footer>
       <ProfileLink config={config} account={account} onView={actions.view} className={styles.profileLink}>
         View profile <ArrowUpRight size={15} />
       </ProfileLink>
-      {actions.edit ? <button type="button" onClick={() => actions.edit(account)}><Pencil size={14} /> Edit details</button>
-        : <button type="button" onClick={() => actions.quote(account)}><Plus size={14} /> Create quote</button>}
+      <button type="button" aria-label={actionLabel} title={actionLabel} onClick={() => onAction(account)}>
+        {actions.edit ? <Pencil size={15} /> : <Plus size={15} />}<span>{actionLabel}</span>
+      </button>
     </footer>
   </article>;
 }
