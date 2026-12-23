@@ -9,5 +9,5 @@ export const metadata = buildMetadata({
 });
 
 export default function EmployeePaymentsPage() {
-  return <PortalDashboard initialSection="payroll" />;
+  return <PortalDashboard />;
 }

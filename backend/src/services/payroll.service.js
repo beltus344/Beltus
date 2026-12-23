@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
+import { calculatePayslip } from '../config/payslip-calculation.mjs';
 import { employeeAccess } from './page-access.service.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
@@ -117,13 +118,17 @@ export async function issuePayslip(input, actor, session) {
   if (!person) throw payrollError(404, 'Active employee not found.');
 
   const settings = await PayrollSettings.findById('payroll').session(session).lean();
-  const [year, month] = period.split('-').map(Number);
-  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const adjusted = template && calculatePayslip(period, structure.basic, template);
+  if (adjusted?.error) throw payrollError(422, adjusted.error);
   const salary = template ? {
     ...structure,
+    basic: adjusted.basic,
     currency: 'INR',
-    allowances: [{ label: 'Special Allowance', amount: template.specialAllowance }],
-    deductions: [{ label: 'PF - Employee (Ceiling)', amount: template.employeePf }, { label: 'Professional Tax', amount: template.professionalTax }],
+    allowances: template.specialAllowance == null ? [] : [{ label: 'Special Allowance', amount: adjusted.specialAllowance }],
+    deductions: [
+      { label: 'PF - Employee (Ceiling)', amount: template.employeePf },
+      { label: 'Professional Tax', amount: template.professionalTax },
+    ].filter(({ amount }) => amount != null),
   } : structure;
   const calculation = calculatePayroll(salary, !template && bonus ? [{ kind: 'bonus', type: 'Bonus', amount: bonus }] : []);
   if (calculation.net < 0) throw payrollError(422, 'Deductions cannot exceed gross salary.');
@@ -132,7 +137,15 @@ export async function issuePayslip(input, actor, session) {
     ...person, ...calculation,
     companyDetails: settings?.companyDetails || 'Beltus India Private Limited\n26 Chittaranjan Avenue, Kolkata 700012\nbeltus.in',
     issueRequestHash: requestHash, issuedStatus: status, dueDate: payment?.date || null,
-    ...(template && { designation: template.designation || person.designation, payslipTemplate: 'beltus-png-v1' }),
+    ...(template && {
+      designation: template.designation || person.designation, payslipTemplate: 'beltus-png-v1',
+      attendance: {
+        daysInMonth: adjusted.attendance.daysInMonth, daysPaid: adjusted.attendance.paid,
+        arrearsDaysPaid: adjusted.attendance.arrears, payableDays: adjusted.attendance.payableDays,
+        monthlyBasic: structure.basic, monthlyAllowance: template.specialAllowance,
+        unpaidAmount: adjusted.unpaidAmount, arrearsAmount: adjusted.arrearsAmount,
+      },
+    }),
   };
   const item = new PayrollItem({
     _id: id, employee, period, status, snapshot, approvedBy: actor.id,
@@ -140,7 +153,8 @@ export async function issuePayslip(input, actor, session) {
     delivery: { status: 'Pending', attempt: 1, updatedAt: new Date() },
   });
   item.pdf = template ? await renderPayslipTemplate(item, {
-    ...template, daysInMonth, slipNumber: template.slipNumber || `PS-${year}${String(month).padStart(2, '0')}-${person.employeeId}`,
+    ...template, daysInMonth: adjusted.attendance.daysInMonth,
+    daysPaid: template.leave?.lossOfPay?.availed != null ? adjusted.attendance.paid : template.daysPaid,
   }) : await payslipPdf(item, snapshot.companyDetails);
   await item.save({ session });
   await audit(actor, 'payslip.issued', id, null, { period, status, snapshot, payment }, session);

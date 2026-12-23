@@ -2,7 +2,12 @@
 
 import PortalAlert from './PortalAlert';
 
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  BadgeIndianRupee, CalendarDays, CheckCircle2, ChevronDown, CirclePlus, Download, Eye,
+  FileText, History, Landmark, Send, UserRound, Wallet, X,
+} from 'lucide-react';
+import { calculatePayslip, monthDays } from '@/backend/src/config/payslip-calculation.mjs';
 import { apiRequest } from '@/lib/api/client';
 import styles from './EmployeePayments.module.css';
 
@@ -10,8 +15,12 @@ const payslipCurrency = 'INR';
 const leaveTypes = [
   ['sick', 'Sick leave (SL)'], ['casual', 'Casual leave (CL)'], ['lossOfPay', 'Loss of pay (LOP)'],
 ];
-const leaveFields = [['opening', 'Entitled / Opening'], ['availed', 'Availed'], ['balance', 'Balance']];
+const leaveFields = [['opening', 'Opening'], ['availed', 'Availed'], ['balance', 'Balance']];
 const statusLabel = (status) => status === 'Approved' ? 'Pending payment' : status;
+const monthLabel = (period) => /^20\d{2}-(0[1-9]|1[0-2])$/.test(period) ? new Intl.DateTimeFormat('en-IN', {
+  month: 'long', year: 'numeric', timeZone: 'UTC',
+}).format(new Date(period + '-01T00:00:00Z')) : 'Select month';
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const utcDate = () => new Date().toISOString().slice(0, 10);
 
 const api = (path, options) => apiRequest(`/payroll${path}`, {
@@ -23,13 +32,14 @@ function moneyFormat(currency) {
 }
 
 function formatMoney(amount, currency) {
+  if (currency === payslipCurrency) return rupees.format(amount / 100);
   const formatter = moneyFormat(currency);
   return formatter.format(amount / 10 ** formatter.resolvedOptions().maximumFractionDigits);
 }
 
 function readAmount(value, currency) {
   if (!value) return 0;
-  const digits = moneyFormat(currency).resolvedOptions().maximumFractionDigits;
+  const digits = currency === payslipCurrency ? 2 : moneyFormat(currency).resolvedOptions().maximumFractionDigits;
   const [whole, fraction = ''] = String(value).split('.');
   if (!/^\d+(\.\d+)?$/.test(value) || fraction.length > digits) {
     throw new Error('Check the amounts and decimal places for the selected currency.');
@@ -41,16 +51,19 @@ function readAmount(value, currency) {
 
 function usePayrollData(path, version = 0) {
   const [state, setState] = useState({});
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     api(path, { signal: controller.signal }).then(
-      (data) => { if (!controller.signal.aborted) setState({ path, data }); },
-      (error) => { if (!controller.signal.aborted) setState({ path, error: error.message }); },
+      (data) => { if (!controller.signal.aborted) setState({ path, data, retry, version }); },
+      (error) => { if (!controller.signal.aborted) setState({ path, retry, version, error: error.message }); },
     );
     return () => controller.abort();
-  }, [path, version]);
-  return state.path === path ? state : { loading: Boolean(path) };
+  }, [path, version, retry]);
+  if (state.path !== path || state.retry !== retry) return { loading: Boolean(path) };
+  if (state.version !== version) return { data: state.data, loading: true };
+  return { ...state, reload: () => setRetry((value) => value + 1) };
 }
 
 function useAction() {
@@ -72,9 +85,11 @@ function useAction() {
 }
 
 function Notice({ resource, action }) {
-  const error = resource?.error || (action?.message?.error && action.message.text);
+  const error = action?.message?.error && action.message.text;
+  if (resource?.error) return <div className={styles.error} role="alert">{resource.error}
+    <Button onClick={resource.reload}>Try again</Button></div>;
   if (error) return <PortalAlert title="Salary and payslips" message={error} onDismiss={() => action?.setMessage(null)} />;
-  if (resource?.loading) return <p role="status">Loading…</p>;
+  if (resource?.loading && !resource.data) return <p role="status">Loading…</p>;
   if (action?.message?.text) return <PortalAlert title="Email verification" message={action.message.text} tone="success" onDismiss={() => action.setMessage(null)} />;
   return null;
 }
@@ -83,8 +98,11 @@ function Button({ children, primary, ...props }) {
   return <button type="button" className={primary ? 'crm-primary-button' : 'crm-secondary-button'} {...props}>{children}</button>;
 }
 
-function Field({ label, name, children, required = false }) {
-  return <label><span>{label}</span>{children || <input name={name} type="text" inputMode="decimal" pattern="[0-9]+(\.[0-9]+)?" placeholder="0" required={required} />}</label>;
+function Field({ label, name, value, onChange, children, required = false }) {
+  return <label><span>{label}{(required || children?.props?.required) && <span aria-hidden="true" className={styles.required}> *</span>}</span>{children || <span className={styles.amount}>
+    <span aria-hidden="true">₹</span><input name={name} value={value} onChange={onChange} type="text" inputMode="decimal"
+      pattern="[0-9]+(\.[0-9]{1,2})?" placeholder="0.00" title="Enter an amount with up to two decimal places" required={required} />
+  </span>}</label>;
 }
 
 function PdfLinks({ path, period, action }) {
@@ -98,132 +116,231 @@ function PdfLinks({ path, period, action }) {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
   return <div className={styles.actions}>
-    <a href={`/api/v1/payroll${path}`} target="_blank" rel="noopener noreferrer">View PDF</a>
-    <Button onClick={() => action.run(download)} disabled={action.busy}>Download PDF</Button>
+    <a href={`/api/v1/payroll${path}`} target="_blank" rel="noopener noreferrer"><Eye size={15} />View PDF</a>
+    <button type="button" onClick={() => action.run(download)} disabled={action.busy}><Download size={15} />Download PDF</button>
   </div>;
 }
 
-function payslipAmounts(form) {
-  const amount = (name) => readAmount(form.get(name), payslipCurrency);
+function payInputs(values) {
+  const day = (name) => values[name] ? Number(values[name]) : undefined;
+  const amount = (name) => values[name] ? readAmount(values[name], payslipCurrency) : undefined;
+  const leave = {};
+  for (const [key] of leaveTypes) {
+    const row = {};
+    for (const [field] of leaveFields) {
+      const count = day(key + '-' + field);
+      if (count != null) row[field] = count;
+    }
+    if (Object.keys(row).length) leave[key] = row;
+  }
   return {
-    basic: amount('basic'), specialAllowance: amount('specialAllowance'),
+    basic: amount('basic') ?? 0, specialAllowance: amount('specialAllowance'),
     employeePf: amount('employeePf'), professionalTax: amount('professionalTax'),
+    daysPaid: day('daysPaid'), arrearsDaysPaid: day('arrearsDaysPaid'),
+    leave: Object.keys(leave).length ? leave : undefined,
   };
 }
 
-function DayInput({ name, max = 366, required = false }) {
-  return <input name={name} type="number" step="0.01" min="0" max={max} inputMode="decimal" placeholder="0" required={required} />;
+function payPreview(period, values) {
+  try {
+    const { basic, ...payslip } = payInputs(values);
+    return calculatePayslip(period, basic, payslip);
+  } catch (error) {
+    return { error: error.message };
+  }
 }
 
-function SalaryForm({ people, action, onIssue }) {
+function leaveBalance(values, key) {
+  const opening = values[key + '-opening'];
+  const availed = values[key + '-availed'];
+  if (!opening) return '';
+  return String(Math.round((Number(opening) - Number(availed || 0)) * 100) / 100);
+}
+
+function LeaveTotals({ values }) {
+  const rows = leaveTypes.filter(([key]) => leaveFields.some(([field]) => values[key + '-' + field]));
+  if (!rows.length) return null;
+  return <table className={styles.leaveTotals} aria-label="Leave in days">
+    <thead><tr><th scope="col">Leave</th>{leaveFields.map(([field, label]) => <th key={field} scope="col">{label}</th>)}</tr></thead>
+    <tbody>{rows.map(([key, label]) => <tr key={key}>
+      <th scope="row">{label.split(' (')[0]}</th>
+      {leaveFields.map(([field]) => <td key={field}>
+        {values[key + '-' + field] || (field === 'balance' && leaveBalance(values, key)) || '—'}
+      </td>)}
+    </tr>)}</tbody>
+  </table>;
+}
+
+function DayInput({ max = 366, label, placeholder = '0', ...input }) {
+  return <input {...input} aria-label={label} type="number" step="0.01" min="0" max={max} inputMode="decimal" placeholder={placeholder} />;
+}
+
+function SectionTitle({ icon: Icon, children }) {
+  return <h2 className={styles.sectionTitle}><span><Icon size={18} aria-hidden="true" /></span>{children}</h2>;
+}
+
+function SalaryForm({ people, loading, action, onIssue }) {
   const [employeeId, setEmployeeId] = useState('');
   const [period, setPeriod] = useState(() => utcDate().slice(0, 7));
   const [paid, setPaid] = useState(false);
-  const [totals, setTotals] = useState(null);
+  const [values, setValues] = useState({});
   const person = people.find(({ id }) => id === employeeId);
-  const [year, month] = period.split('-').map(Number);
-  const daysInMonth = year && month ? new Date(Date.UTC(year, month, 0)).getUTCDate() : null;
-  const updatePreview = (event) => {
-    try {
-      const amounts = payslipAmounts(new FormData(event.currentTarget));
-      const gross = amounts.basic + amounts.specialAllowance;
-      const deducted = amounts.employeePf + amounts.professionalTax;
-      setTotals({ gross, deducted, net: gross - deducted });
-    } catch {
-      setTotals(null);
-    }
+  const daysInMonth = monthDays(period);
+  const totals = payPreview(period, values);
+  const { attendance, error } = totals;
+  const updatePay = (event) => {
+    const { name, value } = event.target;
+    setValues((previous) => {
+      const next = { ...previous, [name]: value };
+      // Editing loss of pay returns the day count to automatic mode, including across month changes.
+      if (name === 'lossOfPay-availed') delete next.daysPaid;
+      return next;
+    });
   };
+  const autoPaid = values['lossOfPay-availed'] && attendance && !attendance.error ? String(attendance.paid) : '';
+  const payField = (name) => ({ name, value: values[name] ?? (name === 'daysPaid' ? autoPaid : ''), onChange: updatePay });
   const submit = (event) => {
     event.preventDefault();
+    if (action.busy || !person || error || totals.net < 0) return;
     const element = event.currentTarget;
     const form = new FormData(element);
     action.run(() => {
       const get = (name) => String(form.get(name) || '').trim();
-      const { basic, ...components } = payslipAmounts(form);
+      const { basic, ...components } = payInputs(values);
       const identity = Object.fromEntries(['slipNumber', 'designation', 'pfNumber', 'uan', 'esicNumber', 'pan', 'bankName', 'bankAccount'].map((field) => [field, get(field)]));
-      const leave = Object.fromEntries(leaveTypes.map(([key]) => [
-        key, Object.fromEntries(leaveFields.map(([field]) => [field, Number(get(`${key}-${field}`))])),
-      ]));
       return api('/payslips', { method: 'POST', body: {
         employee: employeeId, period,
         structure: { basic, currency: payslipCurrency, allowances: [], deductions: [], method: get('method') },
-        payslip: { ...identity, ...components, leave, daysPaid: Number(get('daysPaid')), arrearsDaysPaid: Number(get('arrearsDaysPaid')) },
+        payslip: { ...identity, ...components },
         ...(paid && { payment: { date: get('paymentDate'), reference: get('reference') } }),
       } });
     }, (issued) => {
       element.reset();
       setEmployeeId('');
       setPaid(false);
-      setTotals(null);
+      setValues({});
       onIssue(issued);
     });
   };
 
-  return <form className={styles.form} onSubmit={submit} onChange={updatePreview}>
-    <Field label="Employee"><select name="employee" value={employeeId} onChange={(event) => {
-      setEmployeeId(event.target.value);
-      setPaid(false);
-      setTotals(null);
-    }} required>
-      <option value="">Select by employee name or ID</option>
-      {people.map(({ id, name, employeeId }) => <option key={id} value={id}>{employeeId} · {name}</option>)}
-    </select></Field>
-    <Field label="Salary month"><input type="month" name="period" value={period} onChange={(event) => setPeriod(event.target.value)}
-      pattern="[0-9]{4}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" required /></Field>
+  const available = people.length > 0;
+  const employeePrompt = loading ? 'Loading employees…' : available ? 'Select by name or employee ID' : 'No eligible employees';
+  const totalLabel = (key) => !error ? rupees.format(totals[key] / 100) : '—';
 
-    <Fragment key={employeeId}>
-      <Field label="Pay slip number"><input name="slipNumber" maxLength={48} placeholder="Leave blank to generate automatically" /></Field>
-      <Field label="Designation (optional)"><input name="designation" defaultValue={person?.designation ?? ''} maxLength={100} /></Field>
+  return <form onSubmit={submit} autoComplete="off">
+    <fieldset className={styles.builder} disabled={action.busy}>
+      <div className={styles.stack}>
+        <section className={styles.panel}>
+          <SectionTitle icon={UserRound}>Employee &amp; pay period</SectionTitle>
+          <div className={styles.form}>
+            <Field label="Employee">
+              <select name="employee" value={employeeId} disabled={!available} required onChange={(event) => {
+                setEmployeeId(event.target.value);
+                setPaid(false);
+                setValues({});
+              }}>
+                <option value="">{employeePrompt}</option>
+                {people.map(({ id, name, employeeId }) => <option key={id} value={id}>{name} · {employeeId}</option>)}
+              </select>
+            </Field>
+            <Field label="Salary month">
+              <input type="month" name="period" value={period} onChange={(event) => setPeriod(event.target.value)}
+                min="2000-01" max="2099-12" pattern="20[0-9]{2}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" required />
+            </Field>
+            <Field key={'designation-' + employeeId} label="Designation">
+              <input name="designation" defaultValue={person?.designation ?? ''} maxLength={100} placeholder="Employee designation" />
+            </Field>
+            <Field key={'number-' + employeeId} label="Payslip number">
+              <input name="slipNumber" maxLength={48} placeholder="Auto-generated" />
+            </Field>
+          </div>
+          <details className={styles.bank} key={employeeId} onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
+            <summary><Landmark size={16} aria-hidden="true" /> Bank &amp; statutory details <small>Optional</small><ChevronDown size={16} /></summary>
+            <p>Only the last four characters of the PAN and account number appear on the payslip.</p>
+            <div className={styles.form}>
+              <Field label="Bank name"><input name="bankName" maxLength={60} /></Field>
+              <Field label="Bank account number"><input name="bankAccount" inputMode="numeric" pattern="[0-9]{4,30}" maxLength={30} autoComplete="off" /></Field>
+              <Field label="PAN"><input name="pan" maxLength={10} pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" autoCapitalize="characters" autoComplete="off" /></Field>
+              <Field label="PF number"><input name="pfNumber" maxLength={40} /></Field>
+              <Field label="UAN"><input name="uan" inputMode="numeric" maxLength={20} /></Field>
+              <Field label="ESIC number"><input name="esicNumber" inputMode="numeric" maxLength={24} /></Field>
+            </div>
+          </details>
+        </section>
 
-      <fieldset className={`${styles.wide} ${styles.group}`}>
-        <legend>Employee and bank details (optional)</legend>
-        <p>PAN and bank account numbers appear with only their last four characters visible.</p>
-        <div className={styles.form}>
-          <Field label="PF number"><input name="pfNumber" maxLength={40} /></Field>
-          <Field label="UAN"><input name="uan" inputMode="numeric" maxLength={20} /></Field>
-          <Field label="ESIC number"><input name="esicNumber" inputMode="numeric" maxLength={24} /></Field>
-          <Field label="PAN"><input name="pan" maxLength={10} pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" autoCapitalize="characters" autoComplete="off" /></Field>
-          <Field label="Bank name"><input name="bankName" maxLength={60} /></Field>
-          <Field label="Bank account number"><input name="bankAccount" inputMode="numeric" pattern="[0-9]{4,30}" maxLength={30} autoComplete="off" /></Field>
+        <section className={styles.panel} key={'salary-' + employeeId}>
+          <SectionTitle icon={BadgeIndianRupee}>Earnings &amp; deductions</SectionTitle>
+          <div className={styles.form}>
+            <Field {...payField('basic')} label="Monthly basic salary" required />
+            <Field {...payField('specialAllowance')} label="Monthly special allowance" />
+            <Field {...payField('employeePf')} label="Employee PF contribution" />
+            <Field {...payField('professionalTax')} label="Professional tax" />
+          </div>
+        </section>
+
+        <section className={styles.panel} key={'attendance-' + employeeId}>
+          <SectionTitle icon={CalendarDays}>Attendance &amp; leave</SectionTitle>
+          <div className={styles.days}>
+            <Field label="Days in month"><input name="daysInMonth" value={daysInMonth || ''} readOnly /></Field>
+            <Field label="Days paid"><DayInput {...payField('daysPaid')}
+              max={attendance?.maxPaid ?? daysInMonth} placeholder={String(attendance?.maxPaid ?? daysInMonth)} /></Field>
+            <Field label="Arrears days paid"><DayInput {...payField('arrearsDaysPaid')} /></Field>
+          </div>
+          <p className={styles.dayNote}>Enter loss of pay to update <strong>Days paid</strong> automatically. Otherwise, a blank entry pays the full month.
+            Arrears add paid days.
+            Sick and casual leave are paid. PF and professional tax stay fixed.</p>
+          <table className={styles.leave}>
+            <thead><tr><th scope="col">Leave type</th>{leaveFields.map(([field, title]) => <th key={field} scope="col">{title}</th>)}</tr></thead>
+            <tbody>{leaveTypes.map(([key, label]) => <tr key={key}>
+              <th scope="row">{label}</th>
+              {leaveFields.map(([field, title]) => <td key={field}>
+                <DayInput {...payField(key + '-' + field)} label={label + ' ' + title}
+                  max={key === 'lossOfPay' && field === 'availed' ? daysInMonth : 366}
+                  placeholder={field === 'balance' ? leaveBalance(values, key) || '0' : '0'} />
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </section>
+      </div>
+
+      <aside className={styles.summary} aria-label="Payment summary">
+        <section className={styles.totals}>
+          <div className={styles.summaryTitle}><Wallet size={19} /><h2>Pay summary</h2></div>
+          <p>{monthLabel(period)}</p>
+          <strong>{person?.name || 'Select an employee'}</strong>
+          {person && <small>{person.employeeId}</small>}
+          <LeaveTotals values={values} />
+          <dl>
+            {attendance && !error && <>
+              <div><dt>Payable days</dt><dd>{attendance.payableDays} / {daysInMonth}</dd></div>
+              {(attendance.paid !== daysInMonth || attendance.arrears > 0) && <>
+                <div><dt>Monthly earnings</dt><dd>{totalLabel('monthlyGross')}</dd></div>
+                {attendance.paid !== daysInMonth && <div><dt>Unpaid days ({attendance.unpaidDays})</dt><dd>− {totalLabel('unpaidAmount')}</dd></div>}
+                {attendance.arrears > 0 && <div><dt>Arrears ({attendance.arrears} {attendance.arrears === 1 ? 'day' : 'days'})</dt><dd>+ {totalLabel('arrearsAmount')}</dd></div>}
+              </>}
+            </>}
+            <div><dt>Gross earnings</dt><dd>{totalLabel('gross')}</dd></div>
+            <div><dt>Total deductions</dt><dd>{totalLabel('deducted')}</dd></div>
+            <div aria-live="polite"><dt>Net pay</dt><dd>{totalLabel('net')}</dd></div>
+          </dl>
+        </section>
+        <div className={styles.payment} key={employeeId}>
+          <Field label="Pay mode"><input name="method" placeholder="e.g. Bank transfer" maxLength={80} required /></Field>
+          <label className={styles.check}><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} />
+            <span>Payment already made</span></label>
+          {paid && <>
+            <Field label="Payment date"><input name="paymentDate" type="date" max={utcDate()} defaultValue={utcDate()} required /></Field>
+            <Field label="Reference (optional)"><input name="reference" maxLength={100} /></Field>
+          </>}
+          {error && <p className={styles.error} role="alert">{error}</p>}
+          {totals?.net < 0 && <p className={styles.error} role="alert">Deductions cannot exceed gross salary.</p>}
+          <button className={styles.send} type="submit" disabled={!available || action.busy || Boolean(error) || totals.net < 0}>
+            <Send size={16} />{action.busy ? 'Generating…' : 'Generate & send payslip'}
+          </button>
+          <p>Publishes the PDF in the employee portal and sends it to the verified work email.</p>
         </div>
-      </fieldset>
-
-      <fieldset className={`${styles.wide} ${styles.group}`}>
-        <legend>Attendance and leave</legend>
-        <div className={styles.form}>
-          <Field label="Total days in month"><input name="daysInMonth" value={daysInMonth || ''} readOnly /></Field>
-          <Field label="Days paid"><DayInput name="daysPaid" max={daysInMonth || 31} required /></Field>
-          <Field label="Arrears days paid"><DayInput name="arrearsDaysPaid" /></Field>
-        </div>
-        {leaveTypes.map(([key, label]) => <fieldset className={styles.leave} key={key}>
-          <legend>{label}</legend>
-          {leaveFields.map(([field, title]) => <Field key={field} label={title}><DayInput name={`${key}-${field}`} /></Field>)}
-        </fieldset>)}
-      </fieldset>
-
-      <fieldset className={`${styles.wide} ${styles.group}`}>
-        <legend>Earnings and deductions (INR)</legend>
-        <div className={styles.form}>
-          <Field name="basic" label="Basic salary" required />
-          <Field name="specialAllowance" label="Special allowance" />
-          <Field name="employeePf" label="PF – employee contribution" />
-          <Field name="professionalTax" label="Professional tax" />
-        </div>
-      </fieldset>
-
-      <Field label="Pay mode"><input name="method" placeholder="e.g. Bank transfer" maxLength={80} required /></Field>
-      <label className={styles.check}><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} /><span>Payment has already been made</span></label>
-      {paid && <>
-        <Field label="Actual payment date"><input name="paymentDate" type="date" max={utcDate()} defaultValue={utcDate()} required /></Field>
-        <Field label="Payment reference (optional)"><input name="reference" maxLength={100} /></Field>
-      </>}
-    </Fragment>
-    {totals && <dl className={`${styles.totals} ${styles.wide}`}>
-      {[['Gross earnings', totals.gross], ['Total deductions', totals.deducted], ['Net pay', totals.net]].map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{formatMoney(value, payslipCurrency)}</dd></div>)}
-    </dl>}
-    {totals?.net < 0 && <p className={`${styles.error} ${styles.wide}`} role="alert">Deductions cannot exceed gross salary.</p>}
-    <div className={styles.wide}><Button primary type="submit" disabled={action.busy || totals?.net < 0}>{action.busy ? 'Generating…' : 'Generate and send salary slip'}</Button></div>
+      </aside>
+    </fieldset>
   </form>;
 }
 
@@ -234,68 +351,91 @@ const emailMessages = {
   'Needs review': 'Email delivery could not be confirmed. Check Brevo before sending it again.',
 };
 
-function IssuedSlip({ issued }) {
+function IssuedSlip({ issued, onClose }) {
   const [version, setVersion] = useState(0);
   const action = useAction();
-  const resource = usePayrollData(`/payslips/${issued.id}`, version);
+  const banner = useRef(null);
+  const resource = usePayrollData(version ? '/payslips/' + issued.id : null, version);
   const item = resource.data || issued;
   const email = item.emailStatus;
+  useEffect(() => { banner.current?.focus(); }, []);
   useEffect(() => {
-    if (!['Pending', 'Sending'].includes(email)) return;
-    const timer = window.setInterval(() => setVersion((value) => value + 1), 4000);
-    return () => window.clearInterval(timer);
-  }, [email]);
-  return <section className={`crm-panel ${styles.panel}`} aria-label="Issued salary slip">
-    <h2>Salary slip issued</h2>
-    <p>{item.name} · {item.employeeId} · {item.period} · {statusLabel(item.status)}</p>
-    <p role="status">{emailMessages[email] || email}</p>
+    if (resource.loading || resource.error || !['Pending', 'Sending'].includes(email)) return;
+    const timer = window.setTimeout(() => setVersion((value) => value + 1), 4000);
+    return () => window.clearTimeout(timer);
+  }, [email, resource.loading, resource.error, version]);
+  return <section ref={banner} tabIndex={-1} className={styles.issued} aria-label="Issued salary slip">
+    <div>
+      <h2><CheckCircle2 size={18} /> Salary slip issued</h2>
+      <p>{item.name} · {item.employeeId} · {monthLabel(item.period)} · {statusLabel(item.status)}</p>
+      <p role="status">{emailMessages[email] || email}</p>
+    </div>
+    <button type="button" className={styles.close} aria-label="Dismiss issued payslip" onClick={onClose}><X size={17} /></button>
     <Notice resource={resource.error ? resource : undefined} action={action} />
-    <PdfLinks path={`/items/${issued.id}/payslip`} period={item.period} action={action} />
-    {email === 'Failed' && <div><Button onClick={() => action.run(() => api(`/items/${issued.id}/retry-email`, { method: 'POST', body: {} }), () => setVersion((value) => value + 1))} disabled={action.busy}>Retry email</Button></div>}
+    <PdfLinks path={'/items/' + issued.id + '/payslip'} period={item.period} action={action} />
+    {email === 'Failed' && <Button onClick={() => action.run(() => api('/items/' + issued.id + '/retry-email', { method: 'POST', body: {} }), () => setVersion((value) => value + 1))} disabled={action.busy || resource.loading}>Retry email</Button>}
   </section>;
 }
 
-function SalaryHistory({ issued }) {
-  const [page, setPage] = useState(1);
-  const resource = usePayrollData(`/payslips?page=${page}&limit=20`, issued);
+function SalaryHistory({ resource, page, setPage }) {
   const action = useAction();
   const { items, total } = resource.data || {};
-  return <section className={`crm-panel ${styles.panel}`}>
-    <h2>Issued salary slips</h2>
+  return <section className={styles.panel}>
+    <SectionTitle icon={History}>Issued payslips</SectionTitle>
     <Notice resource={resource} action={action} />
-    {items && (items.length ? <ul className={styles.slips}>{items.map(({ _id, period, status, snapshot }) => <li key={_id}>
-      <div><strong>{snapshot.name} · {snapshot.employeeId}</strong><span>{period} · {statusLabel(status)} · {formatMoney(snapshot.payable, snapshot.currency)}</span></div>
-      <PdfLinks path={`/items/${_id}/payslip`} period={period} action={action} />
-    </li>)}</ul> : <p>No salary slips have been issued yet.</p>)}
+    {items && (items.length ? <ul className={styles.slips}>
+      {items.map(({ _id, period, status, snapshot }) => <li key={_id}>
+        <div><strong>{snapshot.name}</strong><span>{snapshot.employeeId} · {monthLabel(period)}</span></div>
+        <div className={styles.historyPay}>
+          <strong>{formatMoney(snapshot.payable, snapshot.currency)}</strong>
+          <span data-paid={status === 'Paid'}>{statusLabel(status)}</span>
+        </div>
+        <PdfLinks path={'/items/' + _id + '/payslip'} period={period} action={action} />
+      </li>)}
+    </ul> : <div className={styles.empty}><FileText size={28} /><p>No payslips have been issued yet.</p></div>)}
     {total > 20 && <div className={styles.actions}>
-      <Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+      <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
       <span>Page {page} of {Math.ceil(total / 20)}</span>
-      <Button disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</Button>
+      <button type="button" disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</button>
     </div>}
   </section>;
 }
 
-export function PayrollWorkspace({ access, userId }) {
+export function PayrollWorkspace({ canIssue, excludeUser }) {
   const [issued, setIssued] = useState(null);
-  const canIssue = access?.superAdmin || access?.page === 'manage';
+  const [showHistory, setShowHistory] = useState(false);
+  const [page, setPage] = useState(1);
+  const [version, setVersion] = useState(0);
   const people = usePayrollData(canIssue ? '/employees' : null);
-  const eligible = people.data?.filter((person) => access.superAdmin || person.id !== userId);
+  const history = usePayrollData('/payslips?page=' + page + '&limit=20', version);
+  const eligible = people.data?.filter((person) => person.id !== excludeUser) || [];
   const action = useAction();
+  function onIssue(item) {
+    setIssued(item);
+    setPage(1);
+    setVersion((value) => value + 1);
+  }
+
   return <div className={styles.workspace}>
-    <div className="crm-page-heading"><div><h1>Employee Payments</h1><p>{canIssue ? 'Generate and send an individual salary slip.' : 'Review issued salary slips.'}</p></div></div>
-    {!access && <p role="status">Checking access…</p>}
-    {access?.unavailable && <PortalAlert title="Payroll unavailable" message="Payroll access could not be checked. Reload the page to try again." onRetry={() => window.location.reload()} />}
-    {access && !access.unavailable && !access.superAdmin && !access.page && <PortalAlert tone="warning" title="Payroll access restricted" message="Contact an administrator to request payroll access." />}
-    {canIssue && <>
-      <section className={`crm-panel ${styles.panel}`}>
-        <h2>Salary payment form</h2>
-        <Notice resource={people} action={action} />
-        {eligible?.length > 0 && <SalaryForm people={eligible} action={action} onIssue={setIssued} />}
-        {eligible?.length === 0 && <p>No active employees are available.</p>}
-      </section>
-      {issued && <IssuedSlip key={issued.id} issued={issued} />}
-    </>}
-    {(canIssue || access?.page === 'view') && <SalaryHistory issued={issued} />}
+    <header className={styles.header}>
+      <div>
+        <h1>Employee Payments</h1>
+        <p>{canIssue ? 'Prepare a monthly payslip or review past payments.' : 'Review and download issued payslips.'}</p>
+      </div>
+      {canIssue && <div className={styles.switcher} role="group" aria-label="Employee payments view">
+        <button type="button" aria-pressed={!showHistory} onClick={() => setShowHistory(false)}><CirclePlus size={16} />Create payslip</button>
+        <button type="button" aria-pressed={showHistory} onClick={() => setShowHistory(true)}><History size={16} />History
+          {history.data && <span>{history.data.total}</span>}
+        </button>
+      </div>}
+    </header>
+    {issued && <IssuedSlip key={issued.id} issued={issued} onClose={() => setIssued(null)} />}
+    <Notice action={action} />
+    {canIssue && <div hidden={showHistory}>
+      {people.error && <Notice resource={people} />}
+      <SalaryForm people={eligible} loading={people.loading} action={action} onIssue={onIssue} />
+    </div>}
+    {(!canIssue || showHistory) && <SalaryHistory resource={history} page={page} setPage={setPage} />}
   </div>;
 }
 
@@ -322,7 +462,7 @@ export function MySalary() {
       <Button onClick={() => setVersion((value) => value + 1)}>Refresh</Button></div>
     <Notice resource={resource} action={action} />
     {data && <>
-      {!data.emailVerified && <section className={`crm-panel ${styles.panel}`}>
+      {!data.emailVerified && <section className={styles.panel}>
         <h2>Verify your work email</h2><p>Verify {data.address} to receive salary slips by email.</p>
         <div><Button disabled={action.busy} onClick={() => action.run(() => api('/me/request-code', { method: 'POST' }), () => {
           setShowCode(true);
@@ -340,7 +480,7 @@ export function MySalary() {
           <div className={styles.actions}><Button type="submit" primary disabled={action.busy}>Verify email</Button></div>
         </form>}
       </section>}
-      <section className={`crm-panel ${styles.panel}`}>
+      <section className={styles.panel}>
         <h2>Salary slips</h2>
         {data.items.length ? <ul className={styles.slips}>{data.items.map(({ _id, period, status, snapshot }) => <li key={_id}>
           <div><strong>{period}</strong><span>{statusLabel(status)} · {formatMoney(snapshot.payable, snapshot.currency)}</span></div>

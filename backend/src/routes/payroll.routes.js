@@ -32,7 +32,7 @@ router.use(authenticate, (request, _response, next) => {
 router.get('/access', (request, response) => success(response, request.payroll));
 router.get('/employees', permit('read', 'salary', 'prepare', 'approve', 'pay', 'report', 'email'), async (_request, response) => success(response, await employeeDirectory()));
 const days = z.number().min(0).max(366).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, 'Enter up to two decimal places.');
-const leaveDays = z.object({ opening: days, availed: days, balance: days });
+const leaveDays = z.object({ opening: days, availed: days, balance: days }).partial().optional();
 const optionalText = (max) => z.string().trim().max(max).default('');
 const templatePayslip = z.object({
   slipNumber: optionalText(48),
@@ -43,12 +43,12 @@ const templatePayslip = z.object({
   pan: z.string().trim().regex(/^(?:[A-Z]{5}[0-9]{4}[A-Z])?$/i, 'Enter a valid PAN.').transform((value) => value.toUpperCase()).default(''),
   bankName: optionalText(60),
   bankAccount: z.string().trim().regex(/^(?:[0-9]{4,30})?$/, 'Enter the account number using digits only.').default(''),
-  daysPaid: days,
-  arrearsDaysPaid: days,
-  leave: z.object({ sick: leaveDays, casual: leaveDays, lossOfPay: leaveDays }),
-  specialAllowance: money,
-  employeePf: money,
-  professionalTax: money,
+  daysPaid: days.optional(),
+  arrearsDaysPaid: days.optional(),
+  leave: z.object({ sick: leaveDays, casual: leaveDays, lossOfPay: leaveDays }).optional(),
+  specialAllowance: money.optional(),
+  employeePf: money.optional(),
+  professionalTax: money.optional(),
 });
 const issueInput = z.object({
   employee: objectId,
@@ -57,12 +57,8 @@ const issueInput = z.object({
   bonus: money.default(0),
   payslip: templatePayslip.optional(),
   payment: z.object({ date, reference: z.string().trim().max(100).optional() }).optional(),
-}).superRefine(({ payslip, period, structure }, context) => {
+}).superRefine(({ payslip, structure }, context) => {
   if (!payslip) return;
-  const [year, month] = period.split('-').map(Number);
-  if (payslip.daysPaid > new Date(Date.UTC(year, month, 0)).getUTCDate()) {
-    context.addIssue({ code: 'custom', path: ['payslip', 'daysPaid'], message: 'Days paid cannot exceed the days in the payroll month.' });
-  }
   if (structure.currency !== 'INR') {
     context.addIssue({ code: 'custom', path: ['structure', 'currency'], message: 'The Beltus payslip template uses Indian rupees.' });
   }

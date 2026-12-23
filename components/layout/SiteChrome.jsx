@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
+import { isWorkspacePath } from '@/lib/workspace-paths';
 import Header from '@/components/layout/Header';
 import Footer from '@/components/layout/Footer';
 import AnnouncementBar from '@/components/layout/AnnouncementBar';
@@ -11,7 +12,7 @@ import ScrollProgress from '@/components/layout/ScrollProgress';
 
 export default function SiteChrome({ children }) {
   const pathname = usePathname();
-  const inWorkspace = pathname === '/employee-payments' || pathname === '/portal' || pathname.startsWith('/portal/');
+  const inWorkspace = isWorkspacePath(pathname);
   const inAccessFlow = pathname === '/login' || pathname === '/reset-password';
 
   useEffect(() => {

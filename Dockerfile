@@ -20,6 +20,7 @@ COPY --chown=node:node backend/src/config/employee-birth-date.mjs ./backend/src/
 COPY --chown=node:node backend/src/config/employee-id.mjs ./backend/src/config/employee-id.mjs
 COPY --chown=node:node backend/src/config/employee-email.mjs ./backend/src/config/employee-email.mjs
 COPY --chown=node:node backend/src/config/package-categories.mjs ./backend/src/config/package-categories.mjs
+COPY --chown=node:node backend/src/config/payslip-calculation.mjs ./backend/src/config/payslip-calculation.mjs
 COPY --chown=node:node backend/src/config/quote-limits.mjs ./backend/src/config/quote-limits.mjs
 COPY --chown=node:node backend/src/config/quote-content.mjs ./backend/src/config/quote-content.mjs
 COPY --chown=node:node proxy.js ./proxy.js

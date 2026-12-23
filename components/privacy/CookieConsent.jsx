@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { NO_OPTIONAL, OPTIONAL_CATEGORIES, pageBucket } from '@/backend/src/config/website-privacy.mjs';
+import { isWorkspacePath } from '@/lib/workspace-paths';
 import { setPerformanceConsent } from '@/lib/browser-monitoring';
 import { allowedView, consentRequest, loadConsent, sendAllowedView, sendVisitorActivity, sendVisitorView } from '@/lib/website-consent-client.mjs';
 
@@ -262,7 +263,7 @@ export default function CookieConsent({ children }) {
   }
 
   const retry = loadFailed && <button type="button" disabled={saving} className="ml-2 font-semibold underline" onClick={() => void load()}>Retry loading</button>;
-  const showBanner = ready && !consent && !open && !pathname.startsWith('/portal');
+  const showBanner = ready && !consent && !open && !isWorkspacePath(pathname);
   const hasOptional = consent?.visitorAnalytics || OPTIONAL_CATEGORIES.some((key) => consent?.[key]);
 
   return (
@@ -283,7 +284,7 @@ export default function CookieConsent({ children }) {
           </div>
         </aside>
       )}
-      {!showBanner && !open && error && !pathname.startsWith('/portal') && (
+      {!showBanner && !open && error && !isWorkspacePath(pathname) && (
         <p role="alert" className="fixed inset-x-3 bottom-[max(0.75rem,var(--safe-bottom))] z-[90] mx-auto max-w-lg rounded-xl border border-rose-100 bg-white p-4 text-sm text-rose-700">
           {error}{retry} <button type="button" className="font-semibold underline" onClick={openSettings}>Cookie settings</button>
         </p>

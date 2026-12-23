@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import PDFDocument from 'pdfkit';
+import { renderPayslipTemplate } from '../src/services/payslip-template.service.js';
+import { calculatePayslip } from '../src/config/payslip-calculation.mjs';
 import { calculatePayroll, salaryStructure } from '../src/services/payroll-calculation.js';
 import { payslipPdf } from '../src/services/payroll-pdf.service.js';
+
+function checkPayslipTemplate(pdf) {
+  const letterhead = readFileSync(new URL('../src/templates/QuotationBill.png', import.meta.url));
+  const chunk = letterhead.indexOf('IDAT');
+  assert.ok(chunk > 0);
+  const size = letterhead.readUInt32BE(chunk - 4);
+  assert.ok(pdf.includes(letterhead.subarray(chunk + 4, chunk + 4 + size)), 'Missing QuotationBill letterhead');
+}
 
 const salary = {
   basic: 100000, currency: 'USD', method: 'Recorded transfer',
@@ -25,7 +37,58 @@ test('payroll calculations separate gross, deductions, bonuses and reimbursement
     [113000, 12000, 101000, 104000, 8000]);
   const pdf = await payslipPdf({ snapshot: { ...result, name: 'Test Fixture', employeeId: 'TEST' }, period: '2026-01', status: 'Approved' });
   assert.ok(Buffer.isBuffer(pdf));
+  checkPayslipTemplate(pdf);
   assert.match(pdf.subarray(0, 12).toString(), /^%PDF-/);
+});
+
+test('attendance prorates monthly pay, includes arrears and keeps fixed deductions', () => {
+  const inputs = { specialAllowance: 60000, employeePf: 12000, professionalTax: 2000 };
+  const pay = (changes = {}) => calculatePayslip('2026-04', 240000, { ...inputs, ...changes });
+  assert.equal(pay().net, 286000);
+  assert.equal(pay({ daysPaid: 0, employeePf: 0, professionalTax: 0 }).net, 0);
+  const leave = { sick: { availed: 2 }, casual: { availed: 1 }, lossOfPay: { availed: 2 } };
+  const result = pay({ daysPaid: 28, arrearsDaysPaid: 1, leave });
+  assert.equal(result.attendance.payableDays, 29);
+  assert.equal(result.basic, 232000);
+  assert.equal(result.specialAllowance, 58000);
+  assert.equal(result.unpaidAmount, 20000);
+  assert.equal(result.arrearsAmount, 10000);
+  assert.equal(result.net, 276000);
+  assert.deepEqual(pay({ leave, arrearsDaysPaid: 1 }), result);
+  assert.equal(pay({ leave: { sick: { availed: 2 }, casual: { availed: 1 } } }).net, pay().net);
+  assert.match(pay({ daysPaid: 29, leave }).error, /loss of pay/i);
+  assert.match(pay({ leave: { lossOfPay: { availed: 31 } } }).error, /loss of pay/i);
+  assert.equal(pay({ daysPaid: 29.5, arrearsDaysPaid: 1 }).gross, 305000);
+  assert.equal(calculatePayslip('2024-02', 290000, { daysPaid: 14.5 }).net, 145000);
+  assert.equal(calculatePayslip('2025-02', 280000, { daysPaid: 14.5 }).net, 145000);
+  const rounded = calculatePayslip('2026-03', 10001, { daysPaid: 13.33, specialAllowance: 2333 });
+  assert.equal(rounded.gross, Math.round(12334 * 1333 / 3100));
+  assert.equal(rounded.gross, rounded.basic + rounded.specialAllowance);
+});
+
+test('payslip leaves out empty sections while preserving a deliberately entered zero', async (t) => {
+  const draw = t.mock.method(PDFDocument.prototype, 'text');
+  const snapshot = {
+    ...calculatePayroll({ ...salary, currency: 'INR', allowances: [], deductions: [] }),
+    name: 'Test Employee', employeeId: 'TEST', designation: 'Profile designation',
+  };
+  const item = { period: '2026-04', status: 'Approved', snapshot };
+  await renderPayslipTemplate(item, { designation: '', daysInMonth: 30 });
+  const labels = () => draw.mock.calls.map(({ arguments: args }) => args[0]);
+  const minimal = labels();
+  assert.ok(minimal.includes('Basic salary'));
+  assert.ok(minimal.includes('NET PAY'));
+  for (const field of ['DESIGNATION', 'DEPARTMENT', 'BANK NAME', 'ACCOUNT NUMBER', 'PAN', 'PF NUMBER', 'UAN',
+    'ESIC NUMBER', 'Days in month', 'Days paid', 'Arrears days paid', 'Leave summary', 'Special Allowance',
+    'Deductions', 'Total deductions', '—']) assert.ok(!minimal.includes(field), field);
+  draw.mock.resetCalls();
+  await renderPayslipTemplate(item, {
+    bankName: 'Test bank', daysInMonth: 30, daysPaid: 30, arrearsDaysPaid: 0, leave: { casual: { availed: 0 } },
+  });
+  const partial = labels();
+  for (const field of ['BANK NAME', 'Days paid', 'Arrears days paid', 'Casual leave', 'Availed']) assert.ok(partial.includes(field), field);
+  assert.equal(partial.filter((value) => value === '0').length, 2);
+  for (const field of ['ACCOUNT NUMBER', 'Opening', 'Balance', 'Sick leave', 'Loss of pay']) assert.ok(!partial.includes(field), field);
 });
 
 const uri = process.env.PAYROLL_TEST_MONGO_URI;
@@ -260,7 +323,8 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     assert.equal(branded.status, 'Approved');
     const issuedRecord = (await expect(employee, '/me')).items.find((record) => record._id === branded.id);
     assert.equal(issuedRecord.snapshot.payslipTemplate, 'beltus-png-v1');
-    assert.equal(issuedRecord.snapshot.payable, 108000);
+    assert.equal(issuedRecord.snapshot.payable, 110000);
+    assert.equal(issuedRecord.snapshot.attendance.payableDays, 30.5);
     assert.equal(issuedRecord.snapshot.currency, 'INR');
     assert.equal(issuedRecord.snapshot.designation, 'Software Developer');
     assert.doesNotMatch(JSON.stringify(issuedRecord), /ABCDE1234F|100002000003/);
@@ -268,7 +332,7 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     const brandedDownload = await request(employee, `/me/${branded.id}/payslip?download=1`);
     assert.equal(brandedDownload.status, 200);
     const brandedPdf = Buffer.from(await brandedDownload.arrayBuffer());
-    assert.match(brandedPdf.toString('latin1'), /\/Subtype \/Image/);
+    checkPayslipTemplate(brandedPdf);
     assert.equal([...brandedPdf.toString('latin1').matchAll(/\/Type \/Page\b/g)].length, 1);
     const brandedEmail = createEmailProcessor({ sendEmail: async (message) => {
       assert.equal(message.to, employee.email);
@@ -295,6 +359,22 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     const optionalDetailsPdf = await request(employee, `/me/${optionalDetailsSlip.id}/payslip`);
     assert.equal(optionalDetailsPdf.status, 200);
     assert.match(optionalDetailsPdf.headers.get('content-type'), /application\/pdf/);
+
+    const minimal = { ...templateIssue, period: '2026-06', payslip: {} };
+    await expect(admin, '/payslips', 'POST', { ...minimal, payslip: { daysPaid: 29, leave: { lossOfPay: { availed: 2 } } } }, 422);
+    await expect(admin, '/payslips', 'POST', { ...minimal, payslip: { leave: { sick: { availed: -1 } } } }, 422);
+    const minimalSlip = await expect(admin, '/payslips', 'POST', minimal);
+    const minimalRecord = await PayrollItem.findById(minimalSlip.id).lean();
+    assert.equal(minimalRecord.snapshot.payable, 100000);
+    assert.deepEqual(minimalRecord.snapshot.allowances, []);
+    assert.deepEqual(minimalRecord.snapshot.deductions, []);
+    const partial = await expect(admin, '/payslips', 'POST', {
+      ...templateIssue, period: '2026-07', payslip: { professionalTax: 0, leave: { lossOfPay: { availed: 1.5 } } },
+    });
+    const partialRecord = await PayrollItem.findById(partial.id).lean();
+    assert.equal(partialRecord.snapshot.payable, Math.round(100000 * 29.5 / 31));
+    assert.equal(partialRecord.snapshot.attendance.daysPaid, 29.5);
+    assert.deepEqual(partialRecord.snapshot.deductions, [{ label: 'Professional Tax', amount: 0 }]);
 
   } finally {
     globalThis.fetch = networkFetch;

@@ -1,63 +1,193 @@
-import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
+import { billingLayout, ink, muted, orange } from './billing-layout.js';
+import { dateLabel, inWords } from './billing-values.js';
+import { formatPayrollMoney } from './payroll-calculation.js';
 
-const templatePath = fileURLToPath(new URL('../templates/payslip.png', import.meta.url));
-const templateWidth = 864;
-const templateHeight = 1152;
-const amountFormat = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dayFormat = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const days = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const months = new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const tint = '#F3F5F8';
+const left = 32;
+const width = 531;
 
-export function renderPayslipTemplate({ period, snapshot }, details) {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', margin: 0, autoFirstPage: false, info: { Title: `Beltus Payslip ${period}` } });
-    const chunks = [];
+export async function renderPayslipTemplate({ period, snapshot: salary, payment, status }, details, companyDetails) {
+  const month = months.format(new Date(period + '-01T00:00:00Z'));
+  const doc = new PDFDocument({
+    size: 'A4', margin: 0, autoFirstPage: false, bufferPages: true,
+    info: { Title: 'Employee payslip – ' + month, Author: 'Beltus India Private Limited' },
+  });
+  const { page, text, block, rule, rect } = await billingLayout(doc, false);
+  const currency = salary.currency;
+  const money = (amount) => currency === 'INR' ? rupees.format(amount / 100) : formatPayrollMoney(amount, currency);
+  const number = details?.slipNumber || 'PS-' + period.replace('-', '') + '-' + salary.employeeId;
+  const label = (value, x, y, w) => text(value, x, y, w, 7.7, 'medium', muted);
+  const right = (value, y, size, font, color) => text(value, 314, y, 249, size, font, color, 'right');
+  const chunks = [];
+  const result = new Promise((resolve, reject) => {
     doc.on('data', (chunk) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    doc.addPage();
-    doc.scale(doc.page.width / templateWidth, doc.page.height / templateHeight);
-    doc.image(templatePath, 0, 0, { width: templateWidth, height: templateHeight });
-
-    function text(value, x, y, { width = 250, size = 16, align = 'left', bold = false } = {}) {
-      const label = value == null || value === '' ? '—' : String(value);
-      doc.fillColor('#161616').font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(size);
-      const scale = Math.min(1, width / doc.widthOfString(label));
-      doc.fontSize(size * scale);
-      const textWidth = doc.widthOfString(label);
-      const offset = align === 'right' ? width - textWidth : align === 'center' ? (width - textWidth) / 2 : 0;
-      doc.text(label, x + offset, y, { lineBreak: false });
-    }
-
-    const month = new Intl.DateTimeFormat('en', { month: 'long', timeZone: 'UTC' })
-      .format(new Date(`${period}-01T00:00:00Z`));
-    doc.rect(179, 219, 506, 33).fill('#ffffff');
-    text(`PAYSLIP FOR THE MONTH OF ${month}-${period.slice(0, 4)}`, 179, 226, { width: 506, size: 22, align: 'center', bold: true });
-
-    const left = [details.slipNumber, snapshot.employeeId, details.pfNumber, details.uan, details.esicNumber, details.pan];
-    const right = [snapshot.name, snapshot.designation, snapshot.method, details.bankName, details.bankAccount];
-    left.forEach((value, index) => text(value, 151, 293 + index * 19.2, { width: 268 }));
-    right.forEach((value, index) => text(value, 583, 293 + index * 19.2, { width: 244 }));
-    text(details.daysInMonth, 213, 451, { width: 49 });
-    text(dayFormat.format(details.daysPaid), 377, 451, { width: 70 });
-    text(dayFormat.format(details.arrearsDaysPaid), 639, 451, { width: 103 });
-
-    const leaves = [details.leave.sick, details.leave.casual, details.leave.lossOfPay];
-    const columns = ['opening', 'availed', 'balance'];
-    const total = Object.fromEntries(columns.map((column) => [column, leaves.reduce((sum, row) => sum + row[column], 0)]));
-    [...leaves, total].forEach((row, index) => {
-      const y = [533, 565, 596, 627][index];
-      columns.forEach((column, col) => text(dayFormat.format(row[column]), 232 + col * 202, y, { width: 196, align: 'center', bold: index === 3 }));
-    });
-
-    const earnings = (value, y, bold) => text(amountFormat.format(value / 100), 238, y, { width: 181, align: 'right', bold });
-    const deductions = (value, y, bold) => text(amountFormat.format(value / 100), 643, y, { width: 180, align: 'right', bold });
-    earnings(snapshot.basic, 749);
-    earnings(snapshot.gross - snapshot.basic, 779);
-    earnings(snapshot.gross, 811, true);
-    deductions(snapshot.deductions.find(({ label }) => label === 'PF - Employee (Ceiling)')?.amount || 0, 749);
-    deductions(snapshot.deductions.find(({ label }) => label === 'Professional Tax')?.amount || 0, 779);
-    deductions(snapshot.totalDeductions, 811, true);
-    deductions(snapshot.payable, 843, true);
-    doc.end();
   });
+
+  let cursor;
+  function startPage(continued = false) {
+    page();
+    text(continued ? 'Payslip continued' : 'Employee payslip', left, 135, 268, 21, 'bold');
+    right(month, 132, 14, 'bold', orange);
+    right('No. ' + number, 153, 9, 'medium', muted);
+    rule(left, 173, width);
+    cursor = 186;
+    if (continued) {
+      text(salary.name + '   /   ' + salary.employeeId, left, cursor, width, 10, 'medium');
+      cursor += 25;
+    }
+  }
+
+  function fields(entries) {
+    const visible = entries.filter(([, value]) => String(value ?? '').trim());
+    for (let start = 0; start < visible.length; start += 3) {
+      const row = visible.slice(start, start + 3);
+      const cell = width / row.length;
+      row.forEach(([title, value], index) => {
+        const x = left + cell * index;
+        label(title, x, cursor, cell - 12);
+        block(value, x, cursor + 12, cell - 12, 24, 10, 'medium');
+      });
+      cursor += 40;
+    }
+  }
+
+  function attendance() {
+    const entries = [['Days paid', details.daysPaid], ['Arrears days paid', details.arrearsDaysPaid]]
+      .filter(([, count]) => count != null);
+    if (!entries.length) return;
+    entries.unshift(['Days in month', details.daysInMonth]);
+    const cell = width / entries.length;
+    rect(left, cursor, width, 33, tint, 5);
+    entries.forEach(([title, count], index) => {
+      const x = left + index * cell;
+      text(title, x + 12, cursor + 10, cell - 75, 9, 'medium', muted);
+      text(days.format(count), x + cell - 62, cursor + 8, 49, 11, 'bold', ink, 'right');
+    });
+    cursor += 46;
+  }
+
+  function leaveSummary(leave) {
+    const rows = [['Sick leave', leave.sick], ['Casual leave', leave.casual], ['Loss of pay', leave.lossOfPay]]
+      .filter(([, row]) => row && Object.values(row).some((value) => value != null));
+    if (!rows.length) return;
+    const columns = [['opening', 'Opening'], ['availed', 'Availed'], ['balance', 'Balance']]
+      .filter(([key]) => rows.some(([, row]) => row[key] != null));
+    const cell = 348 / columns.length;
+    const totals = {};
+    text('Leave summary', left, cursor, 175, 11, 'bold');
+    columns.forEach(([key, title], i) => {
+      text(title, 215 + i * cell, cursor + 1, cell - 10, 9, 'medium', muted, 'right');
+      // A partial column has no reliable total.
+      if (rows.every(([, row]) => row[key] != null)) {
+        totals[key] = rows.reduce((sum, [, row]) => sum + row[key], 0);
+      }
+    });
+    cursor += 19;
+    if (rows.length > 1 && Object.keys(totals).length) rows.push(['Total days', totals]);
+    for (const [name, row] of rows) {
+      const total = row === totals;
+      if (total) rect(left, cursor, width, 21, tint, 3);
+      else rule(left, cursor, width);
+      const font = total ? 'bold' : 'regular';
+      text(name, left + 10, cursor + 5, 162, 9, font);
+      columns.forEach(([key], i) => {
+        if (row[key] != null) text(days.format(row[key]), 215 + i * cell, cursor + 5, cell - 10, 9, font, ink, 'right');
+      });
+      cursor += 21;
+    }
+    cursor += 16;
+  }
+
+  startPage();
+  const paymentStatus = status === 'Approved' ? 'Pending payment' : status;
+  const paymentInfo = payment?.date ? paymentStatus + ' · ' + dateLabel(payment.date) : paymentStatus;
+  fields([
+    ['EMPLOYEE NAME', salary.name], ['EMPLOYEE ID', salary.employeeId],
+    ['DESIGNATION', details ? details.designation : salary.designation],
+    ['DEPARTMENT', salary.department], ['PAY MODE', payment?.method || salary.method],
+    [details ? 'PAYMENT AT ISSUE' : 'PAYMENT STATUS', paymentInfo],
+  ]);
+  if (details) {
+    fields([
+      ['BANK NAME', details.bankName], ['ACCOUNT NUMBER', details.bankAccount], ['PAN', details.pan],
+      ['PF NUMBER', details.pfNumber], ['UAN', details.uan], ['ESIC NUMBER', details.esicNumber],
+    ]);
+    attendance();
+    leaveSummary(details.leave || {});
+  } else if (companyDetails) {
+    block(companyDetails, left, cursor, width, 54, 9, 'regular', muted);
+    cursor += 65;
+  }
+
+  // Longer payroll runs continue on a fresh letterhead.
+  function ledger(columns) {
+    const span = (width + 13) / columns.length;
+    const cell = span - 13;
+    const rows = Math.max(1, ...columns.map((column) => column.lines.length));
+    const heading = () => {
+      columns.forEach(({ title }, i) => {
+        const x = left + i * span;
+        rect(x, cursor, cell, 25, ink, 4);
+        text(title, x + 10, cursor + 6, cell - 125, 10, 'medium', 'white');
+        text('Amount (' + currency + ')', x + cell - 110, cursor + 7, 100, 8, 'medium', '#E4E9F0', 'right');
+      });
+      cursor += 25;
+    };
+    if (cursor + 103 > 766) startPage(true);
+    heading();
+    for (let index = 0; index <= rows; index++) {
+      const subtotal = index === rows;
+      if (cursor + (index === rows - 1 ? 52 : 26) > 766) {
+        startPage(true);
+        heading();
+      }
+      columns.forEach(({ lines, total }, i) => {
+        const entry = subtotal ? total : lines[index];
+        const x = left + i * span;
+        if (subtotal) rect(x, cursor, cell, 26, tint, 3);
+        else rule(x, cursor + 26, cell);
+        if (!entry) return;
+        const font = subtotal ? 'bold' : 'regular';
+        block(entry.label, x + 10, cursor + 6, cell - 122, 19, 9.5, font);
+        text(money(entry.amount), x + cell - 107, cursor + 6, 97, 9.5, font, ink, 'right');
+      });
+      cursor += 26;
+    }
+    cursor += 15;
+  }
+
+  ledger([
+    { title: 'Earnings', lines: [{ label: 'Basic salary', amount: salary.basic }, ...salary.allowances, ...salary.bonuses],
+      total: { label: 'Gross earnings', amount: salary.gross } },
+    { title: 'Deductions', lines: salary.deductions, total: { label: 'Total deductions', amount: salary.totalDeductions } },
+  ].filter(({ lines }) => lines.length));
+  if (salary.reimbursements.length) {
+    ledger([{ title: 'Reimbursements', lines: salary.reimbursements, total: { label: 'Total reimbursements', amount: salary.totalReimbursements } }]);
+  }
+
+  if (cursor + 94 > 775) startPage(true);
+  rect(left, cursor, width, 62, '#FFF2E9', 6);
+  rect(left, cursor + 7, 3, 48, orange, 1);
+  text('NET PAY', left + 14, cursor + 10, 110, 10, 'bold', orange);
+  const words = currency === 'INR' ? inWords(salary.payable / 100) : 'Total payable in ' + currency;
+  block(words, left + 14, cursor + 27, 325, 30, 9.5, 'medium');
+  text(money(salary.payable), 375, cursor + 17, 173, 19, 'bold', ink, 'right');
+  if (payment?.reference) {
+    text('Payment reference  /  ' + payment.reference, left, cursor + 73, width, 8.5, 'regular', muted);
+  }
+
+  const { count } = doc.bufferedPageRange();
+  for (let i = 0; i < count; i++) {
+    doc.switchToPage(i);
+    text('Confidential   /   Employee copy', left, 813, 255, 9, 'medium', 'white');
+    right('Page ' + (i + 1) + ' of ' + count, 813, 9, 'regular', 'white');
+  }
+  doc.end();
+  return result;
 }
