@@ -43,7 +43,7 @@ router.delete('/profile-image', authenticate, async (request, response, next) =>
   } catch (error) { next(error); }
 });
 
-router.post('/employee-document', authenticate, requirePermission('employees.manage'), upload.single('file'), verifyFileSignatures, async (request, response, next) => {
+router.post('/employee-document', authenticate, requirePermission('employees.manage', { page: 'employees' }), upload.single('file'), verifyFileSignatures, async (request, response, next) => {
   try {
     if (!request.file) throw new HttpError(400, 'FILE_REQUIRED', 'Choose a document to upload.');
     const asset = await uploadPrivateDocument(request.file.buffer, { resourceType: 'raw' });
@@ -51,7 +51,7 @@ router.post('/employee-document', authenticate, requirePermission('employees.man
   } catch (error) { next(error); }
 });
 
-router.post('/blog-image', authenticate, requirePermission('system.manage'), upload.single('file'), verifyFileSignatures, async (request, response, next) => {
+router.post('/blog-image', authenticate, requirePermission('system.manage', { page: 'blog' }), upload.single('file'), verifyFileSignatures, async (request, response, next) => {
   try {
     if (!request.file) throw new HttpError(400, 'FILE_REQUIRED', 'Choose a blog image to upload.');
     if (!request.file.mimetype.startsWith('image/')) throw new HttpError(415, 'UNSUPPORTED_FILE_TYPE', 'Upload a JPG, PNG, WebP, GIF, or AVIF image.');

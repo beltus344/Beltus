@@ -70,7 +70,7 @@ function applyPackage(form, index, plan) {
   };
 }
 
-export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false, initialPackage, initialClientId }) {
+export default function QuoteManagement({ role = 'admin', ownId, canManageClients = role === 'admin', onClientCreated, initialCreate = false, initialPackage, initialClientId }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
@@ -194,7 +194,9 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const resetFilters = () => {
     setQuery(''); setClientFilter(''); setDateFilter('all'); setStatusFilter('All');
   };
-  const visibleSelection = filteredQuotes.filter((q) => selectedIds.includes(q._id)).map((q) => q._id);
+  const canChange = (quote) => !ownId || String(quote.createdById) === ownId;
+  const selectable = filteredQuotes.filter(canChange);
+  const visibleSelection = selectable.filter((q) => selectedIds.includes(q._id)).map((q) => q._id);
 
   const setField = (event) => {
     const { name, value, type, checked } = event.target;
@@ -321,7 +323,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       <ReceiptText size={15} /> {billingId === quote._id ? 'Sending…' : label}
     </button>;
   };
-  const canDeleteQuote = (quote) => isAdmin || (isEmployee && editableStatuses.includes(quote.status) && !isBillingRecord(quote));
+  const canDeleteQuote = (quote) => isAdmin || (isEmployee && canChange(quote) && editableStatuses.includes(quote.status) && !isBillingRecord(quote));
   const deleteQuote = async (quote) => {
     const linkedInvoice = isBillingRecord(quote) ? ' and any linked invoice' : '';
     if (!canDeleteQuote(quote) || !(await confirmAction({
@@ -377,7 +379,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   };
   const toggleSelected = (id) => setSelectedIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const selectVisible = (checked) => setSelectedIds((current) => checked
-    ? [...new Set([...current, ...filteredQuotes.map((quote) => quote._id)])]
+    ? [...new Set([...current, ...selectable.map((quote) => quote._id)])]
     : current.filter((id) => !filteredQuotes.some((quote) => quote._id === id)));
   const exportCsv = () => {
     const cell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
@@ -463,7 +465,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
           <div role="table" className={styles.table} aria-label="Quotes and invoices">
             <div role="row" className={styles.head}>
               <div role="columnheader"><input type="checkbox" aria-label="Select visible quotes"
-                checked={visibleSelection.length === filteredQuotes.length} onChange={(event) => selectVisible(event.target.checked)} /></div>
+                disabled={!selectable.length} checked={selectable.length > 0 && visibleSelection.length === selectable.length} onChange={(event) => selectVisible(event.target.checked)} /></div>
               {['Quote / Invoice', 'Client', 'Status', 'Dates', 'Total', 'Actions'].map((s) => <div key={s} role="columnheader">{s}</div>)}
             </div>
             {filteredQuotes.map((quote) => {
@@ -471,9 +473,9 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
               const active = selectedIds.includes(quote._id);
               const delivery = billed ? quote.invoiceEmailSentAt ? 'Sent' : 'Unconfirmed' : quote.quoteDelivery?.status;
               const busy = bulkBusy || billingId === quote._id;
-              const canEmail = ['Draft', 'Sent'].includes(quote.status) && !quote.emailSentAt && !['Pending', 'Sending', 'Sent', 'Needs review'].includes(delivery);
+              const canEmail = canChange(quote) && ['Draft', 'Sent'].includes(quote.status) && !quote.emailSentAt && !['Pending', 'Sending', 'Sent', 'Needs review'].includes(delivery);
               return <div key={quote._id} role="row" className={styles.row} data-selected={active}>
-                <div role="cell" className={styles.select}><input type="checkbox" checked={active} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></div>
+                <div role="cell" className={styles.select}><input type="checkbox" disabled={!canChange(quote)} checked={active} onChange={() => toggleSelected(quote._id)} aria-label={`Select ${quote.quoteNumber}`} /></div>
                 <div role="cell" className={styles.identity}>
                   <button className={styles.reference} type="button" onClick={() => setViewingId(quote._id)}>{(billed && quote.invoiceNumber) || quote.quoteNumber}</button>
                   {billed && quote.invoiceNumber && <small>{quote.quoteNumber}</small>}
@@ -486,7 +488,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
                   {delivery && <small className={styles.delivery} data-status={delivery}><Mail size={12} />{billed ? 'Invoice' : 'Quote'} email · {delivery}</small>}
                 </div>
                 <div role="cell" className={styles.status} data-status={quote.status}>
-                  {editableStatuses.includes(quote.status) ?
+                  {canChange(quote) && editableStatuses.includes(quote.status) ?
                     <select disabled={busy} value={quote.status} onChange={(event) => void changeStatus(quote, event.target.value)} aria-label={`Status for ${quote.quoteNumber}`}>
                       {editableStatuses.map((status) => <option key={status}>{status}</option>)}
                     </select> : <span>{quote.status}</span>}
@@ -498,7 +500,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
                 <div role="cell" className={styles.amount}>{money(quote.total)}</div>
                 <div role="cell" className={styles.actions}>
                   <button type="button" onClick={() => setViewingId(quote._id)} title="View details" aria-label={`View ${quote.quoteNumber}`}><Eye size={16} /></button>
-                  {editableStatuses.includes(quote.status) && <button type="button" disabled={busy} onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}
+                  {canChange(quote) && editableStatuses.includes(quote.status) && <button type="button" disabled={busy} onClick={() => openEdit(quote)} title="Edit quote" aria-label={`Edit ${quote.quoteNumber}`}><Pencil size={15} /></button>}
                   <button type="button" onClick={() => printQuote(quote)} title="Print or save PDF" aria-label={`Print ${quote.invoiceNumber || quote.quoteNumber}`}><Printer size={16} /></button>
                   {canEmail && <button type="button" disabled={busy} onClick={() => void sendQuote(quote)} title="Email quote" aria-label={`Email quote ${quote.quoteNumber}`}><Mail size={16} /></button>}
                   {canDeleteQuote(quote) && <button className={styles.delete} type="button" disabled={busy} onClick={() => void deleteQuote(quote)} title="Delete quote" aria-label={`Delete ${quote.quoteNumber}`}><Trash2 size={15} /></button>}
@@ -556,7 +558,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
           <button className="crm-primary-button" disabled={saving} type="submit" value="send"><Check size={15} />{saving ? 'Saving…' : editingQuote ? 'Save changes' : 'Create and email quote'}</button>
         </div>
       </form></section></div>}
-    {showClientForm && <ClientForm invitation canManage={isAdmin} onClose={() => setShowClientForm(false)} onSubmit={addClientToQuote} />}
+    {showClientForm && <ClientForm invitation canManage={canManageClients} onClose={() => setShowClientForm(false)} onSubmit={addClientToQuote} />}
 
     {viewingQuote && <div className="crm-modal-backdrop" role="presentation">
       <section className={`crm-modal crm-quote-view-modal ${styles.editor}`} role="dialog" aria-modal="true" aria-labelledby="quote-view-title">
@@ -592,7 +594,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
           <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote, { quotation: true })}><FileText size={14} /> Quotation PDF</button>
           {hasInvoice(viewingQuote) && <button className="crm-secondary-button" type="button" onClick={() => printQuote(viewingQuote)}><Printer size={14} /> Invoice PDF</button>}
           {invoiceButton(viewingQuote)}
-          {editableStatuses.includes(viewingQuote.status) && <button className="crm-primary-button" type="button" onClick={() => { setViewingId(null); openEdit(viewingQuote); }}><Pencil size={14} /> Edit quote</button>}
+          {canChange(viewingQuote) && editableStatuses.includes(viewingQuote.status) && <button className="crm-primary-button" type="button" onClick={() => { setViewingId(null); openEdit(viewingQuote); }}><Pencil size={14} /> Edit quote</button>}
         </div>
       </section>
     </div>}

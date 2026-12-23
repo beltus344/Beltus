@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import PDFDocument from 'pdfkit';
 
-const templatePath = fileURLToPath(new URL('../../../public/payslip.png', import.meta.url));
+const templatePath = fileURLToPath(new URL('../templates/payslip.png', import.meta.url));
 const templateWidth = 864;
 const templateHeight = 1152;
 const amountFormat = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

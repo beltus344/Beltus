@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   ArrowUpRight, Building2, ChevronDown, CircleCheck, LayoutGrid, List, Mail, MoreHorizontal,
-  Pencil, Phone, Plus, RefreshCw, Search, Users, X,
+  Pencil, Phone, Plus, RefreshCw, Search, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { DirectoryAvatar } from './DirectoryPhoto';
 import styles from './AccountDirectory.module.css';
@@ -107,7 +107,7 @@ function Identity({ account, config, card = false }) {
 function AccountCard({ account, actions, tone, config }) {
   const detail = config.detail(account);
   const actionLabel = actions.edit ? 'Edit details' : 'Create quote';
-  const onAction = actions.edit ?? actions.quote;
+  const onAction = account.protectedAccount ? null : actions.edit ?? actions.quote;
   return <article className={styles.card} data-tone={tone} aria-label={account.name}>
     <div className={styles.cover}>
       <svg viewBox="0 0 360 100" preserveAspectRatio="none" aria-hidden="true">
@@ -127,9 +127,9 @@ function AccountCard({ account, actions, tone, config }) {
       <ProfileLink config={config} account={account} onView={actions.view} className={styles.profileLink}>
         View profile <ArrowUpRight size={15} />
       </ProfileLink>
-      <button type="button" aria-label={actionLabel} title={actionLabel} onClick={() => onAction(account)}>
+      {onAction && <button type="button" aria-label={actionLabel} title={actionLabel} onClick={() => onAction(account)}>
         {actions.edit ? <Pencil size={15} /> : <Plus size={15} />}<span>{actionLabel}</span>
-      </button>
+      </button>}
     </footer>
   </article>;
 }
@@ -155,7 +155,7 @@ function AccountList({ rows, actions, config }) {
   </div>;
 }
 
-export default function AccountDirectory({ config, accounts, loading, error, filters, setFilters, onRefresh, onAdd, actions }) {
+export default function AccountDirectory({ config, accounts, loading, error, filters, setFilters, onRefresh, onPermissions, onAdd, actions }) {
   const { kind, title, viewKey, groupKey } = config;
   const plural = title.toLowerCase();
   const [view, setView] = useState(() => {
@@ -183,10 +183,12 @@ export default function AccountDirectory({ config, accounts, loading, error, fil
         <p>{loading && !accounts.length ? 'Loading ' + plural + '…' : config.summary(accounts.length, groups.length)}</p>
       </div>
       <div className={styles.actions}>
-        <button type="button" onClick={onRefresh} disabled={loading} aria-label="Refresh" title={'Refresh ' + plural}>
+        {onPermissions ? <button type="button" className={styles.permissions} onClick={onPermissions}>
+          <ShieldCheck size={17} />Access Permission
+        </button> : <button type="button" onClick={onRefresh} disabled={loading} aria-label="Refresh" title={'Refresh ' + plural}>
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /><span>Refresh</span>
-        </button>
-        <button className={styles.primary} type="button" onClick={onAdd}><Plus size={17} />Add {kind.toLowerCase()}</button>
+        </button>}
+        {onAdd && <button className={styles.primary} type="button" onClick={onAdd}><Plus size={17} />Add {kind.toLowerCase()}</button>}
       </div>
     </header>
     <div className={styles.toolbar}>
@@ -220,7 +222,7 @@ export default function AccountDirectory({ config, accounts, loading, error, fil
             <Users size={28} />
             <strong>{loading ? 'Loading ' + plural + '…' : error ? 'Unable to load ' + plural :
               filtered ? 'No matching ' + plural : 'No ' + plural + ' yet'}</strong>
-            {!loading && <p>{error ? 'Select Refresh to try again.' : filtered ? 'Try another search or clear your filters.' : 'Select Add ' + kind.toLowerCase() + ' to create your first profile.'}</p>}
+            {!loading && <p>{error ? 'Select Refresh to try again.' : filtered ? 'Try another search or clear your filters.' : onAdd ? 'Select Add ' + kind.toLowerCase() + ' to create your first profile.' : 'No profiles to display.'}</p>}
           </div>}
     </section>
   </div>;

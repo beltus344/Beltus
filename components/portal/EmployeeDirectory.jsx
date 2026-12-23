@@ -26,6 +26,7 @@ const config = {
   compare: (a, b) => compareEmployeeIds(a.employeeId, b.employeeId),
   profilePath: employeeProfilePath,
   menu(employee, actions) {
+    if (!actions.edit || employee.protectedAccount) return [['View Profile', UserRound, actions.view]];
     const active = employee.status === 'Active';
     return [
       ['View Profile', UserRound, actions.view],

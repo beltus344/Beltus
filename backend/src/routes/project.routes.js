@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { employeeAccess } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { ClientDetails } from '../models/client-details.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
@@ -45,6 +46,7 @@ async function getActor(request) {
   if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Please sign in again.');
   const roleNames = (user.roles || []).map((role) => role.name);
   const isAdmin = roleNames.includes('Super Admin');
+  const pipeline = (await employeeAccess(request.user, user.roles)).pages.leads;
   const isEmployee = roleNames.includes('Employee');
   if (!isAdmin && !isEmployee) throw new HttpError(403, 'PROJECT_ACCESS_DENIED', 'Only admin and employee accounts can access project workflow.');
   const employeeDetails = isEmployee ? await EmployeeDetails.findOne({ userId: user._id }).select('details employeeId').lean() : null;
@@ -52,7 +54,8 @@ async function getActor(request) {
   const designation = String(profile.designation || '').trim();
   return {
     user,
-    isAdmin,
+    isAdmin: isAdmin || pipeline === 'manage',
+    readAll: isAdmin || Boolean(pipeline),
     isEmployee,
     isSales: /sales/i.test(designation),
     designation,
@@ -90,6 +93,24 @@ async function activeProjectEmployee(employeeId, serviceType) {
 
 router.use(authenticate);
 
+// Assignment needs the active team's names and skills, never their HR files.
+router.get('/assignees', async (request, response) => {
+  if (!(await getActor(request)).isAdmin) throw new HttpError(403, 'ADMIN_REQUIRED', 'Project management access is required.');
+  const role = await Role.findOne({ name: 'Employee' }).select('_id').lean();
+  const users = role ? await User.find({ roles: role._id, isActive: true, deletedAt: null })
+    .select('employeeId firstName lastName email employeeProfile.designation employeeProfile.department').lean() : [];
+  const records = await EmployeeDetails.find({ userId: { $in: users.map((item) => item._id) } })
+    .select('userId name details.designation details.department').lean();
+  const byId = new Map(records.map((record) => [String(record.userId), record]));
+  const employees = users.map((user) => {
+    const id = String(user._id);
+    const record = byId.get(id);
+    const { designation, department } = record?.details || user.employeeProfile || {};
+    return { id, name: record?.name || nameOf(user), email: user.email, employeeId: user.employeeId, designation, department, status: 'Active' };
+  });
+  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { employees } });
+});
+
 router.get('/clients', async (request, response) => {
   await getActor(request);
   const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
@@ -114,7 +135,7 @@ router.get('/clients', async (request, response) => {
 
 router.get('/', async (request, response) => {
   const actor = await getActor(request);
-  const filter = actor.isAdmin
+  const filter = actor.readAll
     ? {}
     : actor.isSales
       ? { $or: [{ 'createdBy.userId': actor.user._id }, { 'assignedTo.userId': actor.user._id }] }
@@ -222,7 +243,7 @@ router.patch('/:id/status', async (request, response, next) => {
     const input = statusSchema.parse(request.body);
     const project = await Project.findById(id);
     if (!project) throw new HttpError(404, 'PROJECT_NOT_FOUND', 'Project was not found.');
-    if (actor.isAdmin) {
+    if (actor.isAdmin && !(actor.isEmployee && input.status === 'In Progress')) {
       if (input.status === 'In Progress') throw new HttpError(422, 'ASSIGNMENT_REQUIRED', 'Assign the project to an employee before work starts.');
       if (input.status === 'Revision Requested' && project.status !== 'Submitted') throw new HttpError(409, 'PROJECT_NOT_SUBMITTED', 'Revision requests are available after an employee submits work.');
       if (input.status === 'Completed' && project.status !== 'Submitted') throw new HttpError(409, 'PROJECT_NOT_SUBMITTED', 'Complete the project after reviewing an employee submission.');

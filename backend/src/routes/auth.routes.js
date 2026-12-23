@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { mailer } from '../config/email.js';
+import { employeeOnly, designationPages } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { User } from '../models/user.model.js';
 import { EmployeeDetails, previousSalarySlipIds } from '../models/employee-details.model.js';
@@ -196,6 +197,9 @@ router.get('/me', authenticate, async (request, response, next) => {
     if (profile.role === 'employee') {
       const employeeDetails = await EmployeeDetails.findOne({ userId: user._id }).lean();
       const slipIds = previousSalarySlipIds(employeeDetails);
+      if (employeeOnly(user.roles)) {
+        profile.pageAccess = await designationPages(employeeDetails ? employeeDetails.details?.designation : user.employeeProfile?.designation);
+      }
       profile.name = employeeDetails?.name || profile.name;
       profile.employeeProfile = {
         ...(employeeDetails?.details || user.employeeProfile || {}),

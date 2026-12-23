@@ -3,6 +3,9 @@ import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
+import { designationKey } from '../config/page-access.mjs';
+import { PageAccess } from '../models/page-access.model.js';
+import { designationPages } from '../services/page-access.service.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { withDirectoryPhoto, directoryFormBody } from '../services/directory-photo.service.js';
 import { employeeSequence, formatEmployeeId } from '../config/employee-id.mjs';
@@ -292,21 +295,45 @@ router.get('/me/previous-salary-slip', authenticate, requireEmployeeAccount, asy
   await sendPreviousSalarySlip(request.user.id, request.query.slip, response);
 });
 
-router.use(authenticate, requirePermission('employees.manage'));
+router.use(authenticate, requirePermission('employees.manage', { page: 'employees' }));
 
-router.get('/', async (_request, response) => {
+async function checkDelegatedTitle(request, title) {
+  if (request.delegatedPage && Object.keys(await designationPages(title)).length) {
+    throw new HttpError(403, 'PROTECTED_DESIGNATION', 'Only the workspace admin can manage accounts with additional permissions.');
+  }
+}
+
+// A delegate must not be able to change their own grants or take over a privileged account.
+router.use('/:id', async (request, _response, next) => {
+  if (!request.delegatedPage || ['GET', 'HEAD'].includes(request.method)) return next();
+  const target = await findEmployee(request.params.id, { activeOnly: false });
+  const profile = await EmployeeDetails.findOne({ userId: target._id }).select('details.designation').lean();
+  if (String(target._id) === request.user.id || target.roles.length !== 1) {
+    throw new HttpError(403, 'PROTECTED_EMPLOYEE', 'Only the workspace admin can change this account.');
+  }
+  await checkDelegatedTitle(request, profile ? profile.details?.designation : target.employeeProfile?.designation);
+  next();
+});
+
+router.get('/', async (request, response) => {
   const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
   if (!employeeRole) return response.json({ ok: true, data: { employees: [], designations: [] } });
   const users = await User.find({ roles: employeeRole._id, deletedAt: null }).select('+employeeInvite').sort({ createdAt: -1 }).lean();
   const userIds = users.map((user) => user._id);
-  const [details, designations] = await Promise.all([
+  const [details, designations, protectedTitles] = await Promise.all([
     EmployeeDetails.find({ userId: { $in: userIds } }).lean(),
     EmployeeDesignation.distinct('name'),
+    request.delegatedPage ? PageAccess.find({ pages: { $exists: true, $ne: {} } }).distinct('_id') : [],
   ]);
   const detailsByUserId = new Map(details.map((item) => [String(item.userId), item]));
   response.set('Cache-Control', 'private, no-store');
   response.json({ ok: true, data: {
-    employees: users.map((user) => formatEmployee(user, detailsByUserId.get(String(user._id)))),
+    employees: users.map((user) => {
+      const employee = formatEmployee(user, detailsByUserId.get(String(user._id)));
+      if (request.delegatedPage && (user.roles.length !== 1 || employee.id === request.user.id
+        || protectedTitles.includes(designationKey(employee.designation)))) employee.protectedAccount = true;
+      return employee;
+    }),
     designations,
   } });
 });
@@ -332,6 +359,7 @@ router.get('/:id', async (request, response, next) => {
 router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, response, next) => {
   try {
     const { offerLetter, ...input } = createEmployeeSchema.parse(directoryFormBody(request));
+    await checkDelegatedTitle(request, input.designation);
     const employeeEmailTypoConfirmed = checkWorkEmail(input);
     const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase(), deletedAt: null })) {
@@ -531,6 +559,7 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
     if (photo && removeProfileImage) throw new HttpError(422, 'PHOTO_CONFLICT', 'Choose either a new photo or remove the current one.');
     // A partial Zod schema can still supply creation defaults for omitted fields.
     const input = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(body, key)));
+    await checkDelegatedTitle(request, input.designation);
     const transaction = input.employeeId !== undefined || input.joiningDate || input.email
       ? employeeIdTransaction : (work) => User.db.transaction(work);
     const { user, details, files, releasedEmployeeNumber } = await saveWithPhoto(photo, transaction, async (session, directoryPhoto) => {

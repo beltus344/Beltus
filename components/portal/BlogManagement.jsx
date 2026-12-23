@@ -46,7 +46,7 @@ const blogForm = (post) => ({
 const savedDraftKey = 'beltus-blog-draft';
 const imageTypes = 'image/jpeg,image/png,image/webp,image/gif,image/avif';
 
-export default function BlogManagement() {
+export default function BlogManagement({ readOnly = false }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const [blogs, setBlogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -120,7 +120,7 @@ export default function BlogManagement() {
   };
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CONTENT & PUBLISHING</div><h1>Blog Management</h1><p>Create, preview, and publish posts to the public Blog page.</p></div><button type="button" className="crm-primary-button" onClick={openNew}><Plus size={16} /> Create New Blog</button></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">CONTENT & PUBLISHING</div><h1>Blog Management</h1><p>{readOnly ? 'Preview published articles and drafts.' : 'Create, preview, and publish posts to the public Blog page.'}</p></div>{!readOnly && <button type="button" className="crm-primary-button" onClick={openNew}><Plus size={16} /> Create New Blog</button>}</div>
     {confirmation}
     <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
       tone={error ? (notice ? 'warning' : 'error') : 'success'}
@@ -132,10 +132,14 @@ export default function BlogManagement() {
         <td role="cell" data-label="Category">{blogCategories.find((item) => item.id === blog.category)?.label || blog.category}</td>
         <td role="cell" data-label="Updated"><time dateTime={blog.updatedAt}>{new Date(blog.updatedAt).toLocaleDateString()}</time></td>
         <td role="cell" data-label="Status"><span className={`crm-blog-status ${blog.status}`}>{isScheduled(blog) ? 'Scheduled' : blog.status === 'published' ? 'Published' : 'Draft'}</span></td>
-        <td role="cell"><div className="crm-blog-row-actions"><button type="button" className="crm-secondary-button" onClick={() => openEdit(blog)}><Pencil size={13} /> Edit</button><button type="button" className="crm-secondary-button" onClick={() => setStatus(blog, blog.status === 'published' ? 'draft' : 'published')}><Send size={13} /> {blog.status === 'published' ? 'Unpublish' : 'Publish'}</button><button type="button" className="crm-blog-delete" onClick={() => deleteBlog(blog)} aria-label={`Delete ${blog.title}`}><Trash2 size={15} /></button></div></td>
-      </tr>)}</tbody></table></div> : <div className="crm-blog-empty"><span><FileText size={22} /></span><h3>No blog posts yet</h3><p>Create a draft or publish your first article to the public website.</p><button type="button" className="crm-primary-button" onClick={openNew}><Plus size={15} /> Create New Blog</button></div>}
+        <td role="cell"><div className="crm-blog-row-actions">{readOnly ? <button type="button" className="crm-secondary-button" onClick={() => setEditorBlog(blog)}><Eye size={14} /> Preview</button> : <><button type="button" className="crm-secondary-button" onClick={() => openEdit(blog)}><Pencil size={13} /> Edit</button><button type="button" className="crm-secondary-button" onClick={() => setStatus(blog, blog.status === 'published' ? 'draft' : 'published')}><Send size={13} /> {blog.status === 'published' ? 'Unpublish' : 'Publish'}</button><button type="button" className="crm-blog-delete" onClick={() => deleteBlog(blog)} aria-label={`Delete ${blog.title}`}><Trash2 size={15} /></button></>}</div></td>
+      </tr>)}</tbody></table></div> : <div className="crm-blog-empty"><span><FileText size={22} /></span><h3>No blog posts yet</h3><p>Create a draft or publish your first article to the public website.</p>{!readOnly && <button type="button" className="crm-primary-button" onClick={openNew}><Plus size={15} /> Create New Blog</button>}</div>}
     </section>
-    {editorBlog !== undefined && <BlogEditor blog={editorBlog} editorUserId={editorUserId} onClose={() => setEditorBlog(undefined)} onSaved={onSaved} />}
+    {editorBlog && readOnly && <div className="crm-modal-backdrop"><section className="crm-modal crm-blog-editor-modal" role="dialog" aria-label="Article preview" aria-modal="true">
+      <div className="crm-modal-heading"><h2>{editorBlog.title}</h2><button type="button" className="crm-icon-button" aria-label="Close" onClick={() => setEditorBlog(undefined)}><X size={18} /></button></div>
+      <div className="prose-beltus"><BlogArticleContent content={editorBlog.content} contentHtml={editorBlog.contentHtml} /></div>
+    </section></div>}
+    {!readOnly && editorBlog !== undefined && <BlogEditor blog={editorBlog} editorUserId={editorUserId} onClose={() => setEditorBlog(undefined)} onSaved={onSaved} />}
   </>;
 }
 

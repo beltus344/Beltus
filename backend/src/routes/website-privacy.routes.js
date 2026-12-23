@@ -36,7 +36,7 @@ const customRange = z.strictObject({ from: z.iso.date(), to: z.iso.date() });
 const reportRangeSchema = z.union([relativeRange, customRange]);
 const pagination = { page: z.string().regex(/^[1-9]\d{0,5}$/).default('1').transform(Number) };
 const visitorReportSchema = z.union([relativeRange.extend(pagination), customRange.extend(pagination)]);
-const reportAccess = [authenticate, requirePermission('system.manage', { roleName: 'Super Admin' })];
+const reportAccess = [authenticate, requirePermission('system.manage', { roleName: 'Super Admin', page: 'analytics' })];
 const cookieOptions = { httpOnly: true, secure: env.COOKIE_SECURE, sameSite: 'lax', path: '/' };
 const visitorCookieOptions = { ...cookieOptions, path: '/api/v1/website' };
 

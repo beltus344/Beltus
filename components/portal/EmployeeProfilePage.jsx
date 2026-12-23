@@ -81,7 +81,7 @@ function PayAndBanking({ employee }) {
 export default function EmployeeProfilePage({ employee, slips, onOffer, ...props }) {
   return <AccountProfile {...props} kind="Employee" account={employee} identifier={employee?.employeeId}
     subtitle={employee?.designation || 'No designation'} sections={sections}
-    action={employee?.status === 'Active' &&
+    action={onOffer && employee?.status === 'Active' &&
       <button type="button" onClick={() => onOffer(employee)}><FileText size={16} />Offer letter</button>}>
     {(section) => section === 'overview' ? <Overview employee={employee} />
       : section === 'career' ? <Career employee={employee} slips={slips} /> : <PayAndBanking employee={employee} />}

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
+import { employeeAccess } from './page-access.service.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
@@ -32,6 +33,12 @@ export async function payrollAccess(request, response, next) {
   response.set('Cache-Control', 'private, no-store');
   const roles = await Role.find({ _id: { $in: request.user.roleIds } }).select('name permissions').lean();
   request.payroll = accessFromRoles(roles);
+  const level = (await employeeAccess(request.user, roles)).pages.payroll;
+  if (level) {
+    request.payroll.page = level;
+    const grants = level === 'manage' ? ['payroll.read', 'payroll.email'] : ['payroll.read'];
+    request.payroll.permissions = [...new Set([...request.payroll.permissions, ...grants])];
+  }
   next();
 }
 

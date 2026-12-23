@@ -7,6 +7,7 @@ import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { redis } from '../config/redis.js';
+import { employeeAccess, permits } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { AttendanceAudit, AttendanceException, AttendanceRecord, AttendanceSettings } from '../models/attendance.model.js';
 import { HttpError } from '../utils/http-error.js';
@@ -48,8 +49,11 @@ function employeeOnly(request, _response, next) {
   next();
 }
 
-function managerOnly(request, _response, next) {
-  if (!request.attendance.canManage) throw forbidden();
+async function managerOnly(request, _response, next) {
+  if (!request.attendance.canManage) {
+    const { pages } = await employeeAccess(request.user);
+    if (!permits(pages, 'attendance-management', request.method)) throw forbidden();
+  }
   next();
 }
 
@@ -368,6 +372,9 @@ router.post('/admin/corrections', writes, async (request, response) => {
     userId: objectId, date: z.iso.date(), checkInAt: z.iso.datetime().optional(),
     checkOutAt: z.iso.datetime().optional(), reason: reasonField, exceptionId: objectId.optional(), reject: z.boolean().optional(),
   }).parse(request.body);
+  if (!request.attendance.canManage && input.userId.toLowerCase() === request.user.id) {
+    throw new HttpError(403, 'ATTENDANCE_SELF_REVIEW', 'Ask another manager to review your own attendance.');
+  }
   const employee = (await eligibleEmployees()).find(({ userId }) => userId === input.userId);
   if (!employee) throw new HttpError(404, 'ATTENDANCE_EMPLOYEE_NOT_FOUND', 'Eligible employee was not found.');
   const record = await correctAttendance({

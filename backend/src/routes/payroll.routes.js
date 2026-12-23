@@ -72,8 +72,14 @@ const deliverySummary = (item) => ({
   employeeId: item.snapshot.employeeId, emailStatus: item.delivery?.status,
 });
 
-router.post('/payslips', superOnly, async (request, response) => {
+function issueAccess(request, _response, next) {
+  if (!request.payroll.superAdmin && request.payroll.page !== 'manage') throw payrollError(403, 'Payslip management access is required.');
+  next();
+}
+
+router.post('/payslips', issueAccess, async (request, response) => {
   const input = issueInput.parse(request.body);
+  if (!request.payroll.superAdmin && input.employee.toLowerCase() === request.user.id) throw payrollError(403, 'You cannot issue your own salary slip.');
   if (input.payment && input.payment.date > new Date().toISOString().slice(0, 10)) {
     throw payrollError(422, 'Enter the date the payment was actually made.');
   }
@@ -82,7 +88,18 @@ router.post('/payslips', superOnly, async (request, response) => {
   success(response, deliverySummary(item));
 });
 
-router.get('/payslips/:id', superOnly, async (request, response) => {
+router.get('/payslips', permit('read'), async (request, response) => {
+  const { page, limit } = pageInput.parse(request.query);
+  const filter = { status: { $in: finalized } };
+  const [items, total] = await Promise.all([
+    PayrollItem.find(filter).select('period status snapshot.name snapshot.employeeId snapshot.payable snapshot.currency')
+      .sort({ period: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    PayrollItem.countDocuments(filter),
+  ]);
+  success(response, { items, total });
+});
+
+router.get('/payslips/:id', issueAccess, async (request, response) => {
   const item = await PayrollItem.findOne({ _id: itemId.parse(request.params.id), status: { $in: finalized } });
   if (!item) throw payrollError(404, 'Payslip not found.');
   success(response, deliverySummary(item));

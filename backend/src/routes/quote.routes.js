@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
+import { employeeAccess } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { nextDocumentNumber, previewInvoiceNumber } from '../services/billing-number.service.js';
 import { snapshotPackages } from '../services/billing-package.service.js';
@@ -58,13 +59,16 @@ async function requireQuoteManager(request, _response, next) {
     const isAdmin = names.has('admin') || names.has('super admin');
     const role = isAdmin ? 'admin' : names.has('employee') ? 'employee' : '';
     if (!role) throw new HttpError(403, 'QUOTE_ACCESS_DENIED', 'Only Admin, Super Admin, and Employee accounts can manage quotes.');
-    request.quoteRole = role;
+    const access = role === 'employee' ? (await employeeAccess(request.user, roles)).pages.quotes : null;
+    request.quoteRole = access === 'manage' ? 'admin' : role;
+    request.employeeSender = role === 'employee';
+    request.readAllQuotes = access === 'view' && ['GET', 'HEAD'].includes(request.method);
     next();
   } catch (error) { next(error); }
 }
 
 function quoteOwnerQuery(request, id) {
-  return { ...(id ? { _id: id } : {}), ...(request.quoteRole === 'admin' ? {} : { createdById: request.user.id }) };
+  return { ...(id ? { _id: id } : {}), ...(request.quoteRole === 'admin' || request.readAllQuotes ? {} : { createdById: request.user.id }) };
 }
 
 function assertEmployeeQuoteEditable(request, quote) {
@@ -89,9 +93,9 @@ async function senderDetails(request) {
   const user = await User.findById(request.user.id).select('firstName lastName email').lean();
   if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Your account could not be verified. Sign in again.');
   return {
-    name: request.quoteRole === 'admin' ? 'Admin' : [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email,
+    name: !request.employeeSender ? 'Admin' : [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email,
     email: user.email,
-    role: request.quoteRole === 'admin' ? 'Admin' : 'Employee',
+    role: !request.employeeSender ? 'Admin' : 'Employee',
   };
 }
 

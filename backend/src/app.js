@@ -14,6 +14,7 @@ import { errorHandler, notFound } from './middleware/error-handler.js';
 import healthRoutes from './routes/health.routes.js';
 import opsRoutes from './routes/ops.routes.js';
 import authRoutes from './routes/auth.routes.js';
+import pageAccessRoutes from './routes/page-access.routes.js';
 import employeeRoutes from './routes/employee.routes.js';
 import clientRoutes from './routes/client.routes.js';
 import publicEmailRoutes from './routes/public-email.routes.js';
@@ -55,6 +56,7 @@ if (redis && env.NODE_ENV === 'production') {
 app.use(`${API_PREFIX}/health`, healthRoutes);
 app.use(`${API_PREFIX}/ops`, opsRoutes);
 app.use(`${API_PREFIX}/auth`, authRoutes);
+app.use(`${API_PREFIX}/page-access`, pageAccessRoutes);
 app.use(`${API_PREFIX}/employees`, employeeRoutes);
 app.use(`${API_PREFIX}/clients`, clientRoutes);
 app.use(`${API_PREFIX}/public/email`, rateLimit(publicEmailRateLimit), publicEmailRoutes);

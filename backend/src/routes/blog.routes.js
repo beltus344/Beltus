@@ -28,7 +28,7 @@ const blogSchema = z.object({
   publishedAt: z.coerce.date().nullable().optional(),
 });
 const statusSchema = z.object({ status: z.enum(['draft', 'published']) });
-const adminOnly = [authenticate, requirePermission('system.manage')];
+const adminOnly = [authenticate, requirePermission('system.manage', { page: 'blog' })];
 const revisionLimit = 8;
 
 function escapeRegex(value) {

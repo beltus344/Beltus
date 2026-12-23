@@ -8,7 +8,7 @@ import BeltusLoading from '@/components/ui/BeltusLoading';
 import {
   Activity, BriefcaseBusiness, Building2, CalendarDays, GraduationCap, Landmark,
   Cake, Check, ChevronDown, CircleDollarSign, ClipboardList, LayoutDashboard,
-  ArrowDownToLine, Eye, FileText, LogOut, Mail, Menu, Plus, Search, Settings, Trash2, Users, UserRoundPlus, WalletCards, X,
+  ArrowDownToLine, Eye, FileText, LogOut, Mail, Menu, Plus, Search, Settings, ShieldCheck, Trash2, Users, UserRoundPlus, WalletCards, X,
 } from 'lucide-react';
 import { connectLocalWorkspace, workspaceStorageKey } from '@/lib/local-workspace';
 import { clearPortalSession, getPortalSession } from '@/lib/portalAuth';
@@ -32,11 +32,14 @@ import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
 import { updateOfferLetterField } from '@/lib/employee-offer.mjs';
 import { employeeDate, experienceRows } from '@/lib/employee-profile.mjs';
+import { cleanTitle, employeeDesignations } from '@/backend/src/config/page-access.mjs';
 import { employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
 import { employeeEmailSuggestion } from '@/backend/src/config/employee-email.mjs';
 import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
 import AttendanceManagement from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
+import AccessPermission from './AccessPermission';
+import useSharedLists from './useSharedLists';
 import AdminOverview from './AdminOverview';
 import overview from './EmployeeOverview.module.css';
 import PortalAlert, { usePortalConfirm } from './PortalAlert';
@@ -51,23 +54,6 @@ function employeeEmailNotice(status) {
   if (status === 'Needs review') return 'Sign-in email delivery is unconfirmed. Check the provider before resending.';
   return status === 'Sending' ? 'Sending sign-in details.' : 'Sign-in email pending.';
 }
-const employeeDesignations = [
-  'Senior Software Developer',
-  'Full Stack Web Developer',
-  'UI/UX Developer',
-  'Marketing',
-  'Digital Marketing Executive',
-  'Software Developer',
-  'Senior Digital Marketing Executive',
-  'Technical Team Lead',
-  'Marketing Team Lead',
-  'Marketing Manager',
-  'Project Manager',
-  'Human Resources',
-];
-
-const cleanTitle = (value) => String(value ?? '').trim().replace(/\s+/g, ' ');
-
 function employmentOptions(names, current) {
   const options = new Map();
   for (const value of names) {
@@ -78,8 +64,10 @@ function employmentOptions(names, current) {
   return Array.from(options.values());
 }
 
+const accessPath = employeeDirectoryPath + '/access-permission';
 const sections = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'admin-overview', label: 'Admin overview', icon: LayoutDashboard },
   { id: 'packages', label: 'Packages', icon: CircleDollarSign },
   { id: 'quotes', label: 'Quotes', icon: FileText },
   { id: 'contacts', label: 'Contacts', icon: Users },
@@ -112,11 +100,14 @@ const initialData = {
 const money = (amount) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 const todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
 
-function WorkspaceNavItem({ label, icon: Icon, active, count, onSelect }) {
+function WorkspaceNavItem({ label, icon: Icon, active, count, level, onSelect }) {
+  const accessLabel = level && (level === 'manage' ? 'Manage access' : 'View access');
   return (
-    <button type="button" className={`crm-nav-item${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onSelect}>
+    <button type="button" title={accessLabel} className={`crm-nav-item${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined} onClick={onSelect}>
       <Icon size={17} aria-hidden="true" />
       <span className="crm-nav-label">{label}</span>
+      {level === 'manage' && <ShieldCheck size={14} color="#17634e" aria-hidden="true" />}
+      {level === 'view' && <Eye size={14} aria-hidden="true" />}
       {count !== undefined && <span className="crm-nav-count">{count}</span>}
     </button>
   );
@@ -409,16 +400,29 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   const [query, setQuery] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const isWorkspaceAdmin = session?.role === 'admin' && !session.quoteClientAdmin;
-  const canManageClients = session?.role === 'admin';
+  const pages = useMemo(() => session?.role === 'employee' ? session.pageAccess || {} : {}, [session]);
+  const adminOverviewAccess = pages['admin-overview'];
+  const canView = (id) => isWorkspaceAdmin || Boolean(pages[id]);
+  const canManage = (id) => isWorkspaceAdmin || pages[id] === 'manage';
+  const canBrowseEmployees = canView('employees');
+  const canManageClients = session?.role === 'admin' || canManage('clients');
+  const fullClients = canManageClients || Boolean(pages.clients);
   const canBrowseClients = canManageClients || session?.role === 'employee';
-  const inEmployees = isWorkspaceAdmin && (pathname === employeeDirectoryPath || pathname.startsWith(employeeDirectoryPath + '/'));
+  const permissionsOpen = isWorkspaceAdmin && pathname === accessPath;
+  const inEmployees = canBrowseEmployees && pathname !== accessPath && (pathname === employeeDirectoryPath || pathname.startsWith(employeeDirectoryPath + '/'));
   const inClients = canBrowseClients && (pathname === clientDirectoryPath || pathname.startsWith(clientDirectoryPath + '/'));
   const directoryPath = inEmployees ? employeeDirectoryPath : inClients ? clientDirectoryPath : '';
-  const section = inEmployees ? 'employees' : inClients ? 'clients' : workspaceSection;
+  const section = permissionsOpen ? 'access-permission' : inEmployees ? 'employees' : inClients ? 'clients' : workspaceSection;
   const profileId = directoryPath ? pathname.slice(directoryPath.length + 1) : '';
   const selectedClient = inClients && profileId ? clients.find((client) => client.id === profileId) : null;
   const directoryScroll = useRef(null);
   const [workspaceError, setWorkspaceError] = useState('');
+  const sharedLists = useSharedLists({
+    access: isWorkspaceAdmin ? 'admin' : [pages.contacts && 'contacts', pages.tasks && 'tasks'].filter(Boolean).join(','),
+    admin: isWorkspaceAdmin, data, setData, setWorkspaceError,
+  });
+  const { contacts, tasks } = sharedLists;
+  const [adminSummary, setAdminSummary] = useState(null);
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [showEmployeeForm, setShowEmployeeForm] = useState(false);
   const [offerEmployee, setOfferEmployee] = useState(null);
@@ -469,22 +473,22 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
   };
 
   useEffect(() => {
-    if (!ready || section !== 'employees' || session?.role !== 'admin' || session.quoteClientAdmin) return;
+    if (!ready || section !== 'employees' || !canBrowseEmployees) return;
     void refreshEmployees();
     window.addEventListener('focus', refreshEmployees);
     return () => {
       window.removeEventListener('focus', refreshEmployees);
       employeeRequest.current?.abort();
     };
-  }, [ready, section, session?.role, session?.quoteClientAdmin, refreshEmployees]);
+  }, [ready, section, canBrowseEmployees, pages.employees, refreshEmployees]);
 
   useEffect(() => {
-    if (section !== 'employees' || !hasPendingEmployeeInvitation) return;
+    if (!canBrowseEmployees || section !== 'employees' || !hasPendingEmployeeInvitation) return;
     const timer = setInterval(() => {
       if (!employeeRequest.current) void refreshEmployees();
     }, 4000);
     return () => clearInterval(timer);
-  }, [section, hasPendingEmployeeInvitation, refreshEmployees]);
+  }, [canBrowseEmployees, section, hasPendingEmployeeInvitation, refreshEmployees]);
 
   const applySavedWorkspace = useCallback((raw, problem = '') => {
     try {
@@ -508,8 +512,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       try {
         const user = await getPortalSession();
         if (!active) return;
-        if (((user.role !== 'admin' || user.quoteClientAdmin) && window.location.pathname.startsWith(employeeDirectoryPath))
-          || (user.role === 'client' && window.location.pathname.startsWith(clientDirectoryPath))) {
+        const admin = user.role === 'admin' && !user.quoteClientAdmin;
+        const path = window.location.pathname;
+        if ((!admin && path.startsWith(employeeDirectoryPath) && (path === accessPath || !user.pageAccess?.employees))
+          || (user.role === 'client' && path.startsWith(clientDirectoryPath))
+          || (path === '/employee-payments' && !admin && !user.pageAccess?.payroll)) {
+          setSection('overview');
           window.history.replaceState(null, '', '/portal');
         }
         setSession(user);
@@ -518,11 +526,6 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           return;
         }
         if (user.quoteClientAdmin) setSection('quotes');
-        if (user.role === 'admin' && !user.quoteClientAdmin) {
-          apiRequest('/payroll/access', { cache: 'no-store' }).then((access) => {
-            if (active) setPayrollAccess(access);
-          }).catch(() => { if (active) setPayrollAccess({ unavailable: true }); });
-        }
         if (user.role === 'employee') setEmployeeProfile(user.employeeProfile || {});
         try {
           const projectResult = await apiRequest('/projects', { cache: 'no-store', signal: controller.signal });
@@ -620,7 +623,8 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
 
   useEffect(() => {
     // Native history navigation keeps this workspace mounted, including its original title.
-    if (inClients) document.title = profileId ? 'Client profile | Beltus' : 'Clients | Beltus';
+    if (pathname === accessPath) document.title = 'Access Permission | Beltus';
+    else if (inClients) document.title = profileId ? 'Client profile | Beltus' : 'Clients | Beltus';
     else if (inEmployees) document.title = profileId ? 'Employee profile | Beltus' : 'Employees | Beltus';
     else if (pathname === '/portal') document.title = 'Beltus Access Portal';
   }, [inClients, inEmployees, pathname, profileId]);
@@ -645,12 +649,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     setClientListLoading(true);
     setClientListError('');
     try {
-      const result = await apiRequest(canManageClients ? '/clients' : '/quotes/clients', {
+      const result = await apiRequest(fullClients ? '/clients' : '/quotes/clients', {
         cache: 'no-store', signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       const rows = result.clients || [];
-      setClients(canManageClients ? rows : rows.map((row) => ({ ...row, status: 'Active' })));
+      setClients(fullClients ? rows : rows.map((row) => ({ ...row, status: 'Active' })));
     } catch (error) {
       if (!controller.signal.aborted) setClientListError(error.message || 'Could not load client accounts.');
     } finally {
@@ -659,7 +663,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         setClientListLoading(false);
       }
     }
-  }, [canManageClients]);
+  }, [fullClients]);
 
   useEffect(() => {
     if (!ready || section !== 'clients' || !canBrowseClients) return;
@@ -669,7 +673,7 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       window.removeEventListener('focus', refreshClients);
       clientRequest.current?.abort();
     };
-  }, [ready, section, canBrowseClients, refreshClients]);
+  }, [ready, section, canBrowseClients, pages.clients, refreshClients]);
 
   const hasPendingClientEmail = clients.some(({ invitationStatus }) => invitationInProgress(invitationStatus));
   useEffect(() => {
@@ -691,7 +695,78 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     else if (section === 'clients') void refreshClients();
   };
 
-  const filteredContacts = useMemo(() => data.contacts.filter((person) => `${person.name} ${person.company} ${person.email} ${person.status}`.toLowerCase().includes(query.toLowerCase())), [data.contacts, query]);
+  // Access is resolved by the API on every request. Poll just the small grant
+  // document so open employee tabs pick up changes without a new login.
+  useEffect(() => {
+    if (!ready || session?.role !== 'employee') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let running = false;
+    async function sync() {
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        const result = await apiRequest('/page-access/me', { signal, cache: 'no-store' });
+        if (signal.aborted || !result.pages) return;
+        const old = session.pageAccess || {};
+        const next = result.pages;
+        if (JSON.stringify(old) === JSON.stringify(next) && result.designation === session.employeeProfile?.designation) return;
+        setSession((prev) => ({ ...prev, pageAccess: next, employeeProfile: { ...prev.employeeProfile, designation: result.designation } }));
+        setEmployeeProfile((prev) => ({ ...prev, designation: result.designation }));
+        if (old.employees !== next.employees) {
+          employeeRequest.current?.abort();
+          setData((prev) => ({ ...prev, employees: [] }));
+          setShowEmployeeForm(false); setEditingEmployee(null); setOfferEmployee(null);
+        }
+        if (old.clients !== next.clients) {
+          clientRequest.current?.abort();
+          setClients([]); setShowClientForm(false); setEditingClient(null);
+        }
+        if (old.leads !== next.leads || result.designation !== session.employeeProfile?.designation) { setProjects(null); setOverviewTarget(null); }
+        if (next.contacts !== 'manage') setShowAdd(false);
+        if (next.tasks !== 'manage') setShowTaskForm(false);
+        if (old.payroll !== next.payroll) setPayrollAccess(null);
+        if (!next['admin-overview']) setAdminSummary(null);
+        if ((old[section] && !next[section] && !['packages', 'clients', 'quotes', 'leads'].includes(section))
+          || (inEmployees && !next.employees)) {
+          setSection('overview');
+          window.history.replaceState(null, '', '/portal');
+        }
+      } catch (error) {
+        if (!signal.aborted && error.status === 401) router.replace('/login');
+      } finally { running = false; }
+    }
+    const interval = window.setInterval(sync, 6000);
+    window.addEventListener('focus', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      controller.abort(); window.clearInterval(interval);
+      window.removeEventListener('focus', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [ready, session, section, inEmployees, router]);
+
+  useEffect(() => {
+    if (!ready || section !== 'payroll' || !(isWorkspaceAdmin || pages.payroll)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiRequest('/payroll/access', { cache: 'no-store', signal })
+      .then((access) => { if (!signal.aborted) setPayrollAccess(access); })
+      .catch(() => { if (!signal.aborted) setPayrollAccess({ unavailable: true }); });
+    return () => controller.abort();
+  }, [ready, section, isWorkspaceAdmin, pages.payroll]);
+
+  useEffect(() => {
+    if (section !== 'admin-overview' || !adminOverviewAccess) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiRequest('/page-access/overview', { cache: 'no-store', signal })
+      .then((result) => { if (!signal.aborted) setAdminSummary(result); })
+      .catch(() => { if (!signal.aborted) setAdminSummary({ unavailable: true }); });
+    return () => { controller.abort(); setAdminSummary(null); };
+  }, [section, adminOverviewAccess]);
+
+  const filteredContacts = useMemo(() => contacts.filter((person) => `${person.name} ${person.company} ${person.email} ${person.status}`.toLowerCase().includes(query.toLowerCase())), [contacts, query]);
   const retryProjects = async () => {
     try {
       const result = await apiRequest('/projects', { cache: 'no-store' });
@@ -706,15 +781,15 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       message: 'This replaces the contacts, follow-ups and profile preferences saved in this browser. Projects and accounts will be kept.',
     })) setData(initialData);
   };
-  const completeTask = (id) => setData((current) => ({ ...current, tasks: current.tasks.map((task) => task.id === id ? { ...task, done: !task.done } : task) }));
+  const completeTask = (id) => sharedLists.update('tasks', (rows) => rows.map((task) => task.id === id ? { ...task, done: !task.done } : task));
   const deleteTask = async (task) => {
     if (!(await confirmAction({
       tone: 'delete', title: 'Delete task?', actionLabel: 'Delete task',
       message: `“${task.title}” will be removed from your follow-ups. This cannot be undone.`,
     }))) return;
-    setData((current) => ({ ...current, tasks: current.tasks.filter(({ id }) => id !== task.id) }));
+    await sharedLists.update('tasks', (rows) => rows.filter(({ id }) => id !== task.id));
   };
-  const addTask = (event) => {
+  const addTask = async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const task = {
@@ -725,35 +800,32 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       priority: String(form.get('priority')),
       done: false,
     };
-    setData((current) => ({ ...current, tasks: [task, ...current.tasks] }));
+    if (!(await sharedLists.update('tasks', (rows) => [task, ...rows]))) return;
     setShowTaskForm(false);
   };
 
-  const addContact = (event) => {
+  const addContact = async (event) => {
     event.preventDefault();
-    if (!isWorkspaceAdmin) return;
+    if (!canManage('contacts')) return;
     const form = new FormData(event.currentTarget);
     const name = String(form.get('name')).trim();
     const company = String(form.get('company')).trim();
     const email = String(form.get('email')).trim();
     const colors = ['orange', 'blue', 'purple', 'green', 'pink'];
-    const person = { id: crypto.randomUUID(), name, company, email, phone: String(form.get('phone') || '').trim(), status: 'Lead', source: 'Added manually', initials: name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase(), color: colors[data.contacts.length % colors.length] };
-    setData((current) => ({ ...current, contacts: [person, ...current.contacts] }));
+    const person = { id: crypto.randomUUID(), name, company, email, phone: String(form.get('phone') || '').trim(), status: 'Lead', source: 'Added manually', initials: name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase(), color: colors[contacts.length % colors.length] };
+    if (!(await sharedLists.update('contacts', (rows) => [person, ...rows]))) return;
     setShowAdd(false);
     setQuery('');
     setSection('contacts');
   };
 
   const deleteContact = async (person) => {
-    if (!isWorkspaceAdmin || !person.id) return;
+    if (!canManage('contacts') || !person.id) return;
     if (!(await confirmAction({
       tone: 'delete', title: 'Delete contact?', actionLabel: 'Delete contact',
-      message: `Permanently remove ${person.name} (${person.email}) from this browser’s contact list? Client accounts are unaffected. This cannot be undone.`,
+      message: `Permanently remove ${person.name} (${person.email}) from the contact list? Client accounts are unaffected. This cannot be undone.`,
     }))) return;
-    setData((current) => ({
-      ...current,
-      contacts: current.contacts.filter((contact) => contact.id !== person.id),
-    }));
+    await sharedLists.update('contacts', (rows) => rows.filter((contact) => contact.id !== person.id));
   };
 
   const addEmployee = async (event) => {
@@ -963,12 +1035,12 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
     setSection(id);
     setMobileNav(false);
     if (id === 'payroll' && window.location.pathname !== '/employee-payments') router.push('/employee-payments');
-    const destination = id === 'employees' && isWorkspaceAdmin ? employeeDirectoryPath
+    const destination = id === 'employees' && canBrowseEmployees ? employeeDirectoryPath
       : id === 'clients' && canBrowseClients ? clientDirectoryPath : '';
     if (destination) {
       if (profileId && destination === directoryPath) backToDirectory();
       else window.history.replaceState(null, '', destination);
-    } else if (id !== 'payroll' && (directoryPath || window.location.pathname === '/employee-payments')) {
+    } else if (id !== 'payroll' && (permissionsOpen || directoryPath || window.location.pathname === '/employee-payments')) {
       window.history.replaceState(null, '', '/portal');
     }
   };
@@ -982,19 +1054,21 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
         <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
         <nav className="crm-nav" aria-label="CRM sections">
           {sections.filter(({ id }) => {
-            if (id === 'attendance-management') return attendanceAccess?.canManage;
+            if (id === 'admin-overview') return Boolean(pages[id]);
+            if (id === 'attendance-management') return attendanceAccess?.canManage || Boolean(pages[id]);
             if (id === 'attendance') return attendanceAccess?.canMark;
             if (session?.quoteClientAdmin) return ['quotes', 'clients', 'settings'].includes(id);
-            if (id === 'payroll') return session?.role === 'admin';
+            if (pages[id]) return true;
             if (id === 'my-salary') return session?.role === 'employee';
             return session?.role === 'admin' || ['overview', 'packages', 'quotes', 'clients', 'leads', 'settings'].includes(id);
           }).map(({ id, label, icon }) => (
             <WorkspaceNavItem
               key={id}
               icon={icon}
-              label={id === 'leads' && session?.role === 'employee' ? 'Projects' : label}
-              active={section === id}
-              count={id === 'tasks' ? data.tasks.filter((task) => !task.done).length : undefined}
+              level={pages[id]}
+              label={id === 'leads' && session?.role === 'employee' && !pages.leads ? 'Projects' : label}
+              active={section === id || (permissionsOpen && id === 'employees')}
+              count={id === 'tasks' ? tasks.filter((task) => !task.done).length : undefined}
               onSelect={() => selectSection(id)}
             />
           ))}
@@ -1003,72 +1077,91 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
       </aside>
 
       <main className="crm-main" inert={mobileNav}>
-        <header className="crm-topbar"><button ref={drawerTriggerRef} className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open navigation" aria-controls="crm-navigation" aria-expanded={mobileNav}><Menu size={19} /></button><WorkspaceBreadcrumb workspace={profileId ? (inClients ? 'Clients' : 'Employees') : 'Workspace'} section={profileId ? (inClients ? 'Client profile' : 'Employee profile') : section === 'leads' && session?.role === 'employee' ? 'Projects' : sections.find((item) => item.id === section)?.label} /><div className="crm-top-actions"><span className="crm-today"><CalendarDays size={15} />{todayLabel}</span><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => selectSection('settings')}><ProfileAvatar settings={data.settings} fallback={session?.email} /></button></div></header>
+        <header className="crm-topbar"><button ref={drawerTriggerRef} className="crm-icon-button crm-menu-button" type="button" onClick={() => setMobileNav(!mobileNav)} aria-label="Open navigation" aria-controls="crm-navigation" aria-expanded={mobileNav}><Menu size={19} /></button><WorkspaceBreadcrumb workspace={permissionsOpen ? 'Employees' : profileId ? (inClients ? 'Clients' : 'Employees') : 'Workspace'} section={permissionsOpen ? 'Access Permission' : profileId ? (inClients ? 'Client profile' : 'Employee profile') : section === 'leads' && session?.role === 'employee' && !pages.leads ? 'Projects' : sections.find((item) => item.id === section)?.label} /><div className="crm-top-actions"><span className="crm-today"><CalendarDays size={15} />{todayLabel}</span><button type="button" className="crm-top-avatar" aria-label="Open profile settings" onClick={() => selectSection('settings')}><ProfileAvatar settings={data.settings} fallback={session?.email} /></button></div></header>
 
-        <div className="crm-content" ref={contentRef}>
+        <div className="crm-content" ref={contentRef} style={permissionsOpen ? { paddingBottom: 0 } : undefined}>
           {['admin', 'employee'].includes(session?.role) && <WorkspaceBirthdays key={session.id} />}
           {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} settings={data.settings} canMark={attendanceAccess?.canMark} onNavigate={selectSection} />}
+
+          {permissionsOpen && <AccessPermission onBack={() => selectSection('employees')}
+            localLists={{ contacts: data.contacts, tasks: data.tasks }} onShared={sharedLists.refresh} />}
+
+          {section === 'admin-overview' && adminOverviewAccess && (adminSummary?.unavailable
+            ? <PortalAlert title="Overview unavailable" message="Could not load the admin overview. Reopen the page to try again." onDismiss={() => selectSection('overview')} />
+            : adminSummary
+            ? <AdminOverview name={session.name} {...adminSummary} readOnly
+                onNavigate={(target, options) => {
+                  if (['leads', 'tasks', 'contacts'].includes(target) && !pages[target]) {
+                    notify('Ask the workspace admin for access to this page.', 'warning'); return;
+                  }
+                  selectSection(target, options);
+                }} />
+            : <p role="status">Loading admin overview…</p>)}
 
           {section === 'overview' && isWorkspaceAdmin && (
             <AdminOverview
               name={data.settings.displayName || session.name || 'Admin'}
               projects={projects}
-              tasks={data.tasks}
-              contacts={data.contacts}
+              tasks={tasks}
+              contacts={contacts}
               onNavigate={selectSection}
               onAddContact={() => setShowAdd(true)}
               onAddTask={() => setShowTaskForm(true)}
               onToggleTask={completeTask}
-              onRestore={restoreSamples}
+              shared={Object.keys(sharedLists.shared).length > 0} onRestore={restoreSamples}
               onRetry={retryProjects}
             />
           )}
 
-          {section === 'contacts' && isWorkspaceAdmin && <>
+          {section === 'contacts' && canView('contacts') && <>
             <div className="crm-page-heading">
               <div>
                 <div className="crm-eyebrow">RELATIONSHIP DIRECTORY</div>
                 <h1>Contacts</h1>
                 <p>Keep customer and prospect details easy to find.</p>
               </div>
-              <button className="crm-primary-button" onClick={() => setShowAdd(true)} type="button"><Plus size={17} /> Add contact</button>
+              {canManage('contacts') && <button className="crm-primary-button" onClick={() => setShowAdd(true)} type="button" disabled={!sharedLists.ready}><Plus size={17} /> Add contact</button>}
             </div>
             <section className="crm-panel crm-full-panel">
               <div className="crm-list-toolbar">
                 <div>
-                  <h2>All contacts <span className="crm-count-pill">{data.contacts.length}</span></h2>
-                  <p>These contacts are saved in this browser.</p>
+                  <h2>All contacts <span className="crm-count-pill">{contacts.length}</span></h2>
+                  <p>{sharedLists.shared.contacts ? 'Shared with the permitted team.' : 'These contacts are saved in this browser.'}</p>
                 </div>
                 <label className="crm-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search contacts…" aria-label="Search contacts" /></label>
               </div>
-              <ContactTable contacts={filteredContacts} onDelete={deleteContact} searching={Boolean(query)} />
+              <ContactTable contacts={filteredContacts} onDelete={canManage('contacts') ? deleteContact : undefined} searching={Boolean(query)} />
             </section>
           </>}
 
-          {section === 'employees' && isWorkspaceAdmin && <>
+          {section === 'employees' && canBrowseEmployees && <>
             <PortalAlert message={employeeListError} title="Employee list unavailable" onDismiss={() => setEmployeeListError('')} onRetry={refreshEmployees} />
             {profileId ? <EmployeeProfilePage key={profileId} employee={selectedEmployee}
               loading={employeeListLoading} error={employeeListError} onBack={backToDirectory}
-              onEdit={editEmployee} onOffer={setOfferEmployee} onRefresh={refreshEmployees}
+              onEdit={canManage('employees') && !selectedEmployee?.protectedAccount ? editEmployee : undefined}
+              onOffer={canManage('employees') && !selectedEmployee?.protectedAccount ? setOfferEmployee : undefined} onRefresh={refreshEmployees}
               slips={selectedEmployee?.previousSalarySlipIds?.length
                 ? <PreviousSalarySlipLinks slipIds={selectedEmployee.previousSalarySlipIds} employeeId={selectedEmployee.id} />
                 : null} />
               : <EmployeeDirectory employees={data.employees} loading={employeeListLoading} error={employeeListError}
                   filters={employeeFilters} setFilters={setEmployeeFilters} onRefresh={refreshEmployees}
-                  onAdd={() => { setEditingEmployee(null); setShowEmployeeForm(true); }}
+                  onPermissions={isWorkspaceAdmin ? () => window.history.pushState(null, '', accessPath) : undefined}
+                  onAdd={canManage('employees') ? () => { setEditingEmployee(null); setShowEmployeeForm(true); } : undefined}
                   actions={{
-                    view: openProfile, offer: setOfferEmployee, edit: editEmployee,
-                    resend: resendEmployeeSignIn, status: toggleEmployeeStatus, remove: deleteEmployee,
+                    view: openProfile, ...(canManage('employees') && {
+                      offer: setOfferEmployee, edit: editEmployee,
+                      resend: resendEmployeeSignIn, status: toggleEmployeeStatus, remove: deleteEmployee,
+                    }),
                   }} />}
           </>}
 
           {section === 'clients' && canBrowseClients && <>
             <PortalAlert title="Client list unavailable" message={clientListError}
               onDismiss={() => setClientListError('')} onRetry={refreshClients} />
-            {profileId ? <ClientProfilePage key={profileId} client={selectedClient}
+            {profileId ? <ClientProfilePage key={profileId + (pages.quotes || '')} fullDirectory={fullClients} client={selectedClient}
               loading={clientListLoading} error={clientListError} onRefresh={refreshClients}
               onBack={backToDirectory} onEdit={canManageClients ? editClient : undefined} onQuote={quoteClient} />
-              : <ClientDirectory clients={clients} loading={clientListLoading} error={clientListError}
+              : <ClientDirectory fullDirectory={fullClients} clients={clients} loading={clientListLoading} error={clientListError}
                   filters={clientFilters} setFilters={setClientFilters} onRefresh={refreshClients}
                   onAdd={() => editClient(null)} actions={{
                     view: openProfile, quote: quoteClient,
@@ -1079,32 +1172,33 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           </>}
 
           {section === 'attendance' && (attendanceAccess?.canMark ? <EmployeeAttendance /> : <p>Attendance access is unavailable.</p>)}
-          {section === 'attendance-management' && (attendanceAccess?.canManage ? <AttendanceManagement /> : <p>Attendance access is unavailable.</p>)}
-          {section === 'payroll' && <PayrollWorkspace access={payrollAccess} />}
+          {section === 'attendance-management' && (attendanceAccess?.canManage || pages[section] ? <AttendanceManagement key={pages[section]} delegateId={attendanceAccess?.canManage ? null : session.id} readOnly={!attendanceAccess?.canManage && pages[section] === 'view'} /> : <p>Attendance access is unavailable.</p>)}
+          {section === 'payroll' && canView('payroll') && <PayrollWorkspace key={pages.payroll} userId={session.id} access={payrollAccess} />}
           {section === 'my-salary' && session?.role === 'employee' && <MySalary />}
-          {section === 'analytics' && session?.role === 'admin' && <VisitorAnalytics />}
+          {section === 'analytics' && canView('analytics') && <VisitorAnalytics />}
 
-          {section === 'leads' && <ProjectManagement session={session} projects={projects || []} onProjectsChange={setProjects} initialView={overviewTarget} />}
+          {section === 'leads' && <ProjectManagement key={[pages.leads, session.employeeProfile?.designation].join(':')} session={session} projects={projects || []} onProjectsChange={setProjects} initialView={overviewTarget} />}
 
-          {section === 'tasks' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{data.tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div><button className="crm-primary-button" onClick={() => setShowTaskForm(true)} type="button"><Plus size={17} /> Add task</button></div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{data.tasks.filter((task) => task.done).length} of {data.tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">
-            {data.tasks.length ? data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} onDelete={deleteTask} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
+          {section === 'tasks' && canView('tasks') && <><div className="crm-page-heading"><div><div className="crm-eyebrow">DON’T LET A GOOD CONVERSATION GO COLD</div><h1>Tasks & follow-ups</h1><p>{tasks.filter((task) => !task.done).length} tasks waiting for you.</p></div>{canManage('tasks') && <button className="crm-primary-button" disabled={!sharedLists.ready} onClick={() => setShowTaskForm(true)} type="button"><Plus size={17} /> Add task</button>}</div><section className="crm-panel crm-full-panel"><div className="crm-list-toolbar"><div><h2>All follow-ups</h2><p>Mark a task complete when it’s taken care of.</p></div><span className="crm-task-progress">{tasks.filter((task) => task.done).length} of {tasks.length} done</span></div><div className="crm-task-list crm-task-list-full">
+            {tasks.length ? tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={canManage('tasks') ? completeTask : undefined} onDelete={canManage('tasks') ? deleteTask : undefined} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
           </div></section></>}
 
-          {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} isEmployee={session?.role === 'employee'}
+          {section === 'packages' && <PackageCatalog key={pages.packages} isAdmin={canManage('packages')} isEmployee={session?.role === 'employee'}
             onQuote={(plan) => selectSection('quotes', { create: true, plan })} />}
 
           {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
-            <QuoteManagement role={session.role} onClientCreated={rememberClient} initialCreate={overviewTarget?.create} initialPackage={overviewTarget?.plan} initialClientId={overviewTarget?.clientId} />
+            <QuoteManagement key={pages.quotes + ':' + pages.clients} role={canManage('quotes') ? 'admin' : session.role}
+              ownId={pages.quotes === 'view' ? session.id : null} canManageClients={canManageClients} onClientCreated={rememberClient} initialCreate={overviewTarget?.create} initialPackage={overviewTarget?.plan} initialClientId={overviewTarget?.clientId} />
           )}
 
-          {section === 'blog' && session?.role === 'admin' && <BlogManagement />}
+          {section === 'blog' && canView('blog') && <BlogManagement key={pages.blog} readOnly={pages.blog === 'view'} />}
 
-          {section === 'settings' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the name, photo, and contact details shown in your workspace.</p></div></div><section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2><p>These details appear in your CRM sidebar and dashboard greeting.</p></div></div><div className="crm-photo-editor"><ProfileAvatar settings={data.settings} fallback={session?.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your account.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={updateAvatar} /></label>{data.settings.avatar && <button className="crm-remove-photo" type="button" onClick={removeAvatar}>Remove photo</button>}</div></div><form className="crm-settings-form" onSubmit={updateSettings}><label>Profile name<input name="displayName" required defaultValue={data.settings.displayName} key={`${section}-${data.settings.displayName}`} placeholder="Your name" /></label><label>Job title<input name="jobTitle" defaultValue={data.settings.jobTitle} key={`title-${data.settings.jobTitle}`} placeholder="e.g. Workspace Admin" /></label><label>Account email<input value={session?.email || ''} readOnly /><small>This is the email on your employee account.</small></label><label>Phone number<input name="phone" type="tel" defaultValue={data.settings.phone} key={`phone-${data.settings.phone}`} placeholder="+91 …" /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit">Save profile</button></div></form></section><section className="crm-panel crm-settings-panel crm-preferences"><h2>Workspace preferences</h2><p>{session?.role === 'admin' ? 'Project records, assignments, and activity history are stored in MongoDB. Contacts, follow-ups, and workspace preferences are saved in this browser.' : 'Your profile photo is saved to your account. Display preferences are saved on this device.'}</p>{session?.role === 'admin' && <button className="crm-secondary-button" type="button" onClick={() => { setData(initialData); notify('CRM sample data and profile settings have been restored.'); }}>Restore sample data</button>}</section></>}
+          {section === 'settings' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the name, photo, and contact details shown in your workspace.</p></div></div><section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2><p>These details appear in your CRM sidebar and dashboard greeting.</p></div></div><div className="crm-photo-editor"><ProfileAvatar settings={data.settings} fallback={session?.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your account.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={updateAvatar} /></label>{data.settings.avatar && <button className="crm-remove-photo" type="button" onClick={removeAvatar}>Remove photo</button>}</div></div><form className="crm-settings-form" onSubmit={updateSettings}><label>Profile name<input name="displayName" required defaultValue={data.settings.displayName} key={`${section}-${data.settings.displayName}`} placeholder="Your name" /></label><label>Job title<input name="jobTitle" defaultValue={data.settings.jobTitle} key={`title-${data.settings.jobTitle}`} placeholder="e.g. Workspace Admin" /></label><label>Account email<input value={session?.email || ''} readOnly /><small>This is the email on your employee account.</small></label><label>Phone number<input name="phone" type="tel" defaultValue={data.settings.phone} key={`phone-${data.settings.phone}`} placeholder="+91 …" /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit">Save profile</button></div></form></section><section className="crm-panel crm-settings-panel crm-preferences"><h2>Workspace preferences</h2><p>{session?.role === 'admin' ? 'Project records, assignments, and activity history are stored in MongoDB. Contacts and follow-ups are saved in this browser until shared. Preferences stay on this device.' : 'Your profile photo is saved to your account. Display preferences are saved on this device.'}</p>{isWorkspaceAdmin && !Object.keys(sharedLists.shared).length && <button className="crm-secondary-button" type="button" onClick={() => { setData(initialData); notify('CRM sample data and profile settings have been restored.'); }}>Restore sample data</button>}</section></>}
         </div>
       </main>
       {mobileNav && <button className="crm-mobile-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
-      {showAdd && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
-      {showTaskForm && <div className="crm-modal-backdrop" role="presentation">
+      {showAdd && canManage('contacts') && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
+      {showTaskForm && canManage('tasks') && <div className="crm-modal-backdrop" role="presentation">
         <section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-task-title"
           onKeyDown={(event) => { if (event.key === 'Escape') setShowTaskForm(false); }}>
           <div className="crm-modal-heading">
@@ -1123,11 +1217,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
           </form>
         </section>
       </div>}
-      {offerEmployee && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
+      {offerEmployee && canManage('employees') && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
         updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id
           ? { ...item, offerLetter: employee.offerLetter, offerLetterUpdates: employee.offerLetterUpdates, offerLetterEmail: employee.offerLetterEmail } : item));
       }} />}
-      {showEmployeeForm && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
+      {showEmployeeForm && canManage('employees') && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
         employees={data.employees} savedDesignations={savedDesignations}
         onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
       {showClientForm && <ClientForm canManage={canManageClients} key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
@@ -1191,7 +1285,7 @@ function TaskRow({ task, onToggle, onDelete }) {
     : task.date;
   return (
     <div className={`crm-task-row ${task.done ? 'is-done' : ''}`}>
-      <button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>
+      <button type="button" className={`crm-task-check ${task.done ? 'checked' : ''}`} disabled={!onToggle} onClick={() => onToggle(task.id)} aria-label={task.done ? 'Mark task incomplete' : 'Mark task complete'}>
         {task.done && <Check size={13} />}
       </button>
       <div className="crm-task-info"><strong>{task.title}</strong><span>{task.related}</span></div>
@@ -1625,7 +1719,7 @@ function ClientPortal({ session, onLogout }) {
       <div className="crm-workspace-label">WORKSPACE<button className="crm-icon-button crm-drawer-close" type="button" aria-label="Close sidebar" onClick={() => setMobileNav(false)}><X size={18} /></button></div>
       <nav className="crm-nav" aria-label="Client portal sections">
         {[{ id: 'overview', label: 'Overview', icon: LayoutDashboard }, { id: 'services', label: 'Services', icon: FileText }, { id: 'settings', label: 'Settings', icon: Settings }].map(({ id, label, icon }) => (
-          <WorkspaceNavItem key={id} label={label} icon={icon} active={section === id} onSelect={() => { setSection(id); setMobileNav(false); }} />
+          <WorkspaceNavItem key={id} label={label} icon={icon} active={section === id || (permissionsOpen && id === 'employees')} onSelect={() => { setSection(id); setMobileNav(false); }} />
         ))}
       </nav>
       <div className="crm-sidebar-bottom"><div className="crm-help-card"><div className="crm-help-icon"><Building2 size={16} /></div><strong>Need help with your account?</strong><p>Contact your Beltus account manager for support with your project.</p></div><div className="crm-user"><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} /><span className="crm-user-detail"><strong>{account.name}</strong><small>{account.email}</small></span><button className="crm-icon-button crm-logout" type="button" onClick={onLogout} aria-label="Log out"><LogOut size={16} /></button></div></div>

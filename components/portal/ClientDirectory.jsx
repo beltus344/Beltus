@@ -48,5 +48,5 @@ const contactConfig = {
 };
 
 export default function ClientDirectory({ clients, ...props }) {
-  return <AccountDirectory config={props.actions.edit ? config : contactConfig} accounts={clients} {...props} />;
+  return <AccountDirectory config={props.actions.edit || props.fullDirectory ? config : contactConfig} accounts={clients} {...props} />;
 }

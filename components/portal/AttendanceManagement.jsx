@@ -67,7 +67,7 @@ async function exportExcel(query) {
   setTimeout(() => URL.revokeObjectURL(href), 3000);
 }
 
-function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookupEnabled, canDelete, busy }) {
+function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookupEnabled, canDelete, busy, delegateId }) {
   if (!rows.length) return <p>No attendance results match these filters.</p>;
   return <div className="attendance-table-wrap">
     <table className="crm-table attendance-table">
@@ -88,7 +88,7 @@ function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookup
           <td data-label="Status"><span className="attendance-status" data-status={row.status}>{row.status}</span>
             {record?.late && row.status !== 'Late' && <small>Late arrival</small>}{record?.missingCheckout && <small>Missing check-out</small>}
             {record?.early && <small>Early departure</small>}{record?.belowMinimum && <small>Below minimum hours</small>}</td>
-          <td><details className="attendance-row-actions" name="attendance-row-actions">
+          <td>{onCorrect && row.userId !== delegateId ? <details className="attendance-row-actions" name="attendance-row-actions">
             <summary className="crm-secondary-button" aria-label={`Actions for ${row.name} on ${row.date}`}>Actions <ChevronDown size={14} aria-hidden="true" /></summary>
             <div>
               <button type="button" disabled={busy} onClick={(event) => {
@@ -100,7 +100,7 @@ function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookup
                 onDelete(row);
               }}>Delete</button>}
             </div>
-          </details></td>
+          </details> : <span>View only</span>}</td>
         </tr>;
       })}</tbody>
     </table>
@@ -168,7 +168,7 @@ function PolicyForm({ policy, onSave, busy }) {
   </form>;
 }
 
-export default function AttendanceManagement() {
+export default function AttendanceManagement({ readOnly = false, delegateId = null }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const [tab, setTab] = useState('Records');
   const [filters, setFilters] = useState(emptyFilters);
@@ -276,7 +276,7 @@ export default function AttendanceManagement() {
       {overview.pendingExceptions > 0 && <p role="status">{overview.pendingExceptions} attendance request(s) awaiting review.</p>}
       {overview.repeatedFailures > 0 && <p role="status">{overview.repeatedFailures} employee(s) had three or more rejected attendance submissions this hour.</p>}</>}
     <nav className="attendance-actions attendance-tabs" aria-label="Attendance sections">
-      {tabs.map((name) => <button key={name} type="button" className={tab === name ? 'crm-primary-button' : 'crm-secondary-button'}
+      {tabs.filter((name) => !readOnly || name !== 'Settings').map((name) => <button key={name} type="button" className={tab === name ? 'crm-primary-button' : 'crm-secondary-button'}
         aria-current={tab === name ? 'page' : undefined} onClick={() => { if (tab !== name) switchTab(name); }}>{name}</button>)}
     </nav>
     {correction && <CorrectionForm key={correction._id || correction.userId + correction.date} row={correction} busy={busy} onClose={() => setCorrection(null)}
@@ -315,8 +315,8 @@ export default function AttendanceManagement() {
         <p>{data.count} results · {formatMinutes(data.summary.minutes)} worked · {data.summary.late} late · {data.summary.absent} absent</p>
         {filters.employee && data.from.endsWith('-01') && !filters.status && !filters.search && data.from.slice(0, 7) === data.to.slice(0, 7) &&
           <EmployeeMonth employee={filters.employee} month={data.from.slice(0, 7)} version={version} />}
-        <RecordTable rows={data.rows} timezone={zone} addressLookupEnabled={data.addressLookupEnabled}
-          onMap={setPoint} onCorrect={setCorrection} onDelete={removeAttendance} canDelete={data.canDelete} busy={busy} />
+        <RecordTable rows={data.rows} timezone={zone} delegateId={delegateId} addressLookupEnabled={!readOnly && data.addressLookupEnabled}
+          onMap={setPoint} onCorrect={readOnly ? null : setCorrection} onDelete={removeAttendance} canDelete={data.canDelete} busy={busy} />
         {data.count > 25 && <div className="attendance-actions">
           <button type="button" className="crm-secondary-button" disabled={data.page < 2} onClick={() => update({ ...filters, page: data.page - 1 })}>Previous</button>
           <span>Page {data.page} of {Math.ceil(data.count / 25)}</span>
@@ -329,7 +329,7 @@ export default function AttendanceManagement() {
       {other.requests.length ? <ul className="attendance-history">{other.requests.map(({ employee, attendanceDate, ...request }) =>
         <li key={request._id}><AttendancePhoto record={request.record} scope="admin" name={employee.name} />
           <strong>{employee.name} · {attendanceDate}</strong><span>{request.kind} · {request.reason}</span>
-          <button type="button" className="crm-secondary-button" onClick={() => setCorrection({ ...request, ...employee, date: attendanceDate })}>Review</button></li>
+          {!readOnly && employee.userId !== delegateId && <button type="button" className="crm-secondary-button" onClick={() => setCorrection({ ...request, ...employee, date: attendanceDate })}>Review</button>}</li>
       )}</ul> : <p>No pending requests.</p>}
     </section>}
     {tab === 'Audit log' && other?.audit && <section className="crm-panel attendance-panel">

@@ -46,6 +46,8 @@
   box-shadow: 0 2px 3px #23232306;
 }
 .actions button:hover:enabled, .photoActions button:enabled:hover { border-color: #c9c7c4; background: #faf9f7; }
+.actions:has(.permissions) { flex-wrap: wrap; }
+.actions .permissions { color: #195f4c; border-color: #bad7cd; background: #f2fbf7; }
 .actions .primary { background: #c94c17; border-color: #c94c17; color: white; }
 .actions .primary:enabled:hover { background: #ab3a0d; border-color: #ab3a0d; }
 

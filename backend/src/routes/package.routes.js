@@ -35,7 +35,7 @@ const packageSchema = z.object({
   features: z.array(z.string().trim().min(1).max(MAX_FEATURE_LENGTH)).min(1).max(MAX_PACKAGE_FEATURES),
   benefits: z.array(z.string().trim().min(1).max(160)).max(20).default([]),
 });
-const adminOnly = [authenticate, requirePermission('system.manage')];
+const adminOnly = [authenticate, requirePermission('system.manage', { page: 'packages' })];
 const catalogKey = 'beltus-pricing-catalog-v1';
 const packageDefaults = (input) => {
   const { terms: legacyTerms, ...packageData } = input;

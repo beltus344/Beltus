@@ -255,24 +255,47 @@ function IssuedSlip({ issued }) {
   </section>;
 }
 
-export function PayrollWorkspace({ access }) {
+function SalaryHistory({ issued }) {
+  const [page, setPage] = useState(1);
+  const resource = usePayrollData(`/payslips?page=${page}&limit=20`, issued);
+  const action = useAction();
+  const { items, total } = resource.data || {};
+  return <section className={`crm-panel ${styles.panel}`}>
+    <h2>Issued salary slips</h2>
+    <Notice resource={resource} action={action} />
+    {items && (items.length ? <ul className={styles.slips}>{items.map(({ _id, period, status, snapshot }) => <li key={_id}>
+      <div><strong>{snapshot.name} · {snapshot.employeeId}</strong><span>{period} · {statusLabel(status)} · {formatMoney(snapshot.payable, snapshot.currency)}</span></div>
+      <PdfLinks path={`/items/${_id}/payslip`} period={period} action={action} />
+    </li>)}</ul> : <p>No salary slips have been issued yet.</p>)}
+    {total > 20 && <div className={styles.actions}>
+      <Button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+      <span>Page {page} of {Math.ceil(total / 20)}</span>
+      <Button disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>Next</Button>
+    </div>}
+  </section>;
+}
+
+export function PayrollWorkspace({ access, userId }) {
   const [issued, setIssued] = useState(null);
-  const people = usePayrollData(access?.superAdmin ? '/employees' : null);
+  const canIssue = access?.superAdmin || access?.page === 'manage';
+  const people = usePayrollData(canIssue ? '/employees' : null);
+  const eligible = people.data?.filter((person) => access.superAdmin || person.id !== userId);
   const action = useAction();
   return <div className={styles.workspace}>
-    <div className="crm-page-heading"><div><h1>Employee Payments</h1><p>Generate and send an individual salary slip.</p></div></div>
+    <div className="crm-page-heading"><div><h1>Employee Payments</h1><p>{canIssue ? 'Generate and send an individual salary slip.' : 'Review issued salary slips.'}</p></div></div>
     {!access && <p role="status">Checking access…</p>}
     {access?.unavailable && <PortalAlert title="Payroll unavailable" message="Payroll access could not be checked. Reload the page to try again." onRetry={() => window.location.reload()} />}
-    {access && !access.unavailable && !access.superAdmin && <PortalAlert tone="warning" title="Payroll access restricted" message="Only a Super Admin can issue salary slips." />}
-    {access?.superAdmin && <>
+    {access && !access.unavailable && !access.superAdmin && !access.page && <PortalAlert tone="warning" title="Payroll access restricted" message="Contact an administrator to request payroll access." />}
+    {canIssue && <>
       <section className={`crm-panel ${styles.panel}`}>
         <h2>Salary payment form</h2>
         <Notice resource={people} action={action} />
-        {people.data?.length > 0 && <SalaryForm people={people.data} action={action} onIssue={setIssued} />}
-        {people.data?.length === 0 && <p>No active employees are available.</p>}
+        {eligible?.length > 0 && <SalaryForm people={eligible} action={action} onIssue={setIssued} />}
+        {eligible?.length === 0 && <p>No active employees are available.</p>}
       </section>
       {issued && <IssuedSlip key={issued.id} issued={issued} />}
     </>}
+    {(canIssue || access?.page === 'view') && <SalaryHistory issued={issued} />}
   </div>;
 }
 

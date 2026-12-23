@@ -161,7 +161,7 @@ async function createClientUser(input) {
 }
 
 // Employees can still register clients using the existing JSON form. Directory photos are admin-managed.
-const manageClients = requirePermission('clients.manage');
+const manageClients = requirePermission('clients.manage', { page: 'clients' });
 function requirePhotoAccess(request, response, next) {
   if (request.is('multipart/form-data')) return manageClients(request, response, next);
   next();

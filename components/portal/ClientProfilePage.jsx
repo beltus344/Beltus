@@ -83,14 +83,14 @@ function Overview({ client, canManage }) {
   </>;
 }
 
-export default function ClientProfilePage({ client, onEdit, onQuote, ...props }) {
+export default function ClientProfilePage({ client, onEdit, onQuote, fullDirectory, ...props }) {
   return <AccountProfile {...props} kind="Client" account={client} identifier={client?.clientId}
-    subtitle={client?.company || 'Client'} sections={sections} showPhone={Boolean(onEdit)} onEdit={onEdit}
+    subtitle={client?.company || 'Client'} sections={sections} showPhone={Boolean(fullDirectory || onEdit)} onEdit={onEdit}
     action={client?.status === 'Active' &&
       <button type="button" className={onEdit ? undefined : styles.primary} onClick={() => onQuote(client)}>
         <FilePlus2 size={16} />Create quote
       </button>}>
-    {(section) => section === 'overview' ? <Overview client={client} canManage={Boolean(onEdit)} />
+    {(section) => section === 'overview' ? <Overview client={client} canManage={Boolean(fullDirectory || onEdit)} />
       : <Documents clientId={client.id} invoices={section === 'invoices'} />}
   </AccountProfile>;
 }

@@ -37,7 +37,7 @@ function Metric({ label, value, detail, icon: Icon, tone, onClick, fullValue }) 
   );
 }
 
-function Pipeline({ summary, onNavigate, unavailable, onRetry }) {
+function Pipeline({ summary, onNavigate, unavailable, onRetry, readOnly }) {
   const [mode, setMode] = useState('count');
   const [highlight, setHighlight] = useState(null);
   const [retrying, setRetrying] = useState(false);
@@ -102,7 +102,7 @@ function Pipeline({ summary, onNavigate, unavailable, onRetry }) {
         </div>
       )}
       <div className={styles.panelFooter}>
-        <button type="button" onClick={() => onNavigate('leads', { create: true })}><Plus size={16} /> New project</button>
+        {!readOnly && <button type="button" onClick={() => onNavigate('leads', { create: true })}><Plus size={16} /> New project</button>}
         <button type="button" onClick={() => onNavigate('leads')}>View projects <ArrowRight size={15} /></button>
       </div>
     </section>
@@ -125,7 +125,7 @@ function FollowUps({ summary, today, onAdd, onToggle, onNavigate }) {
             : task.due ? dayMonth.format(new Date(task.due)) : task.date;
           return (
             <button className={styles.task} type="button" key={task.id} title={task.title} role="checkbox" aria-checked={task.done}
-              onClick={() => onToggle(task.id)}>
+              disabled={!onToggle} onClick={() => onToggle(task.id)}>
               <span className={styles.checkbox}>{task.done && <Check size={13} strokeWidth={3} />}</span>
               <span className={styles.rowText}>
                 <strong>{task.title}</strong>
@@ -141,7 +141,7 @@ function FollowUps({ summary, today, onAdd, onToggle, onNavigate }) {
         }) : <div className={styles.empty}><CircleCheck size={25} /><p>No follow-ups yet.</p></div>}
       </div>
       <div className={styles.panelFooter}>
-        <button type="button" onClick={onAdd}><Plus size={16} /> Add task</button>
+        {onAdd && <button type="button" onClick={onAdd}><Plus size={16} /> Add task</button>}
         <button type="button" onClick={() => onNavigate('tasks')}>All tasks <ArrowRight size={15} /></button>
       </div>
     </section>
@@ -195,7 +195,7 @@ function RecentContacts({ contacts, onNavigate }) {
   );
 }
 
-export default function AdminOverview({ name, projects, tasks, contacts, onNavigate, onAddContact, onAddTask, onToggleTask, onRestore, onRetry }) {
+export default function AdminOverview({ name, projects, tasks, contacts, onNavigate, onAddContact, onAddTask, onToggleTask, onRestore, onRetry, shared, readOnly }) {
   const now = new Date();
   const today = dayKey(now);
   const hour = Number(hourFormat.format(now));
@@ -219,8 +219,8 @@ export default function AdminOverview({ name, projects, tasks, contacts, onNavig
           <p>{reminders.length ? `You have ${reminders.join(' and ')}.` : 'Here’s your business overview for today.'}</p>
         </div>
         <div className={styles.actions}>
-          <button type="button" onClick={onAddContact}><UserRoundPlus size={17} /> Add contact</button>
-          <button type="button" onClick={() => onNavigate('quotes', { create: true })}><Plus size={18} /> New quote</button>
+          {onAddContact && <button type="button" onClick={onAddContact}><UserRoundPlus size={17} /> Add contact</button>}
+          {!readOnly && <button type="button" onClick={() => onNavigate('quotes', { create: true })}><Plus size={18} /> New quote</button>}
         </div>
       </div>
       <div className={styles.metrics}>
@@ -235,16 +235,16 @@ export default function AdminOverview({ name, projects, tasks, contacts, onNavig
           detail={`${followUps.dueToday} due today`} onClick={() => onNavigate('tasks')} />
       </div>
       <div className={styles.panels}>
-        <Pipeline summary={pipeline} unavailable={!projects} onNavigate={onNavigate} onRetry={onRetry} />
+        <Pipeline readOnly={readOnly} summary={pipeline} unavailable={!projects} onNavigate={onNavigate} onRetry={onRetry} />
         <FollowUps summary={followUps} today={today} onAdd={onAddTask} onToggle={onToggleTask} onNavigate={onNavigate} />
         <Deadlines projects={pipeline.open} today={today} unavailable={!projects} onNavigate={onNavigate} />
         <RecentContacts contacts={contacts} onNavigate={onNavigate} />
       </div>
-      <div className={styles.storage}>
+      {!readOnly && !shared && <div className={styles.storage}>
         <Laptop size={15} />
         <span>Contacts and follow-ups are saved in this browser.</span>
         <button type="button" onClick={onRestore}>Restore sample data</button>
-      </div>
+      </div>}
     </div>
   );
 }

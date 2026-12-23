@@ -27,7 +27,8 @@ const employeeMatchesService = (employee, serviceType) => {
 };
 
 export default function ProjectManagement({ session, projects = [], initialView, onProjectsChange = () => {} }) {
-  const isAdmin = session?.role === 'admin' && !session.quoteClientAdmin;
+  const isAdmin = (session?.role === 'admin' && !session.quoteClientAdmin) || session?.pageAccess?.leads === 'manage';
+  const allProjects = isAdmin || session?.pageAccess?.leads === 'view';
   const [confirmAction, confirmation] = usePortalConfirm();
   const [deletingId, setDeletingId] = useState('');
   const listVersion = useRef(0);
@@ -74,7 +75,7 @@ export default function ProjectManagement({ session, projects = [], initialView,
 
   useEffect(() => {
     if (!isAdmin) return;
-    apiRequest('/employees').then(({ employees: list }) => setEmployees(list || [])).catch((error) => setErrorMessage(error.message || 'Could not load employee accounts.'));
+    apiRequest('/projects/assignees').then(({ employees: list }) => setEmployees(list || [])).catch((error) => setErrorMessage(error.message || 'Could not load employee accounts.'));
   }, [isAdmin]);
 
   useEffect(() => {
@@ -92,6 +93,7 @@ export default function ProjectManagement({ session, projects = [], initialView,
 
   useEffect(() => {
     if (!['admin', 'employee'].includes(session?.role)) return undefined;
+    void loadProjects().catch((error) => setErrorMessage(error.message || 'Could not load projects.'));
     const timer = window.setInterval(() => loadProjects().catch(() => {}), 15000);
     return () => {
       window.clearInterval(timer);
@@ -218,14 +220,14 @@ export default function ProjectManagement({ session, projects = [], initialView,
   const createAssignees = activeEmployees.filter((employee) => employeeMatchesService(employee, createServiceType));
 
   return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT WORK · OWNERSHIP · DELIVERY</div><h1>{isAdmin ? 'Sales pipeline' : 'Projects'}</h1><p>{isAdmin ? 'Review incoming work, assign the right team, and monitor every handoff.' : canSubmit ? 'Submit client opportunities for admin review and track their progress.' : 'Review your assigned projects, record progress, and submit completed work.'}</p></div><div className="crm-project-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => refresh().catch((error) => setErrorMessage(error.message || 'Could not refresh projects.'))} disabled={refreshing}><RefreshCw size={15} className={refreshing ? 'crm-project-refreshing' : ''} />Refresh</button>{canSubmit && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={17} />{isAdmin ? 'Create project' : 'Submit client project'}</button>}</div></div>
+    <div className="crm-page-heading"><div><div className="crm-eyebrow">CLIENT WORK · OWNERSHIP · DELIVERY</div><h1>{allProjects ? 'Sales pipeline' : 'Projects'}</h1><p>{isAdmin ? 'Review incoming work, assign the right team, and monitor every handoff.' : canSubmit ? 'Submit client opportunities for admin review and track their progress.' : 'Review your assigned projects, record progress, and submit completed work.'}</p></div><div className="crm-project-heading-actions"><button className="crm-secondary-button" type="button" onClick={() => refresh().catch((error) => setErrorMessage(error.message || 'Could not refresh projects.'))} disabled={refreshing}><RefreshCw size={15} className={refreshing ? 'crm-project-refreshing' : ''} />Refresh</button>{canSubmit && <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={17} />{isAdmin ? 'Create project' : 'Submit client project'}</button>}</div></div>
     {confirmation}
     <PortalAlert title="Project update" message={notice} tone="success" onDismiss={() => setNotice('')} />
     <PortalAlert title="Project update failed" message={errorMessage} onDismiss={() => setErrorMessage('')} />
     <section className="crm-panel crm-full-panel crm-project-panel">
-      <div className="crm-project-toolbar"><div><h2>{isAdmin ? 'All projects' : isSales(session) ? 'Your submissions and assignments' : 'Projects assigned to you'} <span className="crm-count-pill">{visibleProjects.length}</span></h2><p>Every action is stored with the acting account and exact time.</p></div><label className="crm-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects or clients…" /></label></div>
+      <div className="crm-project-toolbar"><div><h2>{allProjects ? 'All projects' : isSales(session) ? 'Your submissions and assignments' : 'Projects assigned to you'} <span className="crm-count-pill">{visibleProjects.length}</span></h2><p>Every action is stored with the acting account and exact time.</p></div><label className="crm-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search projects or clients…" /></label></div>
       <div className="crm-project-filters">
-        {['All', ...(isAdmin ? ['Open'] : []), ...STATUS_OPTIONS].map((status) => (
+        {['All', ...(allProjects ? ['Open'] : []), ...STATUS_OPTIONS].map((status) => (
           <button className={statusFilter === status ? 'active' : ''} key={status} onClick={() => setStatusFilter(status)} type="button">
             {status} <span>{projects.filter((project) => matchesStage(project, status)).length}</span>
           </button>
@@ -242,8 +244,8 @@ export default function ProjectManagement({ session, projects = [], initialView,
           {project.submission?.submittedAt && <div className="crm-project-submission"><strong>Latest employee submission</strong><span>{project.submission.submittedBy?.name} · {dateTime(project.submission.submittedAt)}</span><p>{project.submission.notes}</p>{project.submission.deliverableUrl && <a href={project.submission.deliverableUrl} target="_blank" rel="noreferrer">Open deliverable <ExternalLink size={13} /></a>}</div>}
           <div className="crm-project-actions" inert={deletingId === project._id}><button className="crm-secondary-button" type="button" onClick={() => setSelected(project)}><Eye size={15} /> Activity & details</button>
             {isAdmin && <div className="crm-project-assignment"><label className="crm-project-assign">Delivery team<select value={assignmentTeam} disabled={busyId === project._id || ['Submitted', 'Completed', 'Declined'].includes(project.status)} onChange={(event) => setAssignmentServiceTypes((current) => ({ ...current, [project._id]: event.target.value }))}><option>Web Development</option><option>Digital Marketing</option></select></label><label className="crm-project-assign">{project.assignedTo ? 'Assign / reassign employee' : 'Choose employee'}<select value="" disabled={!activeEmployees.some((employee) => employeeMatchesService(employee, assignmentTeam)) || busyId === project._id || ['Submitted', 'Completed', 'Declined'].includes(project.status)} onChange={(event) => assignProject(project, event.target.value, assignmentTeam)}><option value="">{activeEmployees.some((employee) => employeeMatchesService(employee, assignmentTeam)) ? `Choose ${assignmentTeam} employee` : `No active ${assignmentTeam} employees`}</option>{activeEmployees.filter((employee) => employeeMatchesService(employee, assignmentTeam)).map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.email}{employee.designation ? ` · ${employee.designation}` : ''}</option>)}</select></label></div>}
-            {!isAdmin && assignedToMe && ['Assigned', 'Revision Requested'].includes(project.status) && <button className="crm-secondary-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'In Progress')}><ArrowUpRight size={15} /> Start work</button>}
-            {!isAdmin && assignedToMe && project.status === 'In Progress' && <><button className="crm-secondary-button" type="button" onClick={() => setProgressProject(project)}><Activity size={15} /> Log progress</button><button className="crm-primary-button" type="button" onClick={() => setSubmitProject(project)}><Send size={15} /> Submit work</button></>}
+            {session?.role === 'employee' && assignedToMe && ['Assigned', 'Revision Requested'].includes(project.status) && <button className="crm-secondary-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'In Progress')}><ArrowUpRight size={15} /> Start work</button>}
+            {session?.role === 'employee' && assignedToMe && project.status === 'In Progress' && <><button className="crm-secondary-button" type="button" onClick={() => setProgressProject(project)}><Activity size={15} /> Log progress</button><button className="crm-primary-button" type="button" onClick={() => setSubmitProject(project)}><Send size={15} /> Submit work</button></>}
             {isAdmin && project.status === 'Submitted' && <><button className="crm-secondary-button" type="button" onClick={() => setRevisionProject(project)}><RotateCcw size={15} /> Request revision</button><button className="crm-primary-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'Completed', 'Admin reviewed and accepted the submitted work.') }><Check size={15} /> Mark complete</button></>}
             {isAdmin && project.status === 'Pending Review' && <button className="crm-danger-button" disabled={busyId === project._id} type="button" onClick={() => changeStatus(project, 'Declined', 'Admin declined this submitted project.')}>Decline submission</button>}
             {isAdmin && (
