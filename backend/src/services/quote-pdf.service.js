@@ -9,7 +9,7 @@ export async function generateQuotePdf(record) {
   const number = invoice ? record.invoiceNumber : record.quoteNumber;
   const doc = new PDFDocument({
     size: 'A4', margin: 0, bufferPages: true, autoFirstPage: false,
-    ...(invoice && { pdfVersion: '1.6' }),
+    ...((invoice || record.items.length > 1) && { pdfVersion: '1.6' }),
     info: {
       Title: `${number} - ${record.title}`, Author: 'Beltus',
       ...(invoice && record.issuedAt && { CreationDate: new Date(record.issuedAt) }),
@@ -29,7 +29,7 @@ export async function generateQuotePdf(record) {
         doc.switchToPage(page);
         const w = invoice ? 967 : 523;
         const x = invoice ? 44 : 36;
-        const y = invoice ? 1434 : 813;
+        const y = invoice ? 1434 : doc.page.height * doc.page.userUnit - 28.89;
         const size = invoice ? 14 : 8;
         const footerColor = invoice ? muted : '#FFFFFF';
         layout.text(`BELTUS   /   ${number}`, x, y, w - 110, size, 'medium', footerColor);

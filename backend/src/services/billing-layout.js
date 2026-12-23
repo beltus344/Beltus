@@ -34,18 +34,27 @@ export async function billingLayout(doc, invoice) {
   }
 
   function page(extraHeight = 0) {
-    if (!invoice) {
+    if (!invoice && !extraHeight) {
       doc.addPage();
       doc.image(template, 0, 0, { width: doc.page.width, height: doc.page.height });
       return;
     }
-    // Extend only the item table for long invoices. Keep the header and totals at A4 scale.
-    const height = 1491 + extraHeight;
-    const pageHeight = 841.89 * height / 1491;
+    const pageHeight = invoice ? 841.89 * (1491 + extraHeight) / 1491 : 841.89 + extraHeight;
     // Keep the PDF media box within 14,400 units even for very large orders.
     const userUnit = Math.ceil(pageHeight / 14400);
     doc.addPage({ margin: 0, userUnit, size: [595.28 / userUnit, pageHeight / userUnit] });
-    doc.scale(doc.page.width / 1055, doc.page.height / height);
+    if (!invoice) {
+      // Only the summary can grow. Move the template footer without stretching the branding.
+      doc.scale(1 / userUnit);
+      doc.save().rect(0, 0, 595.28, 780).clip();
+      doc.image(template, 0, 0, { width: 595.28, height: 841.89 });
+      doc.restore();
+      doc.save().rect(0, 780 + extraHeight, 595.28, 62).clip();
+      doc.image(template, 0, extraHeight, { width: 595.28, height: 841.89 });
+      doc.restore();
+      return;
+    }
+    doc.scale(doc.page.width / 1055, doc.page.height / (1491 + extraHeight));
     doc.image(template, 0, 0, { width: 1055, height: 1491 });
     if (extraHeight) {
       doc.save().rect(0, 930 + extraHeight, 1055, 561).clip();

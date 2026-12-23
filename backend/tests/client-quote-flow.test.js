@@ -461,14 +461,17 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assertClientTemplate(Buffer.from(await pdf.arrayBuffer()), 'Quotation');
     });
 
-    await t.test('long package descriptions survive quote submission, client delivery and invoicing', async () => {
+    await t.test('multi-item quotes share a pricing page in email and the portal and retain long descriptions', async () => {
       const { client, quoteInput } = primary[0];
       const features = Array.from({ length: 39 }, (_, i) => `Feature ${i + 1}`.padEnd(i === 38 ? 31 : 27, '.'));
       const description = features.join(', ');
       assert.equal(description.length, 1133);
       const input = {
         ...quoteInput, creationKey: randomUUID(),
-        items: [{ ...quoteInput.items[0], title: 'Dynamic Website', description }],
+        items: [
+          { ...quoteInput.items[0], title: 'Dynamic Website', description },
+          { title: 'Hosting', quantity: 1, rate: 250, description: 'Managed backups' },
+        ],
       };
       const { quote } = await expect('/quotes', 'POST', admin, input, 201);
       assert.equal(quote.items[0].description, description);
@@ -477,7 +480,13 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const job = { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'long-description' };
       assert.deepEqual(await processEmail({ data: job }), { delivered: true });
       assert.equal(messages.at(-1).to, client.email);
-      assertClientTemplate(messages.at(-1).attachments[0].content, 'Quotation');
+      const attachment = messages.at(-1).attachments[0].content;
+      const download = await request(`/quotes/portal/${quote._id}/pdf`, 'GET', client);
+      assert.equal(download.status, 200);
+      for (const pdf of [attachment, Buffer.from(await download.arrayBuffer())]) {
+        assertClientTemplate(pdf, 'Quotation');
+        assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 3);
+      }
       const { invoice } = await expect(`/quotes/${quote._id}/invoice`, 'POST', admin);
       assert.equal(invoice.items[0].description, description);
       assertClientTemplate(invoices.at(-1).attachments[0].content, 'Invoice');

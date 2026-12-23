@@ -7,38 +7,122 @@ const content = 523;
 const bottom = 768;
 const pad = (n) => String(n).padStart(2, '0');
 
+// Collect shared terms once and keep each distinct package condition tied to its rows.
+function summaryTerms(record, items) {
+  const general = record.terms?.trim();
+  const groups = new Map();
+  items.forEach((item, i) => {
+    const value = item.packageDetails?.termsAndConditions?.trim();
+    if (!value) return;
+    if (!groups.has(value)) groups.set(value, []);
+    groups.get(value).push(pad(i + 1));
+  });
+  // The form can copy the last selected package's terms into the quote.
+  const sections = general && !groups.has(general) ? [general] : [];
+  for (const [value, numbers] of groups) {
+    const prefix = numbers.length === items.length || (groups.size === 1 && value === general) ? ''
+      : `${numbers.length === 1 ? 'Item' : 'Items'} ${numbers.join(', ')} · `;
+    sections.push(prefix + value);
+  }
+  return sections.join('\n') || '—';
+}
+
+const priceColumns = [
+  ['Qty', 232, 30], ['Unit price', 271, 65], ['Discount', 345, 57],
+  ['Tax', 411, 57], ['Item total', 477, 71],
+];
+
+function planSummary({ wrap }, record, items) {
+  const title = wrap(record.title, content, 15, 'bold');
+  const tableTop = 330 + title.length * 20;
+  const terms = wrap(summaryTerms(record, items), content, 9);
+  const rowsTop = tableTop + 28;
+  const available = 737 - rowsTop - 160 - terms.length * 13;
+  const rows = items.map((item) => {
+    const name = wrap(item.title, 156, 10, 'bold');
+    // Price types also appear on each detail page. Always keep adjustments in the table.
+    const note = item.adjustmentPercent ? `Adjusted ${item.adjustmentPercent}% · ${money(item.amount)}`
+      : available >= 32 * items.length && item.packageDetails?.priceType;
+    const values = [item.quantity, money(item.rate), money(item.discount), money(item.tax), money(item.total)];
+    return { name, note, values, height: name.length * 13 + (note ? 12 : 0) };
+  });
+  // Measure wrapped titles and terms before adding the page. Keep normal orders on A4.
+  const space = available - rows.reduce((sum, row) => sum + row.height, 0);
+  const padding = Math.max(3.5, Math.min(12, space / (2 * rows.length)));
+  const extra = Math.max(0, Math.ceil(2 * rows.length * padding - space));
+  return { title, tableTop, rowsTop, rows, padding, terms, extra };
+}
+
+function drawSummary({ text, rect, rule, block }, record, summary) {
+  const { title, tableTop, rowsTop, rows, padding, terms, extra } = summary;
+  title.forEach((line, i) => text(line, left, 320 + i * 20, content, 15, 'bold'));
+  rect(left, tableTop, content, 28, ink, 5);
+  text('#', 46, tableTop + 8, 19, 9, 'medium', '#FFFFFF');
+  text('Service / item', 68, tableTop + 8, 156, 9, 'medium', '#FFFFFF');
+  for (const [label, x, w] of priceColumns) text(label, x, tableTop + 8, w, 9, 'medium', '#FFFFFF', 'right');
+  let y = rowsTop;
+  rows.forEach(({ name, note, values, height }, index) => {
+    const top = y + padding;
+    text(pad(index + 1), 46, top, 19, 9, 'bold', orange);
+    name.forEach((line, i) => text(line, 68, top + i * 13, 156, 10, 'bold'));
+    if (note) text(note, 68, top + name.length * 13, 156, 8.5, 'regular', muted);
+    priceColumns.forEach(([, x, w], i) => {
+      text(values[i], x, top, w, 9.5, i === values.length - 1 ? 'bold' : 'medium', ink, 'right');
+    });
+    y += height + 2 * padding;
+    rule(left, y, content);
+  });
+
+  text('AMOUNT IN WORDS', left, y + 13, 270, 8, 'bold', muted);
+  block(inWords(record.total), left, y + 28, 270, 40, 10, 'medium');
+  const taxRate = record.pricesIncludeTax || record.taxTotal ? record.taxRate || 0 : 0;
+  const totals = [['Subtotal', record.subtotal], ['Discount', record.discountTotal], [`Tax (${taxRate}%)`, record.taxTotal]];
+  totals.forEach(([label, amount], i) => {
+    text(label, 330, y + 12 + i * 18, 90, 9.5, 'regular', muted);
+    text(money(amount), 420, y + 12 + i * 18, 125, 10, 'medium', ink, 'right');
+  });
+  rect(left, y + 74, content, 46, '#FFF1E6', 7);
+  text('Quotation total', 50, y + 88, 200, 13, 'bold', '#84340B');
+  text(money(record.total), 259, y + 83, 286, 20, 'bold', orange, 'right');
+  rect(left, y + 139, 3, 13, '#F47832');
+  text('Terms & conditions', left + 10, y + 137, content - 10, 11, 'bold');
+  terms.forEach((line, i) => text(line, left, y + 160 + i * 13, content, 9));
+  text('Item descriptions start on page 2.', left, 751 + extra, content, 9, 'medium', orange);
+}
+
 export function drawQuotation(layout, record, items) {
   const { page, text, block, rect, rule, wrap, check } = layout;
-  const multi = items.length > 1;
+  const summary = items.length > 1 ? planSummary(layout, record, items) : null;
   const label = (value, x, y, w) => text(value.toUpperCase(), x, y, w, 8, 'bold', muted);
+  function heading(section, count, extra = 0) {
+    page(extra);
+    text(section, left, 135, 320, 24, 'bold');
+    text(record.quoteNumber, 365, 137, 194, 14, 'bold', orange, 'right');
+    text(count, 365, 157, 194, 9, 'medium', muted, 'right');
+    rule(left, 179, content);
+  }
 
-  for (const [index, item] of items.entries()) {
+  heading('Quotation', summary ? items.length + ' items' : 'Item 01 of 01', summary?.extra);
+  label('Prepared for', left, 199, 252);
+  block(record.clientName, left, 214, 285, 36, 14, 'bold');
+  if (record.clientCompany) text(record.clientCompany, left, 250, 286, 10, 'medium', muted);
+  text(record.clientEmail, left, 268, 286, 10, 'regular', muted);
+  text([record.clientPhone, record.clientCode].filter(Boolean).join('   ·   '), left, 286, 286, 9.5, 'regular', muted);
+
+  rect(339, 196, 220, 110, '#F6F7F9', 8);
+  [['Created', dateLabel(record.createdDate)], ['Valid until', dateLabel(record.validUntil)],
+    ['Prepared by', record.sentByName || record.createdByName || 'Beltus']].forEach(([name, value], i) => {
+    const y = 211 + i * 31;
+    text(name, 352, y, 72, 9, 'regular', muted);
+    text(value, 430, y, 115, 9.5, 'medium', ink, 'right');
+    if (i < 2) rule(352, y + 21, 193);
+  });
+
+  if (summary) {
+    drawSummary(layout, record, summary);
+  } else {
+    const [item] = items;
     const plan = item.packageDetails || {};
-    const count = `Item ${pad(index + 1)} of ${pad(items.length)}`;
-    function heading(section) {
-      page();
-      text(section, left, 135, 320, 24, 'bold');
-      text(record.quoteNumber, 365, 137, 194, 14, 'bold', orange, 'right');
-      text(count, 365, 157, 194, 9, 'medium', muted, 'right');
-      rule(left, 179, content);
-    }
-
-    heading('Quotation');
-    label('Prepared for', left, 199, 252);
-    block(record.clientName, left, 214, 285, 36, 14, 'bold');
-    if (record.clientCompany) text(record.clientCompany, left, 250, 286, 10, 'medium', muted);
-    text(record.clientEmail, left, 268, 286, 10, 'regular', muted);
-    text([record.clientPhone, record.clientCode].filter(Boolean).join('   ·   '), left, 286, 286, 9.5, 'regular', muted);
-
-    rect(339, 196, 220, 110, '#F6F7F9', 8);
-    [['Created', dateLabel(record.createdDate)], ['Valid until', dateLabel(record.validUntil)],
-      ['Prepared by', record.sentByName || record.createdByName || 'Beltus']].forEach(([name, value], i) => {
-      const y = 211 + i * 31;
-      text(name, 352, y, 72, 9, 'regular', muted);
-      text(value, 430, y, 115, 9.5, 'medium', ink, 'right');
-      if (i < 2) rule(352, y + 21, 193);
-    });
-
     block(record.title, left, 329, content, 45, 16, 'bold');
     rect(left, 385, content, 30, ink, 5);
     const columns = [[50, 221], [279, 46], [335, 94], [437, 107]];
@@ -56,30 +140,33 @@ export function drawQuotation(layout, record, items) {
     rule(left, 494, content);
 
     label('Package summary', left, 513, 235);
-    const summary = [['Delivery', item.packageDelivery], ['Minimum term', item.packageMinimumDuration],
+    const quickDetails = [['Delivery', item.packageDelivery], ['Minimum term', item.packageMinimumDuration],
       ['Support', item.packageSupport]].filter(([, value]) => value);
-    summary.forEach(([name, value], i) => {
+    quickDetails.forEach(([name, value], i) => {
       text(name, left, 535 + i * 23, 81, 9, 'regular', muted);
       text(value, 120, 535 + i * 23, 150, 9, 'medium');
     });
-    if (!summary.length) block('See the following page for service details and terms.', left, 535, 217, 42, 10, 'regular', muted);
+    if (!quickDetails.length) block('See the following page for service details and terms.', left, 535, 217, 42, 10, 'regular', muted);
     const rows = [['Subtotal', item.amount], ['Discount', item.discount], [`Tax (${item.taxRate || 0}%)`, item.tax]];
-    if (multi) rows.push(['Item total', item.total]);
     rows.forEach(([name, value], i) => {
       text(name, 310, 511 + i * 25, 105, 10, 'regular', muted);
       text(money(value), 408, 511 + i * 25, 137, 10, 'medium', ink, 'right');
     });
     rect(left, 618, content, 59, '#FFF1E6', 8);
-    text(multi ? 'Quote total · all items' : 'Quotation total', 51, 636, 230, 14, 'bold', '#84340B');
+    text('Quotation total', 51, 636, 230, 14, 'bold', '#84340B');
     text(money(record.total), 279, 630, 264, 22, 'bold', orange, 'right');
     block(inWords(record.total), left, 688, content, 37, 10, 'medium', muted);
     text('Service details and terms follow on the next page.', left, 748, content, 9, 'medium', orange);
+  }
 
+  for (const [index, item] of items.entries()) {
+    const plan = item.packageDetails || {};
+    const count = `Item ${pad(index + 1)} of ${pad(items.length)}`;
     const { features, custom, details } = itemContent(item);
-    heading(item.packageId || item.packageName ? 'Package description' : 'Service description');
+    heading(item.packageId || item.packageName ? 'Package description' : 'Service description', count);
     let y = 194;
     const newSectionPage = () => {
-      heading('Details continued');
+      heading('Details continued', count);
       text(item.title, left, 191, content, 12, 'bold');
       y = 219;
     };
@@ -163,8 +250,6 @@ export function drawQuotation(layout, record, items) {
     if (more.length) paragraph('Package notes', more.map(([key, value]) => key === 'Package note' ? value : `${key} · ${value}`).join('\n'));
     checklist('Benefits', plan.benefits || []);
     if (!index) paragraph('Project description', record.description);
-    const terms = plan.termsAndConditions;
-    if (terms && record.terms && terms !== record.terms && multi) paragraph('Package terms', terms);
-    paragraph('Terms & conditions', record.terms || terms);
+    if (!summary) paragraph('Terms & conditions', record.terms || plan.termsAndConditions);
   }
 }

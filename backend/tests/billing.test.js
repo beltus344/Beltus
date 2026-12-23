@@ -5,6 +5,7 @@ import { inWords, pricedItems } from '../src/services/billing-values.js';
 import { itemContent } from '../src/config/quote-content.mjs';
 import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
 import { drawInvoice } from '../src/services/invoice-layout.js';
+import { drawQuotation } from '../src/services/quotation-layout.js';
 
 test('document numbers put the serial before the Indian date, including at midnight and year-end', () => {
   assert.equal(formatDocumentNumber('QUO', 1000, new Date('2026-12-21T18:30:00Z')), 'QUO100022DEC26');
@@ -23,7 +24,7 @@ test('item shares reconcile to the invoice with mixed taxes and fractional disco
   assert.equal(inWords(0), 'Zero Rupees Only');
 });
 
-test('a pricing and description pair for each package preserves the original feature list', async () => {
+test('two packages share one pricing page and retain their own detailed feature pages', async () => {
   const features = Array.from({ length: 39 }, (_, i) => `Design, development and support ${i}`);
   const item = { title: 'Dynamic Website', quantity: 1, rate: 1000, amount: 1000, packageName: 'Dynamic Website',
     description: features.join(', '), packageDetails: { features, priceType: 'One-time' } };
@@ -31,7 +32,65 @@ test('a pricing and description pair for each package preserves the original fea
   assert.equal(itemContent(item).custom, '');
   const pdf = await generateQuotePdf({ title: 'Two services', quoteNumber: 'QUO100022DEC26', items: [item, item],
     subtotal: 2000, total: 2000, clientName: 'Test client', createdDate: '2026-12-22' });
-  assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 4);
+  assert.equal(pdf.toString('latin1').match(/\/Type \/Page\b/g).length, 3);
+});
+
+function quotationPages(record) {
+  const pages = [];
+  const append = (value, x, y) => {
+    const page = pages.at(-1);
+    assert.ok(y < 780 + page.extra, 'Text must stay above the footer');
+    page.text.push(String(value));
+  };
+  drawQuotation({
+    page(extra) { pages.push({ text: [], extra }); },
+    text: append, block: append, rect() {}, rule() {}, check() {},
+    wrap: (value) => String(value || '').split('\n').filter(Boolean),
+  }, record, pricedItems(record));
+  return pages;
+}
+
+test('the first page lists every amount and term once, then descriptions follow in item order', () => {
+  const items = [
+    { title: 'Design', quantity: 1, rate: 100, adjustmentPercent: 10, amount: 110,
+      packageName: 'Design', packageDetails: { features: ['Custom layout', 'Mobile gallery'], termsAndConditions: 'Pay before launch.' },
+      packageDelivery: '12 days', packageSupport: 'One year', packageNote: 'Includes deployment.' },
+    { title: 'Training', quantity: 2, rate: 50, amount: 100, taxable: false, description: 'Live workshop\nSession recording' },
+    { title: 'Hosting', quantity: 1, rate: 90, amount: 90, packageName: 'Hosting', packageMinimumDuration: 'Six months',
+      packageDetails: { features: ['Daily backups'], benefits: ['Easy recovery'], termsAndConditions: 'Pay before launch.' } },
+  ];
+  const pages = quotationPages({ title: 'Launch', quoteNumber: 'QUO100023DEC26', items, subtotal: 300, discountTotal: 30,
+    taxRate: 18, taxTotal: 32.40, total: 302.40, terms: 'Valid for ten days.', description: 'Scope of project' });
+  assert.equal(pages.length, 4);
+  const [summary, design, training, hosting] = pages.map((p) => p.text);
+  assert.equal(pages[0].extra, 0);
+  for (const entry of ['Design', 'Training', 'Hosting', 'Adjusted 10% · ₹110.00', '₹116.82', '₹90.00', '₹95.58',
+    'Subtotal', '₹300.00', '₹30.00', 'Tax (18%)', '₹32.40', 'Quotation total', '₹302.40', 'Terms & conditions',
+    'Valid for ten days.', 'Items 01, 03 · Pay before launch.']) assert.ok(summary.includes(entry), entry);
+  assert.equal(summary.filter((line) => line.includes('Pay before launch.')).length, 1);
+  assert.doesNotMatch(summary.join(' '), /Custom layout|Live workshop|Daily backups|Scope of project/);
+  for (const entry of ['Item 01 of 03', 'Custom layout', 'Mobile gallery', '12 days', 'One year', 'Includes deployment.',
+    'Scope of project']) assert.ok(design.includes(entry), entry);
+  assert.ok(training.includes('Live workshop') && training.includes('Session recording'));
+  assert.ok(hosting.includes('Daily backups') && hosting.includes('Easy recovery') && hosting.includes('Six months'));
+  assert.doesNotMatch([...design, ...training, ...hosting].join(' '), /Subtotal|Quotation total|Pay before launch|Valid for ten days/);
+});
+
+test('large quotes keep all pricing and long terms on the first page and only extend that page', () => {
+  const terms = Array.from({ length: 150 }, (_, i) => 'Condition ' + (i + 1)).join('\n');
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    title: 'Service ' + (i + 1), quantity: 1, rate: 10, description: 'Description for service ' + (i + 1),
+    packageDetails: { termsAndConditions: terms },
+  }));
+  const [summary, ...details] = quotationPages({ title: 'Project', items, total: 1000, subtotal: 1000, terms });
+  assert.ok(summary.extra > 0);
+  assert.equal(details.length, 100);
+  assert.equal(summary.text.filter((s) => s.startsWith('Condition ')).length, 150);
+  items.forEach((item, i) => {
+    assert.ok(summary.text.includes(item.title));
+    assert.equal(details[i].extra, 0);
+    assert.ok(details[i].text.includes(item.description));
+  });
 });
 
 test('invoice review shows the invoice number and Indian issue date in the standard layout', () => {
