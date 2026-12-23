@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { MAX_FEATURE_LENGTH, MAX_PACKAGE_FEATURES } from '../config/quote-limits.mjs';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
+import { defaultTermsByCategory } from '../config/package-categories.mjs';
 import { Package } from '../models/package.model.js';
 import { Role } from '../models/role.model.js';
 import { PackageCatalogState } from '../models/package-catalog-state.model.js';
@@ -36,16 +37,6 @@ const packageSchema = z.object({
 });
 const adminOnly = [authenticate, requirePermission('system.manage')];
 const catalogKey = 'beltus-pricing-catalog-v1';
-const defaultTermsByCategory = {
-  websites: '50% Advance + 50% Before Delivery',
-  ecommerce: '50% Advance + 50% Before Delivery',
-  seo: 'Monthly Advance Payment',
-  marketing: 'Monthly Advance Payment',
-  leads: 'Monthly Advance Payment',
-  school: '40% Advance + 40% Midway + 20% Final',
-  software: '40% Advance + 40% Midway + 20% Final',
-  amc: 'Annual Advance Payment',
-};
 const packageDefaults = (input) => {
   const { terms: legacyTerms, ...packageData } = input;
   return {
@@ -140,7 +131,7 @@ router.patch('/:id', ...adminOnly, async (request, response, next) => {
   try {
     if (!/^[a-f\d]{24}$/i.test(request.params.id)) throw new HttpError(400, 'INVALID_PACKAGE_ID', 'The package ID is invalid.');
     const input = packageSchema.parse(request.body);
-    const packageRecord = await Package.findByIdAndUpdate(request.params.id, packageDefaults(input), { new: true, runValidators: true });
+    const packageRecord = await Package.findByIdAndUpdate(request.params.id, packageDefaults(input), { returnDocument: 'after', runValidators: true });
     if (!packageRecord) throw new HttpError(404, 'PACKAGE_NOT_FOUND', 'Package was not found.');
     response.json({ ok: true, data: { package: packageRecord } });
   } catch (error) {

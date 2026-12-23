@@ -1,81 +1,161 @@
 'use client';
 
-import PortalAlert, { usePortalConfirm } from './PortalAlert';
-
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, BadgeCheck, Building2, Check, CreditCard, Download, Gift, Globe2, LoaderCircle, Megaphone, Plus, Search, ShoppingBag, Sparkles, Target, Trash2, X, Pencil } from 'lucide-react';
+import {
+  ArrowDownUp, ArrowRight, ArrowUpRight, CalendarClock, Check, ChevronDown, Clock3, CreditCard,
+  Download, FilePlus2, Gift, Headphones, Layers3, LayoutGrid, List, LoaderCircle, PackageOpen, Pencil, Plus,
+  ReceiptText, RefreshCw, Search, SlidersHorizontal, Star, Trash2, X,
+} from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
-import { builtInCategoryOptions, optionKey } from '@/backend/src/config/package-categories.mjs';
+import { filterPackages, packageCatalogue, packagePriceLabel } from '@/lib/package-catalog.mjs';
+import { paymentTerms, specialOffers } from '@/data/pricing';
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+import PackageArtwork from './PackageArtwork';
+import PackageEditor from './PackageEditor';
+import styles from './PackageCatalog.module.css';
 
-const builtInGroups = [
-  { id: 'websites', categories: ['websites'], label: 'Websites', title: 'Website development', icon: Globe2, description: 'Responsive business websites with delivery and support clearly scoped.' },
-  { id: 'ecommerce', categories: ['ecommerce'], label: 'E-Commerce', title: 'E-commerce stores', icon: ShoppingBag, description: 'Online stores with payment, catalogue and order management tools.' },
-  { id: 'seo', categories: ['seo'], label: 'SEO', title: 'Search engine optimization', icon: Search, description: 'Monthly search programmes with a minimum engagement period.' },
-  { id: 'marketing', categories: ['marketing'], label: 'Marketing', title: 'Digital marketing', icon: Megaphone, description: 'Social media, creative production and campaign management.' },
-  { id: 'leads', categories: ['leads'], label: 'Lead generation', title: 'Lead generation', icon: Target, description: 'Campaigns and funnels designed to bring in qualified enquiries.' },
-  { id: 'software', categories: ['school', 'software'], label: 'Software', title: 'Business software', icon: Building2, description: 'School management software and custom ERP or CRM projects.' },
-  { id: 'amc', categories: ['amc'], label: 'AMC & support', title: 'Annual maintenance', icon: BadgeCheck, description: 'Ongoing technical care, security updates and support.' },
+const defaults = { category: '', billing: '', query: '', order: 'catalogue' };
+const schedules = [
+  ['delivery', 'Delivery', Clock3], ['minimumDuration', 'Minimum term', CalendarClock],
+  ['completionTime', 'Project timeline', CalendarClock], ['support', 'Support', Headphones],
 ];
-const builtInCategoryKeys = new Set(builtInCategoryOptions.map(([value]) => value));
-const defaultTermsForCategory = (category) => ['websites', 'ecommerce'].includes(category) ? '50% Advance + 50% Before Delivery'
-  : ['seo', 'marketing', 'leads'].includes(category) ? 'Monthly Advance Payment'
-    : ['school', 'software'].includes(category) ? '40% Advance + 40% Midway + 20% Final' : category === 'amc' ? 'Annual Advance Payment' : '';
-const priceTypeField = {
-  name: 'priceType',
-  label: 'Price type',
-  options: ['One-time', 'Monthly', 'Quarterly', 'Annual', 'Custom project'],
-};
-const standardDeliveryOptions = ['1-3 Days', '3-5 Days', '7-10 Days', '15-20 Days', '20-30 Days', '30-45 Days'];
-const scheduleFields = [
-  { name: 'minimumDuration', label: 'Minimum duration', options: ['1 Month', '3 Months', '6 Months', '12 Months'] },
-  { name: 'completionTime', label: 'Project timeline', options: ['1-2 Weeks', '2-4 Weeks', '30-45 Days', '45-60 Days', '60-90 Days', '60-120 Days'] },
-  { name: 'support', label: 'Included support', options: ['30 Days Free Support', '3 Months', '3 Months Free Support', '6 Months', '6 Months Free Support', '1 Year'] },
-];
-const emptyForm = { category: 'websites', customCategory: '', customDelivery: '', name: '', price: '', priceType: 'One-time', taxRate: '18', termsAndConditions: defaultTermsForCategory('websites'), delivery: '', minimumDuration: '', completionTime: '', support: '', suitableFor: '', badge: '', reporting: '', note: '', features: '', benefits: '' };
-const paymentTerms = [
-  { project: 'Website Projects', terms: '50% Advance + 50% Before Delivery' },
-  { project: 'SEO/Digital Marketing', terms: 'Monthly Advance Payment' },
-  { project: 'Custom Software', terms: '40% Advance + 40% Midway + 20% Final' },
-  { project: 'AMC', terms: 'Annual Advance Payment' },
-];
-const specialOffers = [
-  '5% Discount on 6-Month Contracts', '10% Discount on Annual Contracts', 'Free Business Consultation',
-  'Free Website Audit for New Clients', 'Priority Support for Annual Plans',
-];
+const count = (n, singular, plural = singular + 's') => n + ' ' + (n === 1 ? singular : plural);
 
-function packagePriceAmount(price) {
-  const label = String(price ?? '').trim();
-  if (/^free$/i.test(label)) return 0;
-  const amount = label.match(/(?:₹|\bINR\b|\bRs\.?)\s*(\d[\d,]*(?:\.\d+)?)/i)?.[1]
-    ?? label.match(/^(?:(?:starting (?:price|at)|from)\s*:?\s*)?(\d[\d,]*(?:\.\d+)?)/i)?.[1];
-  return amount === undefined ? null : Number(amount.replaceAll(',', ''));
+function Price({ plan }) {
+  const { amount, period } = packagePriceLabel(plan);
+  return <div className={styles.price}>
+    <strong>{amount}</strong><span>{period}</span>
+  </div>;
 }
 
-export default function PackageCatalog({ isAdmin = false, isEmployee = false }) {
+function Features({ items }) {
+  return <ul className={styles.features}>{items.map((feature, index) =>
+    <li key={index}><Check aria-hidden="true" size={15} strokeWidth={2.4} /><span>{feature}</span></li>)}</ul>;
+}
+
+function PackageDetails({ entry: { plan, group }, onEdit, onQuote }) {
+  const facts = [...schedules, ['taxRate', 'Tax rate', ReceiptText]];
+  return <>
+    <header className={styles.detailHeading}>
+      <span>{group.title}</span>
+      <h2 id="package-dialog-title">{plan.name}</h2>
+      <Price plan={plan} />
+      {plan.suitableFor && <p>Suitable for {plan.suitableFor}</p>}
+    </header>
+    <div className={styles.detailBody}>
+      <dl className={styles.facts}>{facts.map(([key, label, Icon]) => {
+        const value = key === 'taxRate' ? (plan.taxRate ?? 18) + '%' : plan[key];
+        return value && <div key={key}><dt><Icon size={15} />{label}</dt><dd>{value}</dd></div>;
+      })}</dl>
+      {plan.note && <section className={styles.note}><h3>Package note</h3><p>{plan.note}</p></section>}
+      {!!plan.features?.length && <section><h3>Included features <span>{plan.features.length}</span></h3><Features items={plan.features} /></section>}
+      {!!plan.benefits?.length && <section><h3>Benefits</h3><Features items={plan.benefits} /></section>}
+      {plan.reporting && <section><h3>Reporting</h3><p>{plan.reporting}</p></section>}
+      <section><h3>Terms &amp; conditions</h3><p>{plan.termsAndConditions || plan.terms || 'No terms specified.'}</p></section>
+    </div>
+    <footer className={styles.dialogActions}>
+      {onEdit && <button type="button" onClick={() => onEdit(plan)}><Pencil size={15} /> Edit package</button>}
+      {onQuote && <button type="button" className={styles.primary} onClick={() => onQuote(plan)}><FilePlus2 size={16} /> Create quote</button>}
+    </footer>
+  </>;
+}
+
+function PackageDialog({ children, onClose, editing }) {
+  const dialog = useRef(null);
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog className={styles.dialog} ref={dialog} aria-labelledby="package-dialog-title"
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (!editing && event.target === event.currentTarget) onClose(); }}>
+    <div className={styles.dialogInner}>
+      <button className={styles.close} type="button" aria-label="Close" onClick={onClose}><X size={19} /></button>
+      {children}
+    </div>
+  </dialog>;
+}
+
+function PackageCard({ entry, onView, onEdit, onDelete, onQuote, deletingId }) {
+  const { plan, group, tone, variant } = entry;
+  const deleting = deletingId === plan._id;
+  const features = plan.features || [];
+  const timings = schedules.filter(([key]) => plan[key]);
+  return <article className={styles.card} data-tone={tone} aria-label={plan.name}>
+    <div className={styles.cover}>
+      <PackageArtwork category={group.key} variant={variant} />
+      <span className={styles.category}>{group.title}</span>
+      {(plan.badge || plan.isCustom) && <span className={styles.badge}>
+        <Star size={12} fill="currentColor" />{plan.badge || 'Custom'}
+      </span>}
+    </div>
+    <div className={styles.description}>
+      <h2><button type="button" disabled={deleting} onClick={() => onView(entry)}>{plan.name}</button></h2>
+      <Price plan={plan} />
+      <div className={styles.timings}>
+        {timings.slice(0, 2).map(([key, label, Icon]) =>
+          <span key={key} title={label}><Icon size={14} /><span>{plan[key]}</span></span>)}
+        {!timings.length && <span><ReceiptText size={14} />{plan.taxRate ?? 18}% tax</span>}
+      </div>
+    </div>
+    <div className={styles.highlights}>
+      <Features items={features.slice(0, 3)} />
+      {features.length > 3 && <button type="button" disabled={deleting} onClick={() => onView(entry)}>
+        + {count(features.length - 3, 'more feature')}</button>}
+    </div>
+    <div className={styles.cardActions}>
+      <button type="button" className={styles.view} disabled={deleting} onClick={() => onView(entry)}>View details <ArrowRight size={15} /></button>
+      {onEdit ? <div>
+        <button type="button" aria-label={'Edit ' + plan.name} title="Edit package" disabled={Boolean(deletingId)} onClick={() => onEdit(plan)}><Pencil size={16} /></button>
+        <button type="button" className={styles.delete} aria-label={'Delete ' + plan.name} title="Delete package" disabled={Boolean(deletingId)} onClick={() => onDelete(plan)}>
+          {deleting ? <LoaderCircle className="animate-spin" size={16} /> : <Trash2 size={16} />}
+        </button>
+      </div> : onQuote && <button className={styles.quote} type="button" onClick={() => onQuote(plan)}><FilePlus2 size={15} /> Create quote</button>}
+    </div>
+  </article>;
+}
+
+function TermsAndOffers() {
+  return <div className={styles.extras}>
+    <details><summary><CreditCard size={18} />Payment terms<ChevronDown size={16} /></summary>
+      <dl>{paymentTerms.map(({ project, terms }) => <div key={project}><dt>{project}</dt><dd>{terms}</dd></div>)}</dl>
+    </details>
+    <details><summary><Gift size={18} />Current offers<ChevronDown size={16} /></summary>
+      <Features items={specialOffers} />
+    </details>
+  </div>;
+}
+
+export default function PackageCatalog({ isAdmin = false, isEmployee = false, onQuote }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const [packages, setPackages] = useState([]);
-  const [category, setCategory] = useState('all');
-  const [query, setQuery] = useState('');
-  const [priceOrder, setPriceOrder] = useState('catalogue');
+  const [filters, setFilters] = useState(defaults);
+  const [view, setView] = useState('grid');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [showForm, setShowForm] = useState(false);
-  const [editingPlan, setEditingPlan] = useState(null);
-  const [form, setForm] = useState(emptyForm);
+  const [dialog, setDialog] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState('');
   const [exporting, setExporting] = useState(false);
-  const [exportError, setExportError] = useState('');
+  const { plans, categories, billingTypes } = useMemo(() => packageCatalogue(packages), [packages]);
+  const populated = categories.filter((group) => group.plans.length);
+  const results = useMemo(() => filterPackages(plans, filters), [plans, filters]);
+  const filtered = Boolean(filters.category || filters.billing || filters.query);
+  const changeFilter = (key, value) => setFilters((previous) => ({ ...previous, [key]: value }));
+  const edit = isAdmin ? (plan) => setDialog({ mode: 'edit', plan }) : null;
 
   const loadPackages = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const result = await apiRequest('/packages', { cache: 'no-store' });
-      setPackages(result.packages || []);
-    } catch (loadError) {
-      setError(loadError.message || 'Could not load packages from MongoDB. Check that the CRM backend is running.');
+      setPackages(result.packages);
+    } catch (err) {
+      setLoadError(err.message || 'Unable to load packages. Please try again.');
     } finally { setLoading(false); }
   }, []);
 
@@ -84,7 +164,6 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
   const exportPackages = async () => {
     if (exporting) return;
     setExporting(true);
-    setExportError('');
     try {
       const pdf = await apiRequest('/packages/export.pdf', { cache: 'no-store', responseType: 'blob' });
       if (!pdf.size || pdf.type?.split(';')[0] !== 'application/pdf') throw new Error();
@@ -94,231 +173,128 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false }) 
       link.href = url;
       link.download = 'Beltus-Packages.pdf';
       link.click();
-    } catch (error) {
-      setExportError(error.status === 403 ? 'Your account does not have permission to export the catalogue.'
-        : error.status === 404 ? 'There are no packages to export.'
-          : 'Could not download the package catalogue. Please try exporting again.');
+    } catch (err) {
+      setError(err.status === 403 ? 'Your account does not have permission to export the catalogue.'
+        : err.status === 404 ? 'There are no packages to export.' : 'Could not export the catalogue. Please try again.');
     } finally { setExporting(false); }
   };
 
-  const customCategories = useMemo(() => {
-    const labels = new Map();
-    for (const plan of packages) {
-      const key = optionKey(plan.category);
-      if (!builtInCategoryKeys.has(key) && !labels.has(key)) labels.set(key, plan.category);
-    }
-    return [...labels].sort(([, first], [, second]) => first.localeCompare(second));
-  }, [packages]);
-
-  const deliveryOptionsByKey = new Map(standardDeliveryOptions.map((value) => [optionKey(value), value]));
-  for (const { delivery } of packages) {
-    if (delivery && !deliveryOptionsByKey.has(optionKey(delivery))) deliveryOptionsByKey.set(optionKey(delivery), delivery);
-  }
-  if (form.delivery) deliveryOptionsByKey.set(optionKey(form.delivery), form.delivery);
-  const deliveryOptions = [...deliveryOptionsByKey.values()];
-  const categoryOptions = [...builtInCategoryOptions, ...customCategories.map(([, label]) => [label, label])];
-  const groups = useMemo(() => [
-    ...builtInGroups,
-    ...customCategories.map(([key, label]) => ({ id: `custom:${key}`, categories: [key], label, title: label, icon: Building2 })),
-  ], [customCategories]);
-
-  const visibleGroups = useMemo(() => {
-    const search = query.trim().toLowerCase();
-    const orderedPackages = priceOrder === 'catalogue' ? packages : packages
-      .map((plan) => ({ plan, amount: packagePriceAmount(plan.price) }))
-      .sort((first, second) => {
-        if (first.amount === null || second.amount === null) {
-          return Number(first.amount === null) - Number(second.amount === null);
-        }
-        return priceOrder === 'ascending' ? first.amount - second.amount : second.amount - first.amount;
-      })
-      .map(({ plan }) => plan);
-
-    return groups
-      .filter((group) => category === 'all' || group.id === category)
-      .map((group) => ({
-        ...group,
-        plans: orderedPackages.filter((plan) => group.categories.includes(optionKey(plan.category)) &&
-          `${plan.name} ${plan.price} ${plan.features.join(' ')} ${group.label}`.toLowerCase().includes(search)),
-      }))
-      .filter((group) => group.plans.length);
-  }, [category, groups, packages, priceOrder, query]);
-
-  const savePackage = async (event) => {
-    event.preventDefault();
+  const savePackage = async (payload) => {
+    if (saving) return;
     setSaving(true);
-    setError('');
-    setNotice('');
-    const { category: selectedCategory, customCategory, customDelivery, ...fields } = form;
-    const typedCategory = customCategory.normalize('NFC').trim().replace(/\s+/g, ' ');
-    const matchingCategory = categoryOptions.find(([value, label]) =>
-      [value, label].some((option) => optionKey(option) === optionKey(typedCategory)));
-    const savedCategory = selectedCategory || matchingCategory?.[0] || typedCategory;
-    const typedDelivery = customDelivery?.normalize('NFC').trim().replace(/\s+/g, ' ') || '';
-    const savedDelivery = fields.delivery ?? deliveryOptions.find((value) => optionKey(value) === optionKey(typedDelivery)) ?? typedDelivery;
-    const payload = { ...fields, delivery: savedDelivery, category: savedCategory, features: form.features.split('\n').map((item) => item.trim()).filter(Boolean), benefits: form.benefits.split('\n').map((item) => item.trim()).filter(Boolean) };
+    const id = dialog.plan?._id;
     try {
-      const result = editingPlan
-        ? await apiRequest(`/packages/${editingPlan._id}`, { method: 'PATCH', body: JSON.stringify(payload) })
-        : await apiRequest('/packages', { method: 'POST', body: JSON.stringify(payload) });
-      setPackages((current) => editingPlan
-        ? current.map((item) => item._id === result.package._id ? result.package : item)
-        : [...current, result.package]);
-      setCategory('all');
-      setShowForm(false);
-      setEditingPlan(null);
-      setForm(emptyForm);
-      setNotice(`${result.package.name} was ${editingPlan ? 'updated' : 'saved'} in MongoDB.`);
-    } catch (saveError) { setError(saveError.fields?.[0]?.message || saveError.message || `Could not ${editingPlan ? 'update' : 'create'} this package.`); }
-    finally { setSaving(false); }
+      const result = await apiRequest(id ? '/packages/' + id : '/packages', { method: id ? 'PATCH' : 'POST', body: payload });
+      const saved = result.package;
+      const next = id ? packages.map((item) => item._id === id ? saved : item) : [...packages, saved];
+      setPackages(next);
+      if (!filterPackages(packageCatalogue(next).plans, filters).some(({ plan }) => plan._id === saved._id)) {
+        setFilters(defaults);
+      }
+      setDialog(null);
+      setNotice(saved.name + (id ? ' was updated.' : ' was added to the catalogue.'));
+    } catch (err) {
+      setError(err.fields?.[0]?.message || err.message || 'Could not save the package.');
+    } finally { setSaving(false); }
   };
 
   const deletePackage = async (plan) => {
-    if (!(await confirmAction({
+    if (deletingId || !await confirmAction({
       tone: 'delete', title: 'Delete package?', actionLabel: 'Delete package',
-      message: `Permanently remove “${plan.name}” from the package catalogue? This cannot be undone.`,
-    }))) return;
-    setError('');
-    setNotice('');
+      message: 'Permanently remove “' + plan.name + '” from the catalogue and public pricing page? This cannot be undone.',
+    })) return;
+    setDeletingId(plan._id);
     try {
-      await apiRequest(`/packages/${plan._id}`, { method: 'DELETE' });
-      setPackages((current) => current.filter((item) => item._id !== plan._id));
-      setNotice(`${plan.name} was deleted.`);
-    } catch (deleteError) { setError(deleteError.message || 'Could not delete this package.'); }
+      await apiRequest('/packages/' + plan._id, { method: 'DELETE' });
+      const next = packages.filter((item) => item._id !== plan._id);
+      setPackages(next);
+      const remaining = packageCatalogue(next).plans;
+      setFilters((current) => filterPackages(remaining, current).length ? current : defaults);
+      setNotice(plan.name + ' was deleted.');
+    } catch (err) { setError(err.message || 'Could not delete this package.'); }
+    finally { setDeletingId(''); }
   };
 
-  const updateForm = (event) => {
-    const { name, value } = event.target;
-    setForm((current) => ({ ...current, [name]: value, ...(name === 'category' && !editingPlan ? { termsAndConditions: defaultTermsForCategory(value) } : {}) }));
-  };
-  const renderPackageSelect = ({ name, label, options }) => {
-    const required = name === priceTypeField.name;
-    const values = new Set([...options, ...packages.map((plan) => plan[name]).filter(Boolean)]);
-    if (form[name]) values.add(form[name]);
-
-    return <label key={name}>{label}
-      <select name={name} value={form[name]} onChange={updateForm} required={required}>
-        {!required && <option value="">Not specified</option>}
-        {[...values].map((value) => <option key={value} value={value}>{value}</option>)}
-      </select>
-    </label>;
-  };
-  const openCreate = () => { setError(''); setEditingPlan(null); setForm(emptyForm); setShowForm(true); };
-  const openEdit = (plan) => {
-    setError(''); setNotice(''); setEditingPlan(plan);
-    const selectedCategory = categoryOptions.find(([value]) => optionKey(value) === optionKey(plan.category))?.[0];
-    setForm({ ...emptyForm, ...plan, delivery: plan.delivery || '', category: selectedCategory ?? '', customCategory: selectedCategory ? '' : plan.category, taxRate: String(plan.taxRate ?? 18), termsAndConditions: plan.termsAndConditions ?? plan.terms ?? defaultTermsForCategory(plan.category), features: (plan.features || []).join('\n'), benefits: (plan.benefits || []).join('\n') });
-    setShowForm(true);
-  };
-  const packageCount = packages.length;
-
-  return <>
-    <div className="crm-page-heading crm-packages-heading">
-      <div><div className="crm-eyebrow">SERVICES & PRICING</div><h1>Packages</h1><p>{isAdmin ? 'Manage the service catalogue shared with your team.' : 'Browse current Beltus service packages, inclusions and payment terms.'}</p></div>
-      <div className="crm-package-heading-actions">
+  return <div className={styles.catalog}>
+    {confirmation}
+    <PortalAlert message={error} title={dialog ? 'Package could not be saved' : 'Package request failed'} onDismiss={() => setError('')} />
+    <PortalAlert tone="success" message={notice} onDismiss={() => setNotice('')} />
+    <header className={styles.heading}>
+      <div>
+        <h1>Packages</h1>
+        <p>{loading ? 'Loading catalogue…' : loadError ? 'Service catalogue' : count(packages.length, 'package') + ' across ' + count(populated.length, 'category', 'categories')}</p>
+      </div>
+      <div className={styles.actions}>
+        <Link href="/prices" target="_blank" rel="noopener noreferrer">Public pricing <ArrowUpRight size={15} /></Link>
         {(isAdmin || isEmployee) && <>
-          <button className="crm-primary-button" type="button" onClick={openCreate}><Plus size={15} /> Add package</button>
-          <button type="button" className="crm-secondary-button crm-package-export" onClick={exportPackages}
-            disabled={loading || !packageCount || exporting} aria-busy={exporting} title="Download all packages, including those hidden by filters">
+          <button type="button" onClick={exportPackages} disabled={loading || !packages.length || exporting || Boolean(deletingId)}
+            aria-busy={exporting} title="Download all packages, including those hidden by filters">
             {exporting ? <LoaderCircle size={16} className="animate-spin" /> : <Download size={16} />}
             {exporting ? 'Exporting…' : 'Export PDF'}
           </button>
+          <button className={styles.primary} type="button" disabled={loading || Boolean(loadError || deletingId)}
+            onClick={() => setDialog({ mode: 'create' })}><Plus size={17} /> Add package</button>
         </>}
-        <Link className="crm-secondary-button" href="/prices">Public Prices page <ArrowUpRight size={14} /></Link>
       </div>
-    </div>
-    {confirmation}
-    <PortalAlert message={exportError} title="Export unavailable" onDismiss={() => setExportError('')} />
-    <PortalAlert tone="success" message={notice} onDismiss={() => setNotice('')} />
-    <PortalAlert message={error} title={showForm ? 'Package could not be saved' : 'Package update failed'}
-      onDismiss={() => setError('')} onRetry={showForm ? undefined : loadPackages} />
-    <section className="crm-panel crm-full-panel">
-      <div className="crm-package-toolbar">
-        <div><h2>Package catalogue <span className="crm-count-pill">{packageCount}</span></h2></div>
-        <div className="crm-package-controls">
-          <label className="crm-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search packages…" aria-label="Search packages" /></label>
-          <label className="crm-package-sort">
-            <span>Sort by price</span>
-            <select value={priceOrder} onChange={(event) => setPriceOrder(event.target.value)}>
-              <option value="catalogue">Catalogue order</option>
-              <option value="ascending">Low to high</option>
-              <option value="descending">High to low</option>
-            </select>
-          </label>
+    </header>
+    {!loadError && <section className={styles.tools} aria-label="Package filters">
+      <div className={styles.toolbar}>
+        <div className={styles.search}><Search size={18} />
+          <input value={filters.query} onChange={(e) => changeFilter('query', e.target.value)} placeholder="Search packages or features" aria-label="Search packages" />
+          {filters.query && <button type="button" aria-label="Clear search" onClick={() => changeFilter('query', '')}><X size={16} /></button>}
+        </div>
+        <label><SlidersHorizontal size={15} />
+          <select aria-label="Billing type" value={filters.billing} onChange={(e) => changeFilter('billing', e.target.value)}>
+            <option value="">All billing types</option>
+            {billingTypes.map((type) => <option key={type}>{type}</option>)}
+          </select><ChevronDown size={15} />
+        </label>
+        <label><ArrowDownUp size={15} />
+          <select aria-label="Sort packages" value={filters.order} onChange={(e) => changeFilter('order', e.target.value)}>
+            <option value="catalogue">Catalogue order</option>
+            <option value="ascending">Price low to high</option>
+            <option value="descending">Price high to low</option>
+            <option value="name">Name A–Z</option>
+          </select><ChevronDown size={15} />
+        </label>
+        <label className={styles.compactCategory}><Layers3 size={16} />
+          <select aria-label="Package category" value={filters.category} onChange={(e) => changeFilter('category', e.target.value)}>
+            <option value="">All categories</option>
+            {populated.map(({ key, title }) => <option key={key} value={key}>{title}</option>)}
+          </select><ChevronDown size={15} />
+        </label>
+        <div className={styles.viewSwitch} role="group" aria-label="Package view">
+          {[[LayoutGrid, 'grid'], [List, 'list']].map(([Icon, mode]) => <button type="button" key={mode}
+            aria-label={mode === 'grid' ? 'Grid view' : 'List view'} title={mode === 'grid' ? 'Grid view' : 'List view'}
+            aria-pressed={view === mode} onClick={() => setView(mode)}><Icon size={17} /></button>)}
         </div>
       </div>
-      <div className="crm-package-filters" role="tablist" aria-label="Package categories">
-        {[{ id: 'all', label: 'All packages' }, ...groups.map(({ id, label }) => ({ id, label }))].map((item) => <button key={item.id} type="button" role="tab" aria-selected={category === item.id} className={`crm-package-filter ${category === item.id ? 'active' : ''}`} onClick={() => setCategory(item.id)}>{item.label}</button>)}
+      <div className={styles.filters} role="group" aria-label="Package categories">
+        <button type="button" aria-pressed={!filters.category} onClick={() => changeFilter('category', '')}>All packages</button>
+        {populated.map(({ key, label }) => <button type="button" key={key} aria-pressed={filters.category === key}
+          onClick={() => changeFilter('category', key)}>{label}</button>)}
       </div>
-    </section>
-
-    {loading ? <section className="crm-panel crm-package-no-results">Loading package catalogue…</section> : visibleGroups.length ? visibleGroups.map((group) => {
-      const Icon = group.icon;
-      return <section className="crm-package-section" key={group.id}>
-        <div className="crm-package-section-heading"><span className="crm-package-icon"><Icon size={18} /></span><div><h2>{group.title}</h2>{group.description && <p>{group.description}</p>}</div></div>
-        <div className="crm-package-grid">{group.plans.map((plan) => <article className="crm-panel crm-package-card" key={plan._id}>
-          <div className="crm-package-card-top"><span className="crm-package-type">{plan.priceType}</span><span className="crm-package-card-actions">{plan.isCustom && <span className="crm-package-badge"><Sparkles size={12} />New</span>}{plan.badge && <span className="crm-package-badge">{plan.badge}</span>}{isAdmin && <><button className="crm-package-edit" type="button" onClick={() => openEdit(plan)} aria-label={`Edit ${plan.name}`} title="Edit package"><Pencil size={14} /></button><button className="crm-package-delete" type="button" onClick={() => void deletePackage(plan)} aria-label={`Delete ${plan.name}`} title="Delete package"><Trash2 size={14} /></button></>}</span></div>
-          <h3>{plan.name}</h3><strong className="crm-package-price">{plan.price}</strong>
-          <div className="crm-package-facts">{(plan.delivery ? [['Delivery', plan.delivery]] : []).concat(plan.minimumDuration ? [['Minimum term', plan.minimumDuration]] : []).concat(plan.completionTime ? [['Project timeline', plan.completionTime]] : []).concat(plan.support ? [['Support', plan.support]] : []).map(([label, value]) => <span key={label}><small>{label}</small><b>{value}</b></span>)}</div>
-          {plan.suitableFor && <p className="crm-package-suitable">Suitable for: {plan.suitableFor}</p>}
-          {plan.note && <p className="crm-package-note">{plan.note}</p>}
-          <ul className="crm-package-features">{plan.features.map((feature, index) => <li key={`${feature}-${index}`}><Check size={14} />{feature}</li>)}</ul>
-          {plan.reporting && <p className="crm-package-note">{plan.reporting}</p>}
-          {plan.benefits?.length > 0 && <div className="crm-package-benefits"><strong>Benefits</strong><p>{plan.benefits.join(' · ')}</p></div>}
-        </article>)}</div>
-      </section>;
-    }) : <section className="crm-panel crm-package-no-results">{error ? 'The saved packages could not be loaded.' : `No packages match “${query}”. Try another search or category.`}</section>}
-
-    <section className="crm-package-bottom-grid">
-      <article className="crm-panel crm-package-info"><div className="crm-package-info-title"><CreditCard size={17} /><div><h2>Payment terms</h2><p>Standard terms by service type.</p></div></div><div className="crm-package-terms">{paymentTerms.map((item) => <div key={item.project}><strong>{item.project}</strong><span>{item.terms}</span></div>)}</div></article>
-      <article className="crm-panel crm-package-info"><div className="crm-package-info-title"><Gift size={17} /><div><h2>Current offers</h2><p>Available incentives for eligible clients.</p></div></div><ul className="crm-package-offers">{specialOffers.map((offer) => <li key={offer}><Check size={14} />{offer}</li>)}</ul></article>
-    </section>
-    <div className="crm-local-note"><BadgeCheck size={15} /><span>Package catalogue is loaded from MongoDB.</span><Link href="/prices">View public Prices page <ArrowUpRight size={13} /></Link></div>
-
-    {showForm && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-package-modal" role="dialog" aria-modal="true" aria-labelledby="package-form-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">PACKAGE CATALOGUE</div><h2 id="package-form-title">{editingPlan ? `Edit ${editingPlan.name}` : 'Add a package'}</h2><p>{editingPlan ? 'Update the package details saved in MongoDB.' : 'Enter the package details. It will be saved to MongoDB.'}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button></div>
-      <form className="crm-contact-form" onSubmit={savePackage}>
-        <div className="crm-package-category-field">
-          <label>Category<select name="category" value={form.category} onChange={updateForm}>
-            {categoryOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-            <option value="">Other (add a category)</option>
-          </select></label>
-          {!form.category && <label>New category name<input name="customCategory" required maxLength="80" value={form.customCategory} onChange={updateForm} placeholder="e.g. Cloud services" /></label>}
-        </div>
-        <label>Package name<input name="name" required minLength="2" maxLength="120" value={form.name} onChange={updateForm} placeholder="e.g. Business Growth Package" /></label>
-        <label>Price<input name="price" required maxLength="100" value={form.price} onChange={updateForm} placeholder="e.g. ₹29,999 or ₹9,999/month" /></label>
-        {renderPackageSelect(priceTypeField)}
-        <label>Tax rate (%)<input name="taxRate" type="number" min="0" max="100" step="0.01" required value={form.taxRate} onChange={updateForm} /></label>
-        <div className="crm-package-category-field">
-          <label>Delivery time
-            <select name="delivery" value={form.delivery === null ? 'custom' : `saved:${form.delivery}`}
-              onChange={(event) => {
-                const value = event.target.value;
-                setForm((current) => ({ ...current, delivery: value === 'custom' ? null : value.slice('saved:'.length) }));
-              }}>
-              <option value="saved:">Not specified</option>
-              {deliveryOptions.map((value) => (
-                <option key={value} value={`saved:${value}`}>{value}</option>
-              ))}
-              <option value="custom">Others</option>
-            </select>
-          </label>
-          {form.delivery === null && (
-            <label>Custom delivery time
-              <input name="customDelivery" required pattern=".*\S.*" maxLength={80}
-                value={form.customDelivery} onChange={updateForm} placeholder="e.g. 5 business days" />
-            </label>
-          )}
-        </div>
-        {scheduleFields.map(renderPackageSelect)}
-        <label>Badge<input name="badge" maxLength="60" value={form.badge} onChange={updateForm} placeholder="e.g. Popular (optional)" /></label>
-        <label>Suitable for<input name="suitableFor" maxLength="300" value={form.suitableFor} onChange={updateForm} placeholder="Ideal businesses or teams" /></label>
-        <label>Reporting<input name="reporting" maxLength="200" value={form.reporting} onChange={updateForm} placeholder="e.g. Monthly detailed report" /></label>
-        <label className="crm-package-long-field">Terms & Conditions<textarea name="termsAndConditions" rows="3" maxLength="5000" value={form.termsAndConditions} onChange={updateForm} placeholder="Payment terms, delivery requirements, and other conditions" /></label>
-        <label className="crm-package-long-field">Package note<textarea name="note" rows="3" maxLength="500" value={form.note} onChange={updateForm} placeholder="Optional conditions or important notes" /></label>
-        <label className="crm-package-long-field">Included features <span>(one item per line)</span><textarea name="features" rows="4" maxLength="5000" value={form.features} onChange={updateForm} placeholder={'Responsive design\nContact form\nBasic SEO setup'} /></label>
-        <label className="crm-package-long-field">Benefits <span>(optional, one item per line)</span><textarea name="benefits" rows="4" maxLength="2500" value={form.benefits} onChange={updateForm} placeholder={'More enquiries\nBetter online visibility'} /></label>
-        <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => { setShowForm(false); setEditingPlan(null); }}>Cancel</button><button className="crm-primary-button" type="submit" disabled={saving}><Plus size={15} />{saving ? 'Saving…' : editingPlan ? 'Save changes' : 'Save package'}</button></div>
-      </form>
-    </section></div>}
-  </>;
+      {filtered && <div className={styles.matches}>
+        <span role="status">{count(results.length, 'package')} found</span>
+        <button type="button" onClick={() => setFilters(defaults)}>Clear filters <X size={13} /></button>
+      </div>}
+    </section>}
+    {loading ? <div className={styles.empty} role="status"><LoaderCircle size={26} className="animate-spin" />Loading packages…</div>
+      : loadError ? <div className={styles.empty} role="alert"><PackageOpen /><h2>Packages unavailable</h2><p>{loadError}</p>
+        <button type="button" onClick={loadPackages}><RefreshCw size={15} /> Retry</button></div>
+      : !results.length ? <section className={styles.empty}><PackageOpen size={32} />
+        <h2>{packages.length ? 'No matching packages' : 'No packages yet'}</h2>
+        <p>{packages.length ? 'Try another search or clear the filters.' : 'Select Add package to create your first package.'}</p>
+      </section>
+      : <section className={view === 'grid' ? styles.grid : styles.list} aria-label="Package catalogue">
+        {results.map((entry) => <PackageCard key={entry.plan._id} entry={entry} onView={(selected) => setDialog({ mode: 'view', entry: selected })}
+          onEdit={edit} onDelete={deletePackage} deletingId={deletingId} onQuote={onQuote} />)}
+      </section>}
+    <TermsAndOffers />
+    {dialog && <PackageDialog key={dialog.mode} editing={dialog.mode !== 'view'} onClose={() => { if (!saving) setDialog(null); }}>
+      {dialog.mode === 'view' ? <PackageDetails entry={dialog.entry} onEdit={deletingId ? null : edit} onQuote={onQuote} />
+        : <PackageEditor plan={dialog.plan} categories={categories} category={filters.category} packages={packages}
+          onSave={savePackage} saving={saving} onCancel={() => setDialog(null)} />}
+    </PackageDialog>}
+  </div>;
 }

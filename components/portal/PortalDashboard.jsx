@@ -1046,10 +1046,11 @@ export default function PortalDashboard({ initialSection = 'overview' }) {
             {data.tasks.length ? data.tasks.map((task) => <TaskRow key={task.id} task={task} onToggle={completeTask} onDelete={deleteTask} />) : <p className="crm-empty">No tasks or follow-ups yet.</p>}
           </div></section></>}
 
-          {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} isEmployee={session?.role === 'employee'} />}
+          {section === 'packages' && <PackageCatalog isAdmin={session?.role === 'admin'} isEmployee={session?.role === 'employee'}
+            onQuote={(plan) => selectSection('quotes', { create: true, plan })} />}
 
           {section === 'quotes' && ['admin', 'employee'].includes(session?.role) && (
-            <QuoteManagement role={session.role} onClientCreated={rememberClient} initialCreate={overviewTarget?.create} />
+            <QuoteManagement role={session.role} onClientCreated={rememberClient} initialCreate={overviewTarget?.create} initialPackage={overviewTarget?.plan} />
           )}
 
           {section === 'blog' && session?.role === 'admin' && <BlogManagement />}

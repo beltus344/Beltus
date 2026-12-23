@@ -5,6 +5,7 @@ import PortalAlert, { usePortalConfirm } from './PortalAlert';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, CalendarDays, Check, Clock3, Eye, FileText, Mail, Pencil, Plus, Printer, ReceiptText, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
+import { packagePriceAmount } from '@/lib/package-catalog.mjs';
 import QuoteItems from './QuoteItems';
 import styles from './QuoteManagement.module.css';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '@/backend/src/config/quote-limits.mjs';
@@ -50,7 +51,20 @@ function toForm(quote) {
   };
 }
 
-export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false }) {
+function applyPackage(form, index, plan) {
+  const rate = packagePriceAmount(plan.price);
+  return {
+    ...form, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18),
+    items: form.items.map((item, row) => row === index ? {
+      ...item, packageId: plan._id, packageName: plan.name, packageNote: plan.note || '',
+      packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '',
+      packageMinimumDuration: plan.minimumDuration || '', title: plan.name,
+      description: (plan.features || []).join('\n'), rate: rate === null ? '' : String(rate),
+    } : item),
+  };
+}
+
+export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false, initialPackage }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
@@ -61,7 +75,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     mutation.current += 1;
     setQuoteRows(update);
   };
-  const [packages, setPackages] = useState([]);
+  const [packages, setPackages] = useState(() => initialPackage ? [initialPackage] : []);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -81,7 +95,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const [viewingId, setViewingId] = useState(null);
   const viewingQuote = quotes.find((quote) => quote._id === viewingId);
   const [billingId, setBillingId] = useState(null);
-  const [form, setForm] = useState(defaultForm);
+  const [form, setForm] = useState(() => initialPackage ? applyPackage(defaultForm(), 0, initialPackage) : defaultForm());
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
 
@@ -197,8 +211,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       });
       return;
     }
-    const rate = Number(String(plan.price).replace(/[^\d.]/g, '')) || 0;
-    setForm((current) => ({ ...current, terms: plan.termsAndConditions ?? plan.terms ?? '', taxRate: String(plan.taxRate ?? 18), items: current.items.map((item, row) => row === index ? { ...item, packageId, packageName: plan.name, packageNote: plan.note || '', packageDelivery: plan.delivery || plan.completionTime || '', packageSupport: plan.support || '', packageMinimumDuration: plan.minimumDuration || '', title: plan.name, description: (plan.features || []).join('\n'), rate: String(rate) } : item) }));
+    setForm((current) => applyPackage(current, index, plan));
   };
 
   const openCreate = () => { creationKey.current = null; setCreatedClient(null); setError(''); setEditingQuote(null); setForm(defaultForm()); setShowForm(true); };

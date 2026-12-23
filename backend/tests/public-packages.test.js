@@ -84,12 +84,12 @@ test('public catalogue reflects saved package changes and keeps management field
     const existing = packages.find((plan) => plan.category === 'websites');
     assert.ok((await publicPackages()).some(({ _id, price }) => _id === existing._id && price === existing.price));
 
-    for (const category of ['websites', 'Consulting Services']) {
+    for (const [category, creator] of [['websites', headers], ['Consulting Services', employeeHeaders]]) {
       const newPackage = {
         category, name: 'Newly added package', price: '₹42,500', priceType: 'One-time',
         delivery: '14 days', features: ['Project planning'],
       };
-      const response = await fetch(base, { method: 'POST', headers, body: JSON.stringify(newPackage) });
+      const response = await fetch(base, { method: 'POST', headers: creator, body: JSON.stringify(newPackage) });
       assert.equal(response.status, 201);
       const { package: savedPackage } = (await response.json()).data;
       const published = (await publicPackages()).find(({ _id }) => _id === savedPackage._id);
@@ -108,7 +108,10 @@ test('public catalogue reflects saved package changes and keeps management field
     assert.equal((await fetch(recordUrl, { method: 'PATCH' })).status, 401);
     assert.equal((await fetch(recordUrl, { method: 'PATCH', headers: employeeHeaders, body: JSON.stringify(update) })).status, 403);
     assert.equal((await fetch(recordUrl, { method: 'DELETE', headers: employeeHeaders })).status, 403);
-    assert.equal((await fetch(recordUrl, { method: 'PATCH', headers, body: JSON.stringify(update) })).status, 200);
+    const edited = await fetch(recordUrl, { method: 'PATCH', headers, body: JSON.stringify(update) });
+    assert.equal(edited.status, 200);
+    const { package: updatedPackage } = (await edited.json()).data;
+    for (const [key, value] of Object.entries(update)) assert.deepEqual(updatedPackage[key], value);
 
     const current = (await publicPackages()).find(({ _id }) => _id === existing._id);
     for (const key of ['category', 'name', 'price', 'priceType', 'delivery', 'features']) {
