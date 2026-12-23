@@ -18,7 +18,7 @@ export async function registeredBillingDetails(userId, session = null) {
   };
 }
 
-export async function getOrCreateClientDetails(user, name = clientName(user)) {
+export async function getOrCreateClientDetails(user, name = clientName(user), session = null) {
   return ClientDetails.findOneAndUpdate(
     { userId: user._id },
     { $setOnInsert: {
@@ -27,6 +27,6 @@ export async function getOrCreateClientDetails(user, name = clientName(user)) {
       name,
       details: user.clientProfile || {},
     } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, session },
   ).lean();
 }

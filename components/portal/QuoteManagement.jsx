@@ -10,7 +10,7 @@ import QuoteItems from './QuoteItems';
 import styles from './QuoteManagement.module.css';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '@/backend/src/config/quote-limits.mjs';
 import { hasInvoice, openQuotePdf } from '@/lib/api/quote-pdf';
-import ClientForm, { clientFormPayload, clientInvitationNotice } from '@/components/portal/ClientForm';
+import ClientForm, { clientRequestBody, clientInvitationNotice } from '@/components/portal/ClientForm';
 
 const filterStatuses = ['All', 'Draft', 'Sent', 'Invoiced', 'Accepted', 'Cancelled', 'Declined', 'Expired'];
 const statuses = filterStatuses.filter((status) => status !== 'All' && status !== 'Invoiced');
@@ -21,6 +21,12 @@ const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'nu
 const senderName = (quote) => quote.sentByName || quote.createdByName || (quote.sentByRole === 'Employee' || quote.createdByRole === 'Employee' ? 'Employee' : 'Admin');
 const senderEmail = (quote) => quote.sentByEmail || quote.createdByEmail || '';
 const canReviewInvoice = (quote) => quote.status === 'Draft' && !quote.invoiceNumber;
+const isInvoiced = (quote) => Boolean(hasInvoice(quote) || quote.invoiceNumber || quote.invoiceIssuedAt);
+const paise = (amount) => Math.round(Number(amount || 0) * 100);
+const summarize = (rows) => ({
+  count: rows.length,
+  total: rows.reduce((sum, row) => sum + paise(row.total), 0) / 100,
+});
 const emptyItem = () => ({ title: '', description: '', quantity: '1', adjustmentPercent: '0', rate: '', taxable: true, packageId: '', packageName: '' });
 const defaultForm = () => {
   const today = new Date();
@@ -64,17 +70,14 @@ function applyPackage(form, index, plan) {
   };
 }
 
-export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false, initialPackage }) {
+export default function QuoteManagement({ role = 'admin', onClientCreated, initialCreate = false, initialPackage, initialClientId }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const isEmployee = role === 'employee';
   const isAdmin = role === 'admin';
   const editableStatuses = isEmployee ? ['Draft', 'Sent'] : statuses;
   const [quotes, setQuoteRows] = useState([]);
+  const [billing, setBilling] = useState({});
   const mutation = useRef(0);
-  const setQuotes = (update) => {
-    mutation.current += 1;
-    setQuoteRows(update);
-  };
   const [packages, setPackages] = useState(() => initialPackage ? [initialPackage] : []);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -95,7 +98,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const [viewingId, setViewingId] = useState(null);
   const viewingQuote = quotes.find((quote) => quote._id === viewingId);
   const [billingId, setBillingId] = useState(null);
-  const [form, setForm] = useState(() => initialPackage ? applyPackage(defaultForm(), 0, initialPackage) : defaultForm());
+  const [form, setForm] = useState(() => initialPackage ? applyPackage(defaultForm(), 0, initialPackage) : { ...defaultForm(), clientId: initialClientId || '' });
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
 
@@ -112,40 +115,46 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     }
   };
 
-  const loadQuotes = useCallback(async ({ silent = false } = {}) => {
-    if (silent && quoteRefreshInFlight.current) return;
+  const loadQuotes = useCallback(async ({ silent = false, afterChange = false } = {}) => {
+    if (silent && !afterChange && quoteRefreshInFlight.current) return;
     const request = Symbol();
     const version = mutation.current;
     quoteRefreshInFlight.current = request;
     if (!silent) { setLoading(true); setError(''); }
     try {
-      const quoteRequest = apiRequest('/quotes', { cache: 'no-store' });
-      if (silent) {
-        const quoteResult = await quoteRequest;
-        if (mutation.current === version && quoteRefreshInFlight.current === request) setQuoteRows(quoteResult.quotes || []);
-      } else {
-        const clientRequest = apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
+      const quoteRequest = apiRequest('/quotes?includeInvoiceSummary=true', { cache: 'no-store' });
+      const [quoteResult, packageResult, clientResult] = await Promise.all([
+        quoteRequest,
+        !silent && apiRequest('/packages', { cache: 'no-store' }).catch(() => {
+          setError('Could not load packages. Select Refresh to try again.');
+          return { packages: [] };
+        }),
+        !silent && apiRequest('/quotes/clients', { cache: 'no-store' }).catch(() => {
           setError('Could not load clients for quotes. Select Refresh to try again.');
           return { clients: [] };
-        });
-        const [quoteResult, packageResult, clientResult] = await Promise.all([
-          quoteRequest,
-          apiRequest('/packages', { cache: 'no-store' }).catch(() => {
-            setError('Could not load packages. Select Refresh to try again.');
-            return { packages: [] };
-          }),
-          clientRequest,
-        ]);
-        if (mutation.current === version && quoteRefreshInFlight.current === request) setQuoteRows(quoteResult.quotes || []);
+        }),
+      ]);
+      if (mutation.current === version && quoteRefreshInFlight.current === request) {
+        setQuoteRows(quoteResult.quotes || []);
+        setBilling({ invoiced: quoteResult.invoiceSummary, awaiting: quoteResult.awaitingSummary });
+      }
+      if (!silent) {
         setPackages(packageResult.packages || []);
         setClients(clientResult.clients || []);
       }
-    } catch (loadError) { if (!silent) setError(loadError.message || 'Could not load quotes from the CRM backend.'); }
-    finally {
+    } catch (loadError) {
+      if (!silent || afterChange) setError(loadError.message || 'Could not refresh quotes and invoice totals.');
+    } finally {
       if (quoteRefreshInFlight.current === request) quoteRefreshInFlight.current = false;
       if (!silent) setLoading(false);
     }
   }, []);
+  function setQuotes(update) {
+    mutation.current += 1;
+    setQuoteRows(update);
+    // Refresh the full invoice total immediately, superseding any older poll.
+    void loadQuotes({ silent: true, afterChange: true });
+  }
   useEffect(() => {
     void loadQuotes();
     const interval = window.setInterval(() => {
@@ -217,7 +226,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
   const openCreate = () => { creationKey.current = null; setCreatedClient(null); setError(''); setEditingQuote(null); setForm(defaultForm()); setShowForm(true); };
   const openEdit = (quote) => { setCreatedClient(null); setError(''); setEditingQuote(quote); setForm(toForm(quote)); setShowForm(true); };
   const addClientToQuote = async (formData) => {
-    const result = await apiRequest('/clients', { method: 'POST', body: { ...clientFormPayload(formData), sendInvitation: true } });
+    const result = await apiRequest('/clients', { method: 'POST', body: clientRequestBody(formData, true) });
     const client = result.client;
     setClients((current) => [client, ...current.filter(({ id }) => id !== client.id)]);
     onClientCreated?.(client);
@@ -377,6 +386,10 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
     const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'beltus-quotes.csv'; link.click(); URL.revokeObjectURL(url);
   };
 
+  // Support older API responses during a rolling deployment.
+  const invoiced = billing.invoiced ?? summarize(quotes.filter(isInvoiced));
+  const awaiting = billing.awaiting ?? summarize(quotes.filter((q) => q.status === 'Sent' && !isInvoiced(q)));
+  const sentAndInvoiced = (paise(invoiced.total) + paise(awaiting.total)) / 100;
   const totals = calculateTotals(form);
   const countFor = (status) => status === 'All' ? quotes.length : quotes.filter((quote) => quote.status === status).length;
 
@@ -394,19 +407,23 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
       </div>
       <div className={styles.stats}>
         {[
-          ['All quotes', quotes, FileText, 'orange'],
-          ['Drafts', quotes.filter((q) => q.status === 'Draft'), Pencil, 'purple'],
-          ['Awaiting decision', quotes.filter((q) => q.status === 'Sent'), Clock3, 'blue'],
-          ['Invoiced value', quotes.filter(hasInvoice), ReceiptText, 'green'],
-        ].map(([title, rows, Icon, tone]) => {
-          const value = money(rows.reduce((sum, row) => sum + Number(row.total || 0), 0));
-          const count = `${rows.length} quote${rows.length === 1 ? '' : 's'}`;
-          return <div key={title} className={styles.stat} data-tone={tone}>
+          ['All quotes', summarize(quotes), FileText, 'orange'],
+          ['Drafts', summarize(quotes.filter((q) => q.status === 'Draft')), Pencil, 'purple'],
+          ['Awaiting decision', awaiting, Clock3, 'blue'],
+        ].map(([title, summary, Icon, tone]) => (
+          <div key={title} className={styles.stat} data-tone={tone}>
             <span><Icon size={17} />{title}</span>
-            <strong>{loading ? '—' : tone === 'green' ? value : rows.length}</strong>
-            <small>{loading ? 'Loading…' : tone === 'green' ? count : value}</small>
-          </div>;
-        })}
+            <strong>{loading ? '—' : summary.count}</strong>
+            <small>{loading ? 'Loading…' : money(summary.total)}</small>
+          </div>
+        ))}
+        <div className={styles.stat} data-tone="green" aria-live="polite">
+          <span><ReceiptText size={17} />Sent + invoiced</span>
+          <strong>{loading ? '—' : money(sentAndInvoiced)}</strong>
+          <small>{loading ? 'Loading…' : invoiced.count
+            ? `${invoiced.count} invoice${invoiced.count === 1 ? '' : 's'} · ${money(invoiced.total)}`
+            : 'No invoices issued'}</small>
+        </div>
       </div>
       {confirmation}
       <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
@@ -539,7 +556,7 @@ export default function QuoteManagement({ role = 'admin', onClientCreated, initi
           <button className="crm-primary-button" disabled={saving} type="submit" value="send"><Check size={15} />{saving ? 'Saving…' : editingQuote ? 'Save changes' : 'Create and email quote'}</button>
         </div>
       </form></section></div>}
-    {showClientForm && <ClientForm invitation onClose={() => setShowClientForm(false)} onSubmit={addClientToQuote} />}
+    {showClientForm && <ClientForm invitation canManage={isAdmin} onClose={() => setShowClientForm(false)} onSubmit={addClientToQuote} />}
 
     {viewingQuote && <div className="crm-modal-backdrop" role="presentation">
       <section className={`crm-modal crm-quote-view-modal ${styles.editor}`} role="dialog" aria-modal="true" aria-labelledby="quote-view-title">

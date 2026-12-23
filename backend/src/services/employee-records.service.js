@@ -10,6 +10,7 @@ import { RefreshSession } from '../models/refresh-session.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
 import { deleteCloudinaryAsset } from './cloudinary.service.js';
+import { removeDirectoryPhotos } from './directory-photo.service.js';
 import { payrollId } from './payroll.service.js';
 
 const formerEmployee = { name: 'Former employee', role: 'Employee' };
@@ -86,7 +87,7 @@ export async function removeEmployeeRecords({ id, roleId, deletedAt = null }, se
   }, { session }).select('email profileImage employeeProfile.qualifications').lean();
   if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
   const userId = user._id;
-  const profile = await EmployeeDetails.findOneAndDelete({ userId }, { session }).select('details.qualifications').lean();
+  const profile = await EmployeeDetails.findOneAndDelete({ userId }, { session }).select('details.qualifications directoryPhoto').lean();
   for (const model of [EmployeePreviousSalarySlip, PasswordResetToken, RefreshSession, AttendanceRecord, AttendanceLocation, AttendanceException]) {
     await model.deleteMany({ userId }, { session });
   }
@@ -103,7 +104,7 @@ export async function removeEmployeeRecords({ id, roleId, deletedAt = null }, se
       { $set: { sentByName: formerEmployee.name, sentByEmail: '' } }, options);
   }
   return {
-    image: user.profileImage?.publicId,
+    images: [user.profileImage?.publicId, profile?.directoryPhoto?.publicId].filter(Boolean),
     documents: [...(profile?.details?.qualifications || []), ...(user.employeeProfile?.qualifications || [])]
       .map((qualification) => qualification.documentPublicId).filter(Boolean),
   };
@@ -124,20 +125,13 @@ export async function removeDeletedEmployeeConflicts({ roleId, employeeId, email
 
 // Storage requests must happen after commit so a transaction retry cannot delete a live file.
 export async function removeEmployeeFiles(assets) {
-  const files = [...new Set(assets.flatMap(({ documents }) => documents))].map(async (publicId) => {
+  const files = [...new Set(assets.flatMap(({ documents = [] }) => documents))].map(async (publicId) => {
     if (!/^beltuz-crm\/private-documents\/[\w.-]+$/.test(publicId)) return false;
     if (await EmployeeDetails.exists({ 'details.qualifications.documentPublicId': publicId })
       || await User.exists({ 'employeeProfile.qualifications.documentPublicId': publicId })) return true;
     return deleteCloudinaryAsset(publicId, { resourceType: 'raw', visibility: 'authenticated' });
   });
-  for (const { image } of assets) {
-    if (!image) continue;
-    files.push((async () => {
-      if (!/^beltuz-crm\/profile-images\/[\w.-]+$/.test(image)) return false;
-      if (await User.exists({ 'profileImage.publicId': image })) return true;
-      return deleteCloudinaryAsset(image);
-    })());
-  }
+  files.push(removeDirectoryPhotos(assets.flatMap(({ images = [] }) => images)));
   const results = await Promise.allSettled(files);
   return results.every((result) => result.status === 'fulfilled' && result.value);
 }

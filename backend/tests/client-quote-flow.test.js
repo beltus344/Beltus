@@ -587,6 +587,56 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       await expect(`/quotes/portal/${billedQuote._id}/pdf`, 'GET', client, undefined, 404);
     });
 
+    await t.test('sent quotes and invoices are counted once across the entire permitted register', async () => {
+      const clientId = new mongoose.Types.ObjectId();
+      const route = '/quotes?includeInvoiceSummary=true&clientId=' + clientId;
+      const summary = async (staff) => (await expect(route, 'GET', staff)).invoiceSummary;
+      assert.deepEqual(await summary(admin), { count: 0, total: 0 });
+      const base = {
+        clientId, clientName: 'Invoice fixture', clientEmail: 'summary@example.invalid',
+        title: 'Invoice summary', createdDate: new Date('2024-01-01'), validUntil: new Date('2099-01-01'),
+        items: [{ title: 'Design', quantity: 1, rate: 100, amount: 100 }],
+        subtotal: 100, discountTotal: 0, taxTotal: 18, total: 118, createdById: employee._id,
+      };
+      const [sent, draft] = await Quote.create([
+        { ...base, quoteNumber: 'SUMMARY-C', status: 'Sent', total: 35000 },
+        { ...base, quoteNumber: 'SUMMARY-DRAFT', status: 'Draft', total: 15000 },
+      ]);
+      const beforeBilling = await expect(route, 'GET', admin);
+      assert.deepEqual(beforeBilling.invoiceSummary, { count: 0, total: 0 });
+      assert.deepEqual(beforeBilling.awaitingSummary, { count: 1, total: 35000 });
+      await Quote.updateOne({ _id: draft._id }, { $set: { status: 'Declined' } });
+      const [accepted, direct] = await Quote.create([
+        { ...base, quoteNumber: 'SUMMARY-A', status: 'Accepted', invoiceNumber: 'INV-A' },
+        { ...base, quoteNumber: 'SUMMARY-B', status: 'Invoiced', invoiceNumber: 'INV-B', createdById: admin._id },
+        { ...base, quoteNumber: 'SUMMARY-D', status: 'Accepted', total: 0.15 },
+      ]);
+      await Invoice.create([
+        { ...base, quoteId: accepted._id, quoteNumber: accepted.quoteNumber, invoiceNumber: 'INV-A', issuedAt: new Date() },
+        { ...base, quoteId: direct._id, quoteNumber: direct.quoteNumber, invoiceNumber: 'INV-B', issuedAt: new Date(), total: 240.35 },
+      ]);
+      assert.deepEqual(await summary(admin), { count: 3, total: 358.50 });
+      assert.deepEqual(await summary(employee), { count: 2, total: 118.15 });
+      await Quote.updateOne({ _id: accepted._id }, { $set: { status: 'Sent', total: 999 } });
+      await Quote.insertMany(Array.from({ length: 500 }, (_, index) => ({
+        ...base, quoteNumber: 'SUMMARY-DRAFT-' + index, status: 'Draft', createdDate: new Date('2025-01-01'),
+      })));
+      const result = await expect(route, 'GET', admin);
+      assert.equal(result.quotes.length, 500);
+      assert.ok(result.quotes.every((row) => row.status === 'Draft'));
+      assert.deepEqual(result.invoiceSummary, { count: 3, total: 358.50 });
+      assert.deepEqual(result.awaitingSummary, { count: 1, total: 35000 });
+      assert.deepEqual(await summary(employee), { count: 2, total: 118.15 });
+      await expect('/quotes/' + accepted.id, 'DELETE', admin);
+      assert.deepEqual(await summary(employee), { count: 1, total: 0.15 });
+      await Quote.updateOne({ _id: sent._id }, { $set: { status: 'Invoiced', invoiceNumber: 'INV-C' } });
+      const afterBilling = await expect(route, 'GET', employee);
+      assert.deepEqual(afterBilling.awaitingSummary, { count: 0, total: 0 });
+      assert.deepEqual(afterBilling.invoiceSummary, { count: 2, total: 35000.15 });
+      await Invoice.deleteMany({ clientId });
+      await Quote.deleteMany({ clientId });
+    });
+
     await t.test('the API delivers credentials and the quote once when the email worker is offline', async () => {
       const outgoing = [];
       queue.getWorkersCount.mock.mockImplementationOnce(async () => 0);

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Writable } from 'node:stream';
+import sharp from 'sharp';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -48,6 +50,8 @@ test('employee registration generates unique joining-date IDs for the profile an
     REDIS_URL: redisUrl || '',
     BREVO_API_KEY: redisUrl ? '' : 'test-only',
     BREVO_SENDER_EMAIL: redisUrl ? '' : 'sender@example.invalid',
+    CLOUDINARY_URL: 'cloudinary://test-key:test-secret@test-cloud',
+    CLOUDINARY_CLOUD_NAME: '', CLOUDINARY_API_KEY: '', CLOUDINARY_API_SECRET: '',
   });
   const { default: mongoose } = await import('mongoose');
   const { default: jwt } = await import('jsonwebtoken');
@@ -211,7 +215,9 @@ test('employee registration generates unique joining-date IDs for the profile an
     const signFor = (id) => jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
       subject: String(id), issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
     });
-    const employeeApi = (id, path, method = 'GET') => fetch(root + path, { method, headers: { authorization: `Bearer ${signFor(id)}` } });
+    const employeeApi = (id, path, method = 'GET', body) => fetch(root + path, {
+      method, body, headers: { authorization: `Bearer ${signFor(id)}` },
+    });
     assert.equal((await employeeApi(employee.id, adminPdfPath)).status, 403);
     const ownPdf = await employeeApi(employee.id, ownPdfPath);
     assert.equal(ownPdf.status, 200);
@@ -808,6 +814,98 @@ test('employee registration generates unique joining-date IDs for the profile an
       const recreated = await request('/employees', 'POST', { ...input, joiningDate: '2026-11-20', employeeId: employee.employeeId });
       assert.equal(recreated.status, 201);
       assert.equal((await recreated.json()).data.employee.employeeId, 'BL-100120NOV26');
+    });
+
+    await t.test('admin directory photos and employee avatars are independently uploaded, replaced and removed', async (t) => {
+      const { cloudinary } = await import('../src/config/cloudinary.js');
+      const uploads = [];
+      const removed = [];
+      t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) => new Writable({
+        write(chunk, _encoding, done) {
+          const id = options.folder + '/photo-' + uploads.push(chunk);
+          callback(null, { public_id: id, secure_url: 'https://example.invalid/' + id, format: 'webp', bytes: chunk.length });
+          done();
+        },
+      }));
+      t.mock.method(cloudinary.uploader, 'destroy', async (id) => {
+        removed.push(id);
+        return { result: 'ok' };
+      });
+      const png = await sharp({ create: { width: 850, height: 680, channels: 3, background: '#425577' } }).png().toBuffer();
+      const withPhoto = (body, bytes = png, type = 'image/png') => {
+        const form = body instanceof FormData ? body : new FormData();
+        if (form !== body) form.append('profile', JSON.stringify(body));
+        form.append('profileImage', new Blob([bytes], { type }), 'portrait.png');
+        return form;
+      };
+      const create = await request('/employees', 'POST', withPhoto(withSlip({
+        ...input, email: 'portrait@example.invalid', experience, joiningDate: '2026-11-20',
+      }, slipBytes, secondSlip, slipBytes)));
+      assert.equal(create.status, 201);
+      const saved = (await create.json()).data.employee;
+      const url = '/employees/' + saved.id;
+      const first = (await EmployeeDetails.findOne({ userId: saved.id })).directoryPhoto;
+      assert.equal(saved.previousSalarySlipIds.length, 3);
+      assert.equal(saved.profileImage.secureUrl, first.secureUrl);
+      assert.equal((await User.findById(saved.id)).profileImage, null);
+      assert.equal((await User.findById(admin.id)).profileImage, null);
+      assert.equal((await sharp(uploads[0]).metadata()).width, 640);
+      const list = async () => (await (await request('/employees', 'GET')).json()).data.employees.find((row) => row.id === saved.id);
+      const checkDirectory = async (expected) => {
+        assert.deepEqual((await list()).profileImage, expected);
+        assert.deepEqual((await (await request(url, 'GET')).json()).data.employee.profileImage, expected);
+      };
+      const personalPhoto = async () => (await (await employeeApi(saved.id, '/auth/me')).json()).data.user.profileImage;
+      const uploadPersonalPhoto = async () => {
+        const form = new FormData();
+        form.append('file', new Blob([png], { type: 'image/png' }), 'avatar.png');
+        const response = await employeeApi(saved.id, '/uploads/profile-image', 'POST', form);
+        assert.equal(response.status, 201);
+        const { asset } = (await response.json()).data;
+        assert.deepEqual(await personalPhoto(), asset);
+        return asset;
+      };
+      await checkDirectory(saved.profileImage);
+      assert.equal(await personalPhoto(), null);
+      assert.equal((await employeeApi(saved.id, url, 'PATCH', withPhoto({}))).status, 403);
+      assert.equal((await request(url, 'PATCH', withPhoto({}, slipBytes))).status, 415);
+      assert.equal((await request(url, 'PATCH', withPhoto({}, slipBytes, 'application/pdf'))).status, 415);
+      assert.equal(uploads.length, 1);
+      assert.equal((await request(url, 'PATCH', withPhoto(withSlip({})))).status, 422);
+      assert.deepEqual(removed, ['beltuz-crm/employee-photos/photo-2']);
+      const unchanged = await request(url, 'PATCH', { phone: '7000000000', profileImage: { secureUrl: 'bogus' } });
+      assert.deepEqual((await unchanged.json()).data.employee.profileImage, saved.profileImage);
+
+      const personal = await uploadPersonalPhoto();
+      await checkDirectory(saved.profileImage);
+      const replacement = await uploadPersonalPhoto();
+      assert.equal(removed.at(-1), personal.publicId);
+      assert.equal(removed.includes(first.publicId), false);
+      await checkDirectory(saved.profileImage);
+      assert.equal((await employeeApi(saved.id, '/uploads/profile-image', 'DELETE')).status, 200);
+      assert.equal(removed.at(-1), replacement.publicId);
+      assert.equal(await personalPhoto(), null);
+      await checkDirectory(saved.profileImage);
+
+      const current = await uploadPersonalPhoto();
+      const edit = await request(url, 'PATCH', withPhoto({}));
+      const replaced = (await edit.json()).data.employee;
+      assert.notEqual(replaced.profileImage.secureUrl, first.secureUrl);
+      assert.equal(removed.at(-1), first.publicId);
+      await checkDirectory(replaced.profileImage);
+      assert.deepEqual(await personalPhoto(), current);
+      assert.equal((await request(url, 'PATCH', { removeProfileImage: true })).status, 200);
+      await checkDirectory(null);
+      assert.deepEqual(await personalPhoto(), current);
+      assert.equal(removed.includes(current.publicId), false);
+      assert.equal('https://example.invalid/' + removed.at(-1), replaced.profileImage.secureUrl);
+      assert.equal((await request(url, 'PATCH', withPhoto({}))).status, 200);
+      const last = (await EmployeeDetails.findOne({ userId: saved.id })).directoryPhoto;
+      const deleted = await request(url, 'DELETE');
+      assert.equal(deleted.status, 200);
+      assert.equal((await deleted.json()).data.fileCleanupFailed, false);
+      assert.deepEqual(new Set(removed.slice(-2)), new Set([current.publicId, last.publicId]));
+      assert.equal(new Set(removed).size, uploads.length);
     });
 
   } finally {

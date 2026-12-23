@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import test from 'node:test';
+import { Writable } from 'node:stream';
+import sharp from 'sharp';
 
 const mongoUri = process.env.CLIENT_TEST_MONGO_URI;
 if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) {
@@ -16,6 +18,8 @@ test('employees can register client logins while client management remains restr
     JWT_REFRESH_SECRET: 'client-registration-test-secret-for-refresh',
     FRONTEND_ORIGIN: 'http://localhost:3000',
     REDIS_URL: '',
+    CLOUDINARY_URL: 'cloudinary://test-key:test-secret@test-cloud',
+    CLOUDINARY_CLOUD_NAME: '', CLOUDINARY_API_KEY: '', CLOUDINARY_API_SECRET: '',
   });
   const { default: mongoose } = await import('mongoose');
   const { default: jwt } = await import('jsonwebtoken');
@@ -52,14 +56,14 @@ test('employees can register client logins while client management remains restr
     const request = (path, method, user, body) => fetch(api + path, {
       method,
       headers: {
-        'content-type': 'application/json',
+        ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }),
         ...(user && {
           authorization: `Bearer ${jwt.sign({}, process.env.JWT_ACCESS_SECRET, {
             subject: user.id, issuer: 'beltuz-crm-api', audience: 'beltuz-crm', expiresIn: '5m',
           })}`,
         }),
       },
-      body: JSON.stringify(body),
+      body: body instanceof FormData ? body : JSON.stringify(body),
     });
 
     assert.equal((await request('/clients', 'POST', null, input)).status, 401);
@@ -134,6 +138,66 @@ test('employees can register client logins while client management remains restr
       assert.equal(login.status, 200);
       assert.equal((await login.json()).data.user.name, expected.name);
       assert.equal((await ClientDetails.findOne({ userId: created.id })).email, email);
+    });
+
+    await t.test('only managers control directory photos and personal uploads stay independent', async (t) => {
+      const { cloudinary } = await import('../src/config/cloudinary.js');
+      const assets = new Set();
+      let count = 0;
+      t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) => new Writable({
+        write(chunk, _, done) {
+          const id = options.folder + '/photo-' + (++count);
+          assets.add(id);
+          callback(null, { public_id: id, secure_url: 'https://example.invalid/' + id, bytes: chunk.length });
+          done();
+        },
+      }));
+      t.mock.method(cloudinary.uploader, 'destroy', async (id) => ({ result: assets.delete(id) ? 'ok' : 'not found' }));
+      const png = await sharp({ create: { width: 700, height: 500, channels: 3, background: '#332277' } }).png().toBuffer();
+      function photoForm(data, bytes = png) {
+        const form = new FormData();
+        if (data) form.append('profile', JSON.stringify(data));
+        form.append(data ? 'profileImage' : 'file', new Blob([bytes], { type: 'image/png' }), 'portrait.png');
+        return form;
+      }
+      const values = { ...input, email: 'portrait@example.invalid' };
+      assert.equal((await request('/clients', 'POST', employee, photoForm(values))).status, 403);
+      assert.equal((await request('/clients', 'POST', admin, photoForm(values, 'invalid image'))).status, 415);
+      const response = await request('/clients', 'POST', admin, photoForm(values));
+      assert.equal(response.status, 201);
+      const account = (await response.json()).data.client;
+      const endpoint = '/clients/' + account.id;
+      const directory = async () => (await (await request('/clients', 'GET', admin)).json()).data.clients.find((row) => row.id === account.id);
+      const personal = async () => (await (await request('/auth/me', 'GET', account)).json()).data.user.profileImage;
+      const first = account.profileImage;
+      assert.match(first.secureUrl, /client-photos/);
+      assert.equal(await personal(), null);
+      assert.equal((await request(endpoint, 'PATCH', employee, photoForm({}))).status, 403);
+      assert.equal((await request('/clients/me', 'PATCH', account, { ...values, directoryPhoto: {} })).status, 422);
+      assert.equal((await (await request('/clients/me', 'GET', account)).json()).data.client.profileImage, undefined);
+      assert.equal((await request('/uploads/profile-image', 'POST', account, photoForm())).status, 201);
+      const own = await personal();
+      assert.deepEqual((await directory()).profileImage, first);
+      assert.equal((await request(endpoint, 'PATCH', admin, photoForm({ email: admin.email }))).status, 409);
+      assert.deepEqual((await directory()).profileImage, first);
+      assert.equal(assets.size, 2);
+      assert.equal((await request(endpoint, 'PATCH', admin, photoForm({ removeProfileImage: true }))).status, 422);
+      assert.equal((await request(endpoint, 'PATCH', admin, photoForm({ phone: '01234' }))).status, 200);
+      const edited = await directory();
+      assert.equal(edited.phone, '01234');
+      assert.notDeepEqual(edited.profileImage, first);
+      assert.equal(assets.size, 2);
+      assert.deepEqual(await personal(), own);
+      assert.equal((await request(endpoint, 'PATCH', admin, { removeProfileImage: true })).status, 200);
+      assert.equal((await directory()).profileImage, undefined);
+      assert.deepEqual(assets, new Set([own.publicId]));
+      assert.equal((await request(endpoint, 'PATCH', admin, photoForm({}))).status, 200);
+      assert.equal((await request('/uploads/profile-image', 'DELETE', account)).status, 200);
+      assert.equal(assets.size, 1);
+      assert.ok((await directory()).profileImage.secureUrl);
+      assert.equal((await request('/uploads/profile-image', 'POST', account, photoForm())).status, 201);
+      assert.equal((await request(endpoint, 'DELETE', admin)).status, 200);
+      assert.equal(assets.size, 0);
     });
 
     await t.test('replacing a client password retires earlier reset links and refresh sessions', async () => {

@@ -6,7 +6,8 @@ const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 
 export const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 8 * 1024 * 1024, files: 3 },
+  // An employee form can include three salary slips and one profile photo.
+  limits: { fileSize: 8 * 1024 * 1024, files: 4 },
   fileFilter(_request, file, callback) {
     if (!allowedTypes.has(file.mimetype)) {
       return callback(new HttpError(415, 'UNSUPPORTED_FILE_TYPE', 'Upload a JPG, PNG, WebP, GIF, AVIF, or PDF file.'));
@@ -17,7 +18,7 @@ export const upload = multer({
 
 export async function verifyFileSignatures(request, _response, next) {
   try {
-    const files = [...(request.files || []), ...(request.file ? [request.file] : [])];
+    const files = request.file ? [request.file] : Object.values(request.files || {}).flat();
     for (const file of files) {
       const detected = await fileTypeFromBuffer(file.buffer);
       if (!detected || detected.mime !== file.mimetype || !allowedTypes.has(detected.mime)) {

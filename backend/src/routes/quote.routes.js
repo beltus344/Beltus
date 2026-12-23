@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
+import { Types } from 'mongoose';
 import { z } from 'zod';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 import { authenticate } from '../middleware/authenticate.js';
@@ -374,6 +375,40 @@ function startOfToday() {
   return new Date(today + 'T00:00:00Z');
 }
 
+async function billingSummaries(filter) {
+  // Aggregation does not cast IDs like find() does. Apply the same client and
+  // employee scope before looking up invoices, without the register's row limit.
+  const scope = { ...filter };
+  if (scope.createdById) scope.createdById = new Types.ObjectId(scope.createdById);
+  if (scope.clientId) scope.clientId = new Types.ObjectId(scope.clientId);
+  const groups = await Quote.aggregate([
+    { $match: scope },
+    { $project: { status: 1, invoiceNumber: 1, invoiceIssuedAt: 1, total: 1 } },
+    { $lookup: {
+      from: Invoice.collection.name, localField: '_id', foreignField: 'quoteId',
+      pipeline: [{ $project: { _id: 0, total: 1 } }], as: 'invoice',
+    } },
+    // A quote can change status or price after issue. Older billed quotes may
+    // predate invoice snapshots, so use their stored final total as a fallback.
+    { $project: {
+      status: 1,
+      billed: { $or: [
+        { $gt: [{ $size: '$invoice' }, 0] }, { $gt: ['$invoiceNumber', ''] },
+        { $eq: [{ $type: '$invoiceIssuedAt' }, 'date'] }, { $in: ['$status', billedStatuses] },
+      ] },
+      amount: { $ifNull: [{ $first: '$invoice.total' }, '$total'] },
+    } },
+    // A sent quote with an invoice belongs only to the invoiced group.
+    { $match: { $or: [{ billed: true }, { status: 'Sent' }] } },
+    { $group: { _id: '$billed', count: { $sum: 1 }, paise: { $sum: { $round: [{ $multiply: ['$amount', 100] }, 0] } } } },
+  ]);
+  const summaryFor = (billed) => {
+    const group = groups.find((entry) => entry._id === billed);
+    return { count: group?.count ?? 0, total: (group?.paise ?? 0) / 100 };
+  };
+  return { invoiceSummary: summaryFor(true), awaitingSummary: summaryFor(false) };
+}
+
 router.get('/', async (request, response) => {
   await Quote.updateMany({ status: 'Sent', validUntil: { $lt: startOfToday() } }, { $set: { status: 'Expired' } });
   const query = String(request.query.q || '').trim().slice(0, 100);
@@ -388,8 +423,11 @@ router.get('/', async (request, response) => {
     { clientEmail: { $regex: query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } },
   ];
   Object.assign(filter, quoteOwnerQuery(request));
-  const quotes = await Quote.find(filter).sort({ createdDate: -1, createdAt: -1 }).limit(500).lean();
-  response.json({ ok: true, data: { quotes } });
+  const [quotes, summaries] = await Promise.all([
+    Quote.find(filter).sort({ createdDate: -1, createdAt: -1 }).limit(500).lean(),
+    request.query.includeInvoiceSummary === 'true' ? billingSummaries(filter) : undefined,
+  ]);
+  response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { quotes, ...summaries } });
 });
 
 router.get('/:id/pdf', async (request, response) => {

@@ -4,6 +4,7 @@ import bcrypt from 'bcrypt';
 import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
+import { withDirectoryPhoto, directoryFormBody } from '../services/directory-photo.service.js';
 import { employeeSequence, formatEmployeeId } from '../config/employee-id.mjs';
 import { chooseEmployeeId, employeeIdTransaction } from '../services/employee-id.service.js';
 import { removeDeletedEmployeeConflicts, removeEmployeeFiles, removeEmployeeRecords, syncEmployeeId } from '../services/employee-records.service.js';
@@ -33,7 +34,10 @@ const salarySlipExtensions = new Map([
   ['image/png', 'png'],
 ]);
 const maxPreviousSalarySlips = 3;
-const uploadPreviousSalarySlips = upload.array('previousSalarySlip', maxPreviousSalarySlips);
+const uploadEmployeeFiles = upload.fields([
+  { name: 'previousSalarySlip', maxCount: maxPreviousSalarySlips },
+  { name: 'profileImage', maxCount: 1 },
+]);
 const previousJobDate = z.union([z.iso.date(), z.literal('')]).optional();
 const experienceSchema = z.object({
   years: z.number().int().min(0).max(20),
@@ -109,15 +113,13 @@ const createEmployeeSchema = detailsSchema.extend({
   department: detailsSchema.shape.department.unwrap().min(1, 'Select or enter a department.'),
   offerLetter: offerLetterSchema.optional(),
 });
-const editEmployeeSchema = detailsSchema.partial().extend({ joiningDate: joiningDateSchema.optional() });
+const editEmployeeSchema = detailsSchema.partial().extend({
+  joiningDate: joiningDateSchema.optional(),
+  removeProfileImage: z.boolean().optional(),
+});
 
-function employeeFormBody(request) {
-  if (!request.is('multipart/form-data')) return request.body;
-  try {
-    return JSON.parse(request.body.profile);
-  } catch {
-    throw new HttpError(400, 'INVALID_EMPLOYEE_FORM', 'The employee form could not be read.');
-  }
+function saveWithPhoto(file, transaction, save) {
+  return withDirectoryPhoto(file, 'employee', (photo) => transaction((session) => save(session, photo)));
 }
 
 async function appendPreviousSalarySlips(profile, files, session) {
@@ -172,6 +174,8 @@ function formatEmployee(user, detailsRecord) {
     employeeId: user.employeeId,
     name,
     email: user.email,
+    // A personal avatar (including a legacy upload with no owner metadata) is never a directory photo.
+    profileImage: detailsRecord?.directoryPhoto?.secureUrl ? { secureUrl: detailsRecord.directoryPhoto.secureUrl } : null,
     hasPreviousSalarySlip: slipIds.length > 0,
     previousSalarySlipIds: slipIds,
     offerLetter,
@@ -325,9 +329,9 @@ router.get('/:id', async (request, response, next) => {
   } catch (error) { next(error); }
 });
 
-router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
+router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, response, next) => {
   try {
-    const { offerLetter, ...input } = createEmployeeSchema.parse(employeeFormBody(request));
+    const { offerLetter, ...input } = createEmployeeSchema.parse(directoryFormBody(request));
     const employeeEmailTypoConfirmed = checkWorkEmail(input);
     const automaticPassword = !input.password;
     if (await User.exists({ email: input.email.toLowerCase(), deletedAt: null })) {
@@ -339,10 +343,11 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
     const role = await Role.findOneAndUpdate(
       { name: 'Employee' },
       { $setOnInsert: { description: 'Standard employee account.', permissions: [], isSystem: true } },
-      { upsert: true, new: true },
+      { upsert: true, returnDocument: 'after' },
     ).select('_id').lean();
     const details = profileFields(input);
-    const { user, profile, files } = await employeeIdTransaction(async (session) => {
+    const photo = request.files?.profileImage?.[0];
+    const { user, profile, files } = await saveWithPhoto(photo, employeeIdTransaction, async (session, directoryPhoto) => {
       const employeeId = await chooseEmployeeId({
         roleId: role._id, joiningDate: input.joiningDate, requestedId: input.employeeId, session,
       });
@@ -361,14 +366,14 @@ router.post('/', uploadPreviousSalarySlips, verifyFileSignatures, async (request
         roles: [role._id],
       }], { session });
       const [profile] = await EmployeeDetails.create([{
-        userId: user._id, employeeId, email: user.email, name: input.name, details,
+        userId: user._id, employeeId, email: user.email, name: input.name, details, directoryPhoto,
         ...(offerLetter && {
           offerLetter, offerLetterPdf, offerLetterProfile: offerProfile(input.name, details),
           offerLetterEmail: { status: 'pending', attempt: 1 },
         }),
       }], { session });
-      if (request.files?.length) {
-        await appendPreviousSalarySlips(profile, request.files, session);
+      if (request.files?.previousSalarySlip?.length) {
+        await appendPreviousSalarySlips(profile, request.files.previousSalarySlip, session);
         await profile.save({ session });
       }
       await rememberDesignation(input.designation, session);
@@ -518,15 +523,17 @@ async function saveAndSendOfferLetter(user, response, update) {
   });
 }
 
-router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (request, response, next) => {
+router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, response, next) => {
   try {
-    const body = employeeFormBody(request);
-    const parsed = editEmployeeSchema.parse(body);
+    const body = directoryFormBody(request);
+    const { removeProfileImage, ...parsed } = editEmployeeSchema.parse(body);
+    const photo = request.files?.profileImage?.[0];
+    if (photo && removeProfileImage) throw new HttpError(422, 'PHOTO_CONFLICT', 'Choose either a new photo or remove the current one.');
     // A partial Zod schema can still supply creation defaults for omitted fields.
     const input = Object.fromEntries(Object.entries(parsed).filter(([key]) => Object.hasOwn(body, key)));
     const transaction = input.employeeId !== undefined || input.joiningDate || input.email
       ? employeeIdTransaction : (work) => User.db.transaction(work);
-    const { user, details, files, releasedEmployeeNumber } = await transaction(async (session) => {
+    const { user, details, files, releasedEmployeeNumber } = await saveWithPhoto(photo, transaction, async (session, directoryPhoto) => {
       const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').session(session).lean();
       const user = employeeRole && await User.findOne({ _id: request.params.id, deletedAt: null, roles: employeeRole._id })
         .select('+passwordHash +employeeInvite').session(session);
@@ -563,6 +570,10 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
       }
       if (input.status) user.isActive = input.status === 'Active';
       const details = existing || new EmployeeDetails({ userId: user._id, details: user.employeeProfile || {} });
+      if (directoryPhoto || removeProfileImage) {
+        if (details.directoryPhoto?.publicId) files.push({ images: [details.directoryPhoto.publicId] });
+        details.directoryPhoto = directoryPhoto || null;
+      }
       details.employeeId = user.employeeId;
       details.email = user.email;
       details.name = input.name || details.name || `${user.firstName} ${user.lastName}`.trim();
@@ -577,7 +588,7 @@ router.patch('/:id', uploadPreviousSalarySlips, verifyFileSignatures, async (req
         await syncEmployeeId(user, session);
       }
       details.details = profile;
-      await appendPreviousSalarySlips(details, request.files, session);
+      await appendPreviousSalarySlips(details, request.files?.previousSalarySlip, session);
       if (input.experience?.years === 0) {
         await EmployeeDetails.updateOne({ _id: details._id }, {
           $unset: { previousSalarySlip: '', previousSalarySlipMime: '' },
