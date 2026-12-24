@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, LoaderCircle, Plus } from 'lucide-react';
+import { Check, Headphones, ListChecks, LoaderCircle, Package, Plus } from 'lucide-react';
 import { defaultTermsByCategory, optionKey } from '@/backend/src/config/package-categories.mjs';
 import { MAX_FEATURE_LENGTH, MAX_PACKAGE_FEATURES } from '@/backend/src/config/quote-limits.mjs';
 import { packageLines } from '@/lib/package-catalog.mjs';
@@ -31,7 +31,8 @@ function Choice({ label, name, initial, packages }) {
       </select>
     </label>
     {custom && <label>Custom {label.toLowerCase()}
-      <input name={name} required pattern=".*\S.*" maxLength={required ? 50 : name === 'support' ? 100 : 80} />
+      <input name={name} required={required} pattern={required ? '.*\\S.*' : undefined}
+        maxLength={required ? 50 : name === 'support' ? 100 : 80} />
     </label>}
   </div>;
 }
@@ -43,9 +44,9 @@ function LineField({ name, label, initial = [], limit, required }) {
   const error = lines.length > limit ? 'Enter up to ' + limit + ' items.'
     : long !== -1 ? 'Shorten item ' + (long + 1) + ' to ' + MAX_FEATURE_LENGTH + ' characters.'
       : required && value && !lines.length ? 'Enter at least one feature.' : '';
-  return <label className={styles.wide}>
+  return <label>
     <span className={styles.lineLabel}>{label} <small>{lines.length} / {limit}</small></span>
-    <textarea name={name} rows={required ? 5 : 3} value={value} required={required}
+    <textarea name={name} rows={4} value={value} required={required}
       ref={(node) => { if (node) node.setCustomValidity(error); }}
       onChange={(event) => setValue(event.target.value)}
       placeholder={required ? 'Responsive design\nContact form\nSEO setup' : 'Enter one benefit per line'} />
@@ -91,7 +92,7 @@ export default function PackageEditor({ plan, category, categories, packages, on
     <form className={styles.editor} onSubmit={submit}>
       <div className={styles.formBody}>
         <fieldset>
-          <legend>Package &amp; pricing</legend>
+          <legend><Package size={18} aria-hidden="true" /> Package &amp; pricing</legend>
           <div className={styles.fields}>
             <label>Package name<input name="name" required minLength={2} pattern=".*\S.*" maxLength={120}
               defaultValue={plan?.name} placeholder="Business Growth Package" /></label>
@@ -109,7 +110,7 @@ export default function PackageEditor({ plan, category, categories, packages, on
           </div>
         </fieldset>
         <fieldset>
-          <legend>Delivery &amp; support</legend>
+          <legend><Headphones size={18} aria-hidden="true" /> Delivery &amp; support <small>Optional</small></legend>
           <div className={styles.fields}>
             {choice('delivery', 'Delivery time')}
             {choice('minimumDuration', 'Minimum duration')}
@@ -119,13 +120,13 @@ export default function PackageEditor({ plan, category, categories, packages, on
             <label>Reporting<input name="reporting" maxLength={200} defaultValue={plan?.reporting} placeholder="Monthly report" /></label>
           </div>
         </fieldset>
-        <fieldset>
-          <legend>Features &amp; terms</legend>
+        <fieldset className={styles.contentFields}>
+          <legend><ListChecks size={18} aria-hidden="true" /> Features &amp; terms</legend>
           <div className={styles.fields}>
             <LineField name="features" label="Included features" initial={plan?.features} limit={MAX_PACKAGE_FEATURES} required />
             <LineField name="benefits" label="Benefits (optional)" initial={plan?.benefits} limit={20} />
-            <label className={styles.wide}>Package note<textarea name="note" rows={2} maxLength={500} defaultValue={plan?.note} placeholder="Important notes or exclusions" /></label>
-            <label className={styles.wide}>Terms &amp; conditions<textarea name="termsAndConditions" rows={3} maxLength={5000} value={terms} onChange={(event) => setTerms(event.target.value)} /></label>
+            <label>Package note<textarea name="note" rows={3} maxLength={500} defaultValue={plan?.note} placeholder="Important notes or exclusions" /></label>
+            <label>Terms &amp; conditions<textarea name="termsAndConditions" rows={3} maxLength={5000} value={terms} onChange={(event) => setTerms(event.target.value)} /></label>
           </div>
         </fieldset>
       </div>

@@ -11,6 +11,8 @@ const userSchema = new mongoose.Schema({
     match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Enter a valid email address.'],
   },
   employeeId: { type: String, required: true, unique: true, uppercase: true, trim: true, minlength: 3, maxlength: 32 },
+  // Client accounts use a registration-date ID. Older sign-in IDs stay in employeeId.
+  clientId: { type: String, unique: true, sparse: true, uppercase: true, trim: true, maxlength: 32 },
   passwordHash: { type: String, required: true, select: false },
   profileImage: { type: mongoose.Schema.Types.Mixed, default: null },
   firstName: { type: String, required: true, trim: true, maxlength: 80 },

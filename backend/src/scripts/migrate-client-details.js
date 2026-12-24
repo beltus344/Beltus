@@ -15,7 +15,7 @@ try {
         updateOne: {
           filter: { userId: user._id },
           update: { $setOnInsert: {
-            clientId: user.employeeId,
+            clientId: user.clientId || user.employeeId,
             email: user.email,
             name: `${user.firstName} ${user.lastName}`.trim(),
             details: user.clientProfile || {},

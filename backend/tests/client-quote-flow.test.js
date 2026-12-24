@@ -99,9 +99,10 @@ test('admin and employee can register clients, deliver quotes and grant single-u
     await expect('/employees', 'GET', delegated, undefined, 403);
     const primary = [];
     for (const [index, staff] of [admin, employee].entries()) {
-      const input = { name: `Client Fixture ${index}`, company: 'Example Company', email: `new-client-${index}@example.invalid`, phone: '+91 90000 12345', billingAddress: '12 Market Road, Kolkata', sendInvitation: true };
+      const input = { name: `Client Fixture ${index}`, company: index ? 'Example Company' : undefined, email: `new-client-${index}@example.invalid`, phone: '+91 90000 12345', billingAddress: '12 Market Road, Kolkata', sendInvitation: true };
       const { client } = await expect('/clients', 'POST', staff, input, 201);
-      assert.match(client.clientId, /^CLI-\d+$/);
+      assert.match(client.clientId, /^CLI\d{2}[A-Z]{3}\d{2}(?:-\d{2,})?$/);
+      assert.equal(client.company, input.company || '');
       assert.equal(client.invitationStatus, 'Pending');
       await expect('/clients', 'POST', staff, input, 409);
       assert.ok((await expect('/quotes/clients', 'GET', staff)).clients.some(({ id, clientId }) => id === client.id && clientId === client.clientId));
@@ -119,6 +120,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.equal(quote.total, 1120);
       assert.equal(quote.clientEmail, client.email);
       assert.equal(quote.clientCode, client.clientId);
+      assert.equal(quote.clientCompany, input.company || '');
       assert.equal(quote.creationHash, undefined);
       assert.equal((await expect('/quotes', 'POST', staff, quoteInput)).quote._id, quote._id);
       await expect('/quotes', 'POST', staff, { ...quoteInput, title: 'Changed after save' }, 409);
@@ -730,12 +732,13 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const { client: original } = await expect('/clients', 'POST', admin, payload, 201);
       await User.updateOne({ _id: original.id }, { $set: { isActive: false, deletedAt: new Date() } });
       await createClientInvitationCredentials(await User.findById(original.id).lean());
-      await Counter.updateOne({ _id: 'client' }, { $set: { value: 0 } });
+      await Counter.updateOne({ _id: 'client:' + original.clientId.split('-')[0] }, { $set: { value: 0 } });
       const { client: allocated } = await expect('/clients', 'POST', admin, {
         ...payload, email: 'stale-id-counter@example.invalid',
       }, 201);
-      assert.ok(Number(allocated.clientId.slice(4)) > Number(original.clientId.slice(4)));
-      await Counter.updateOne({ _id: 'client' }, { $set: { value: 0 } });
+      const sequence = (value) => Number(value.split('-')[1] || 1);
+      assert.ok(sequence(allocated.clientId) > sequence(original.clientId));
+      await Counter.updateOne({ _id: 'client:' + original.clientId.split('-')[0] }, { $set: { value: 0 } });
 
       const attempts = await Promise.all([
         request('/clients', 'POST', admin, { ...payload, email: email.toUpperCase() }),

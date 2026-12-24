@@ -7,6 +7,39 @@ const content = 523;
 const bottom = 768;
 const pad = (n) => String(n).padStart(2, '0');
 
+// Measure list indentation before pagination. Wrapped lines align with the text of the first line.
+function sectionLines(wrap, value, size, prefix = '', allowPoints = true) {
+  const marker = /^(?:[•●▪◦‣✓✔☑✅]\uFE0F?\s*|[-*–—]\s+|\(?\d{1,3}[.)]\s+)/u;
+  const rows = (allowPoints ? value.replace(/[ \t]+(?=[•●▪◦‣✓✔☑✅])/gu, '\n') : value)
+    .split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const explicit = rows.some((line) => marker.test(line));
+  const list = allowPoints && (explicit || rows.length > 1);
+  const lines = [];
+  if (prefix && list) {
+    for (const line of wrap(prefix, content, size)) lines.push({ line, indent: 0 });
+  }
+  for (const row of rows) {
+    const point = list && (!explicit || marker.test(row));
+    const indent = point ? 15 : 0;
+    const body = point ? row.replace(marker, '') : row;
+    const value = !list && prefix ? prefix + ' · ' + body : body;
+    wrap(value, content - indent, size).forEach((line, i) => lines.push({ line, indent, tick: point && i === 0 }));
+  }
+  return lines;
+}
+
+function sectionLine({ check, text }, { line, indent, tick }, y, size) {
+  if (tick) check(left, y, 11);
+  text(line, left + indent, y, content - indent, size);
+}
+
+function preparedBy(record) {
+  const role = record.sentByRole || record.createdByRole;
+  const name = record.sentByName || record.createdByName;
+  return role === 'Admin' || (!role && (!name || /^(super )?admin$/i.test(name)))
+    ? 'Beltus India Private Limited' : name || 'Beltus';
+}
+
 // Collect shared terms once and keep each distinct package condition tied to its rows.
 function summaryTerms(record, items) {
   const general = record.terms?.trim();
@@ -18,13 +51,13 @@ function summaryTerms(record, items) {
     groups.get(value).push(pad(i + 1));
   });
   // The form can copy the last selected package's terms into the quote.
-  const sections = general && !groups.has(general) ? [general] : [];
+  const sections = general && !groups.has(general) ? [{ value: general }] : [];
   for (const [value, numbers] of groups) {
     const prefix = numbers.length === items.length || (groups.size === 1 && value === general) ? ''
-      : `${numbers.length === 1 ? 'Item' : 'Items'} ${numbers.join(', ')} · `;
-    sections.push(prefix + value);
+      : `${numbers.length === 1 ? 'Item' : 'Items'} ${numbers.join(', ')}`;
+    sections.push({ prefix, value });
   }
-  return sections.join('\n') || '—';
+  return sections.length ? sections : [{ value: '—' }];
 }
 
 const priceColumns = [
@@ -35,7 +68,7 @@ const priceColumns = [
 function planSummary({ wrap }, record, items) {
   const title = wrap(record.title, content, 15, 'bold');
   const tableTop = 330 + title.length * 20;
-  const terms = wrap(summaryTerms(record, items), content, 9);
+  const terms = summaryTerms(record, items).flatMap(({ value, prefix }) => sectionLines(wrap, value, 9, prefix));
   const rowsTop = tableTop + 28;
   const available = 737 - rowsTop - 160 - terms.length * 13;
   const rows = items.map((item) => {
@@ -53,7 +86,8 @@ function planSummary({ wrap }, record, items) {
   return { title, tableTop, rowsTop, rows, padding, terms, extra };
 }
 
-function drawSummary({ text, rect, rule, block }, record, summary) {
+function drawSummary(layout, record, summary) {
+  const { text, rect, rule, block } = layout;
   const { title, tableTop, rowsTop, rows, padding, terms, extra } = summary;
   title.forEach((line, i) => text(line, left, 320 + i * 20, content, 15, 'bold'));
   rect(left, tableTop, content, 28, ink, 5);
@@ -86,7 +120,7 @@ function drawSummary({ text, rect, rule, block }, record, summary) {
   text(money(record.total), 259, y + 83, 286, 20, 'bold', orange, 'right');
   rect(left, y + 139, 3, 13, '#F47832');
   text('Terms & conditions', left + 10, y + 137, content - 10, 11, 'bold');
-  terms.forEach((line, i) => text(line, left, y + 160 + i * 13, content, 9));
+  terms.forEach((line, i) => sectionLine(layout, line, y + 160 + i * 13, 9));
   text('Item descriptions start on page 2.', left, 751 + extra, content, 9, 'medium', orange);
 }
 
@@ -94,27 +128,27 @@ export function drawQuotation(layout, record, items) {
   const { page, text, block, rect, rule, wrap, check } = layout;
   const summary = items.length > 1 ? planSummary(layout, record, items) : null;
   const label = (value, x, y, w) => text(value.toUpperCase(), x, y, w, 8, 'bold', muted);
-  function heading(section, count, extra = 0) {
+  function heading(section, extra = 0) {
     page(extra);
     text(section, left, 135, 320, 24, 'bold');
-    text(record.quoteNumber, 365, 137, 194, 14, 'bold', orange, 'right');
-    text(count, 365, 157, 194, 9, 'medium', muted, 'right');
+    text(record.quoteNumber, 365, 142, 194, 14, 'bold', orange, 'right');
     rule(left, 179, content);
   }
 
-  heading('Quotation', summary ? items.length + ' items' : 'Item 01 of 01', summary?.extra);
+  heading('Quotation', summary?.extra);
   label('Prepared for', left, 199, 252);
   block(record.clientName, left, 214, 285, 36, 14, 'bold');
-  if (record.clientCompany) text(record.clientCompany, left, 250, 286, 10, 'medium', muted);
-  text(record.clientEmail, left, 268, 286, 10, 'regular', muted);
-  text([record.clientPhone, record.clientCode].filter(Boolean).join('   ·   '), left, 286, 286, 9.5, 'regular', muted);
+  const company = record.clientCompany?.trim();
+  if (company) text(company, left, 250, 286, 10, 'medium', muted);
+  text(record.clientEmail, left, company ? 268 : 250, 286, 10, 'regular', muted);
+  if (record.clientPhone) text(record.clientPhone, left, company ? 286 : 268, 286, 9.5, 'regular', muted);
 
   rect(339, 196, 220, 110, '#F6F7F9', 8);
   [['Created', dateLabel(record.createdDate)], ['Valid until', dateLabel(record.validUntil)],
-    ['Prepared by', record.sentByName || record.createdByName || 'Beltus']].forEach(([name, value], i) => {
+    ['Prepared by', preparedBy(record)]].forEach(([name, value], i) => {
     const y = 211 + i * 31;
-    text(name, 352, y, 72, 9, 'regular', muted);
-    text(value, 430, y, 115, 9.5, 'medium', ink, 'right');
+    text(name, 352, y, 58, 9, 'regular', muted);
+    text(value, 414, y, 131, 9.5, 'medium', ink, 'right');
     if (i < 2) rule(352, y + 21, 193);
   });
 
@@ -161,12 +195,11 @@ export function drawQuotation(layout, record, items) {
 
   for (const [index, item] of items.entries()) {
     const plan = item.packageDetails || {};
-    const count = `Item ${pad(index + 1)} of ${pad(items.length)}`;
     const { features, custom, details } = itemContent(item);
-    heading(item.packageId || item.packageName ? 'Package description' : 'Service description', count);
+    heading(item.packageId || item.packageName ? 'Package description' : 'Service description');
     let y = 194;
     const newSectionPage = () => {
-      heading('Details continued', count);
+      heading('Details continued');
       text(item.title, left, 191, content, 12, 'bold');
       y = 219;
     };
@@ -194,14 +227,14 @@ export function drawQuotation(layout, record, items) {
       text(title, left + 10, y - 1, content - 10, 11, 'bold');
       y += 23;
     }
-    function paragraph(title, value) {
+    function paragraph(title, value, allowPoints = false) {
       if (!value) return;
-      const lines = wrap(value, content, 9.5);
+      const lines = sectionLines(wrap, value, 9.5, '', allowPoints);
       if (lines.length * 14 + 33 < 525) ensure(lines.length * 14 + 33);
       sectionTitle(title);
       for (const entry of lines) {
         if (y + 14 > bottom) { newSectionPage(); sectionTitle(title + ' continued'); }
-        text(entry, left, y, content, 9.5);
+        sectionLine(layout, entry, y, 9.5);
         y += 14;
       }
       y += 10;
@@ -247,9 +280,9 @@ export function drawQuotation(layout, record, items) {
     paragraph('Item description', custom);
     if (!features.length && !record.description) paragraph('Description', item.title);
     const more = details.filter((entry) => !quick.includes(entry));
-    if (more.length) paragraph('Package notes', more.map(([key, value]) => key === 'Package note' ? value : `${key} · ${value}`).join('\n'));
+    if (more.length) paragraph('Package notes', more.map(([key, value]) => key === 'Package note' ? value : `${key} · ${value}`).join('\n'), true);
     checklist('Benefits', plan.benefits || []);
     if (!index) paragraph('Project description', record.description);
-    if (!summary) paragraph('Terms & conditions', record.terms || plan.termsAndConditions);
+    if (!summary) paragraph('Terms & conditions', record.terms || plan.termsAndConditions, true);
   }
 }

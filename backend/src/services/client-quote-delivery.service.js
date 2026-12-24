@@ -92,7 +92,7 @@ export async function findActiveAccount(id, roleName, session = null) {
   const role = await Role.findOne({ name: roleName }).select('_id').session(session).lean();
   if (!role) return null;
   return User.findOne({ _id: id, roles: role._id, isActive: true, deletedAt: null })
-    .select('email employeeId firstName employeeEmailTypoConfirmed').session(session).lean();
+    .select('email employeeId clientId firstName employeeEmailTypoConfirmed').session(session).lean();
 }
 
 export async function generateClientPdf(record) {
@@ -119,7 +119,7 @@ async function quoteMessage(quote, client) {
   return {
     to: client.email, subject: `Quote ${quote.quoteNumber}: ${quote.title}`,
     html: brandedEmail(`<p>Dear ${escape(quote.clientName)},</p><p>Your Beltus quote is attached as a PDF. You can also view it in the <a href="${link}">Client Portal</a>.</p>
-      <p><strong>Client ID</strong> ${escape(client.employeeId)}<br><strong>Quote</strong> ${escape(quote.title)}<br><strong>Reference</strong> ${escape(quote.quoteNumber)}<br><strong>Quote date</strong> ${dateLabel.format(quote.createdDate)}<br><strong>Valid until</strong> ${dateLabel.format(quote.validUntil)}${packageRows}</p>`),
+      <p><strong>Client ID</strong> ${escape(client.clientId || client.employeeId)}<br><strong>Quote</strong> ${escape(quote.title)}<br><strong>Reference</strong> ${escape(quote.quoteNumber)}<br><strong>Quote date</strong> ${dateLabel.format(quote.createdDate)}<br><strong>Valid until</strong> ${dateLabel.format(quote.validUntil)}${packageRows}</p>`),
     attachments: [{ filename: `Beltus-${quote.quoteNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
   };
 }
@@ -130,7 +130,7 @@ function directInvitationMessage(account, role, password) {
     to: account.email,
     subject: `Your Beltus ${role} Portal sign-in details`,
     html: brandedEmail(`<p>Dear ${escape(account.firstName)},</p><p>Your ${role} Portal account is ready.</p>
-      <p><strong>${role} ID</strong> ${escape(account.employeeId)}<br><strong>Registered email</strong> ${escape(account.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
+      <p><strong>${role} ID</strong> ${escape(account.clientId || account.employeeId)}<br><strong>Registered email</strong> ${escape(account.email)}<br><strong>Password</strong> <code>${escape(password)}</code></p>
       <p>Sign in to the ${role} Portal at <a href="${escape(login)}">${escape(login)}</a> with your ${role} ID or registered email and the password above. Keep these details private.</p>`),
   };
 }

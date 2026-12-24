@@ -65,15 +65,15 @@ async function safeUser(user) {
   const clientDetails = role === 'client' ? await getOrCreateClientDetails(user) : null;
   return {
     id: String(user._id),
-    employeeId: user.employeeId,
+    employeeId: user.clientId || user.employeeId,
     email: user.email,
     profileImage: user.profileImage || null,
     name: clientDetails?.name || `${user.firstName} ${user.lastName}`.trim(),
     role,
     ...(quoteClientAdmin && { quoteClientAdmin: true }),
     ...(role === 'client' ? {
-      clientId: user.employeeId,
-      company: clientDetails?.details?.company || user.clientProfile?.company || '',
+      clientId: user.clientId || user.employeeId,
+      company: clientDetails?.details?.company ?? user.clientProfile?.company ?? '',
       clientProfile: clientDetails?.details || user.clientProfile || {},
     } : {}),
   };
@@ -90,7 +90,8 @@ router.post('/login', async (request, response, next) => {
     }
     const normalized = identifier.toUpperCase();
     const user = await User.findOne({
-      $or: [{ employeeId: normalized }, { email: identifier.toLowerCase() }],
+      $or: [{ employeeId: normalized }, { email: identifier.toLowerCase() },
+        ...(loginType === 'client' ? [{ clientId: normalized }] : [])],
       isActive: true,
       deletedAt: null,
     })

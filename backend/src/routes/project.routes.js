@@ -116,7 +116,7 @@ router.get('/clients', async (request, response) => {
   const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
   if (!clientRole) return response.json({ ok: true, data: { clients: [] } });
   const users = await User.find({ roles: clientRole._id, isActive: true, deletedAt: null })
-    .select('_id employeeId email firstName lastName clientProfile').sort({ firstName: 1, lastName: 1 }).lean();
+    .select('_id clientId employeeId email firstName lastName clientProfile').sort({ firstName: 1, lastName: 1 }).lean();
   if (!users.length) return response.json({ ok: true, data: { clients: [] } });
   const details = await ClientDetails.find({ userId: { $in: users.map((user) => user._id) } }).select('userId name details').lean();
   const detailsByUserId = new Map(details.map((item) => [String(item.userId), item]));
@@ -124,7 +124,7 @@ router.get('/clients', async (request, response) => {
     const record = detailsByUserId.get(String(user._id));
     return {
       id: String(user._id),
-      clientId: user.employeeId,
+      clientId: user.clientId || user.employeeId,
       name: record?.name || nameOf(user),
       company: record?.details?.company || user.clientProfile?.company || '',
       email: user.email,

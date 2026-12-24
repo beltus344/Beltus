@@ -68,7 +68,7 @@ function PackageDialog({ children, onClose, editing }) {
     element.showModal();
     return () => element.close();
   }, []);
-  return <dialog className={styles.dialog} ref={dialog} aria-labelledby="package-dialog-title"
+  return <dialog className={styles.dialog} data-editing={editing} ref={dialog} aria-labelledby="package-dialog-title"
     onCancel={(event) => { event.preventDefault(); onClose(); }}
     onClick={(event) => { if (!editing && event.target === event.currentTarget) onClose(); }}>
     <div className={styles.dialogInner}>

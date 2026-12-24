@@ -22,7 +22,7 @@ export async function getOrCreateClientDetails(user, name = clientName(user), se
   return ClientDetails.findOneAndUpdate(
     { userId: user._id },
     { $setOnInsert: {
-      clientId: user.employeeId,
+      clientId: user.clientId || user.employeeId,
       email: user.email,
       name,
       details: user.clientProfile || {},

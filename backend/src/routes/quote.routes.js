@@ -106,9 +106,9 @@ async function findClient(clientId) {
   const details = await getOrCreateClientDetails(client);
   return {
     clientId: client._id,
-    clientCode: client.employeeId,
+    clientCode: client.clientId || client.employeeId,
     clientName: details?.name || clientName(client),
-    clientCompany: details?.details?.company || client.clientProfile?.company || '',
+    clientCompany: details?.details?.company ?? client.clientProfile?.company ?? '',
     clientEmail: client.email,
     clientPhone: details?.details?.phone ?? client.clientProfile?.phone ?? '',
     clientAddress: details?.details?.billingAddress ?? details?.details?.address ?? client.clientProfile?.billingAddress ?? client.clientProfile?.address ?? '',
@@ -146,7 +146,7 @@ async function invoiceContact(clientId, session = null) {
   const client = await findActiveAccount(clientId, 'Client', session);
   if (!client) throw new HttpError(409, 'INVOICE_CLIENT_INACTIVE', 'The invoice requires an active client account.');
   const details = await registeredBillingDetails(clientId, session);
-  return { clientEmail: client.email, clientCode: client.employeeId, ...details };
+  return { clientEmail: client.email, clientCode: client.clientId || client.employeeId, ...details };
 }
 
 // Commit the quote transition and invoice together. Email only after commit.
@@ -369,7 +369,7 @@ router.get('/clients', async (_request, response) => {
   const users = clientRole ? await User.find({ roles: clientRole._id, isActive: true, deletedAt: null }).sort({ firstName: 1, lastName: 1 }).lean() : [];
   const clients = await Promise.all(users.map(async (user) => {
     const details = await getOrCreateClientDetails(user);
-    return { id: String(user._id), clientId: user.employeeId, name: details?.name || clientName(user), email: user.email, company: details?.details?.company || user.clientProfile?.company || '' };
+    return { id: String(user._id), clientId: user.clientId || user.employeeId, name: details?.name || clientName(user), email: user.email, company: details?.details?.company ?? user.clientProfile?.company ?? '' };
   }));
   response.json({ ok: true, data: { clients } });
 });

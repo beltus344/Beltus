@@ -208,6 +208,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+.dialog[data-editing="true"] { width: min(1140px, calc(100vw - 28px)); }
 .dialog::backdrop { background: #19212569; backdrop-filter: blur(4px); }
 .dialogInner, .editor { min-height: 0; display: flex; flex-direction: column; }
 .dialogInner { max-height: min(880px, 92dvh); }
@@ -229,6 +230,10 @@
 .detailBody h3 span { color: var(--secondary); font-size: 13px; margin-left: 4px; }
 .detailBody .note { background: #fff7ee; padding: 14px; border-radius: 11px; }
 .note h3 { font-size: 13px; color: #91390f; margin: 0; }
+.editor .dialogActions { flex-shrink: 0; }
+.editor legend { display: flex; align-items: center; gap: 8px; }
+.editor legend svg { color: var(--accent); }
+.editor legend small { color: var(--secondary); font-size: 12px; font-weight: 500; }
 .editor fieldset { padding: 0; border: 0; min-width: 0; margin: 0; }
 .editor fieldset:not(:last-child) { border-bottom: 1px solid var(--edge); padding-bottom: 22px; }
 .fields { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
@@ -245,9 +250,12 @@
   font-weight: 400;
   outline: none;
 }
-.fields :is(input, select, textarea):focus { border-color: #d36e39; box-shadow: 0 0 0 3px #f6773519; }
+.fields :is(input, select, textarea):focus { border-color: #728196; box-shadow: 0 0 0 3px #5369851c; }
+@media (forced-colors: active) {
+  .fields :is(input, select, textarea):focus-visible { outline: 2px solid Highlight; }
+}
 .fields textarea { resize: vertical; min-height: 68px; }
-.wide { grid-column: 1 / -1; }
+.contentFields { grid-column: 1 / -1; }
 .lineLabel { display: flex; justify-content: space-between; }
 .fields small { font-size: 12px; color: var(--secondary); font-weight: 400; }
 .fields small[role="alert"] { color: #a12421; }
@@ -304,6 +312,23 @@
   .toolbar label select { font-size: 12px; }
   .cardActions { padding-inline: 12px; }
   .cardActions .quote { padding-inline: 6px; }
+}
+/* The native dialog is sized to the viewport, independently of the catalogue sidebar. */
+@media (min-width: 980px) {
+  .formBody { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 0; }
+  .editor fieldset:first-child { padding-right: 22px; border-right: 1px solid var(--edge); }
+  .editor fieldset:nth-child(2) { padding-left: 22px; }
+  .contentFields .fields { column-gap: 44px; }
+}
+@media (min-width: 768px) and (max-width: 979px) {
+  .editor fieldset:not(.contentFields) .fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 768px) and (max-height: 860px) {
+  .editHeading { padding-block: 16px; }
+  .formBody { gap: 16px 0; padding-block: 16px; }
+  .editor fieldset:not(:last-child) { padding-bottom: 16px; }
+  .fields { row-gap: 10px; }
+  .editor .dialogActions { padding-block: 12px; }
 }
 @media (max-width: 600px) {
   .fields, .detailBody .features { grid-template-columns: minmax(0,1fr); }

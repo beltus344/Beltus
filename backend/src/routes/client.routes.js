@@ -13,6 +13,7 @@ import { RefreshSession } from '../models/refresh-session.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { saveAccountChanges } from '../services/account-access.service.js';
+import { clientIdCounter, createClientUser } from '../services/client-id.service.js';
 import { clientName, getOrCreateClientDetails } from '../services/client-details.service.js';
 import { dispatchClientInvitation } from '../services/client-quote-delivery.service.js';
 import { HttpError } from '../utils/http-error.js';
@@ -20,7 +21,7 @@ import { HttpError } from '../utils/http-error.js';
 const router = Router();
 const clientSchema = z.object({
   name: z.string().trim().min(2).max(160),
-  company: z.string().trim().min(1).max(160),
+  company: z.string().trim().max(160).optional(),
   email: z.string().trim().email().max(254),
   password: z.string().min(12).max(128).optional(),
   phone: z.string().trim().max(40).optional(),
@@ -34,7 +35,7 @@ const clientProfileSchema = clientSchema.pick({ name: true, company: true, phone
 function formatClient(user, clientDetails, directory = false) {
   return {
     id: String(user._id),
-    clientId: user.employeeId,
+    clientId: user.clientId || user.employeeId,
     name: clientDetails?.name || clientName(user),
     email: user.email,
     ...(clientDetails?.details || user.clientProfile || {}),
@@ -120,7 +121,7 @@ async function removeClientAccountData(userId, session) {
 }
 
 async function releasePreviouslyDeletedClientEmail(email, roleId) {
-  const existing = await User.findOne({ email }).select('roles isActive deletedAt employeeId').lean();
+  const existing = await User.findOne({ email }).select('roles isActive deletedAt employeeId clientId').lean();
   if (!existing) return;
   if (existing.isActive || !existing.deletedAt || existing.roles.length !== 1 || !existing.roles[0].equals(roleId)) {
     throw new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.');
@@ -131,33 +132,13 @@ async function releasePreviouslyDeletedClientEmail(email, roleId) {
       _id: existing._id, email, roles: [roleId], isActive: false, deletedAt: existing.deletedAt,
     }, { session }).select('profileImage').lean();
     if (!removed) return [];
-    const previousNumber = Number(/^CLI-(\d+)$/.exec(existing.employeeId)?.[1]);
-    if (Number.isSafeInteger(previousNumber)) {
-      await Counter.updateOne({ _id: 'client' }, { $max: { value: previousNumber } }, { session, upsert: true });
+    const match = /^(CLI\d{2}[A-Z]{3}\d{2})(?:-(\d+))?$/.exec(existing.clientId || existing.employeeId);
+    if (match) {
+      await Counter.updateOne({ _id: clientIdCounter(match[1]) }, { $max: { value: Number(match[2] || 1) } }, { session, upsert: true });
     }
     return [removed.profileImage?.publicId, await removeClientAccountData(existing._id, session)];
   });
   if (!await removeDirectoryPhotos(photos)) logger.warn('Could not remove an old client photo.');
-}
-
-async function createClientUser(input) {
-  const allocate = async () => {
-    const counter = await Counter.findOneAndUpdate({ _id: 'client' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
-    return User.create({ ...input, employeeId: `CLI-${String(counter.value).padStart(4, '0')}` });
-  };
-
-  try {
-    return await allocate();
-  } catch (error) {
-    if (error?.code !== 11000 || !error.keyPattern?.employeeId) throw error;
-    const [highest] = await User.aggregate([
-      { $match: { employeeId: /^CLI-\d+$/ } },
-      { $project: { number: { $convert: { input: { $substrBytes: ['$employeeId', 4, 28] }, to: 'long', onError: 0 } } } },
-      { $group: { _id: null, number: { $max: '$number' } } },
-    ]);
-    if (highest) await Counter.updateOne({ _id: 'client' }, { $max: { value: Number(highest.number) } });
-    return allocate();
-  }
 }
 
 // Employees can still register clients using the existing JSON form. Directory photos are admin-managed.
@@ -177,7 +158,7 @@ router.post('/', requireClientRegistrationAccess, requirePhotoAccess, ...clientU
     const email = input.email.toLowerCase();
     await releasePreviouslyDeletedClientEmail(email, role._id);
     const [firstName, ...lastParts] = input.name.split(/\s+/);
-    const profile = { company: input.company, phone: input.phone ?? '', ...(input.billingAddress && { billingAddress: input.billingAddress }), service: input.service ?? '', notes: input.notes ?? '' };
+    const profile = { company: input.company ?? '', phone: input.phone ?? '', ...(input.billingAddress && { billingAddress: input.billingAddress }), service: input.service ?? '', notes: input.notes ?? '' };
     const { user, details } = await withDirectoryPhoto(request.file, 'client', async (directoryPhoto) => {
       const user = await createClientUser({
         email,
@@ -193,7 +174,7 @@ router.post('/', requireClientRegistrationAccess, requirePhotoAccess, ...clientU
       });
       const details = await ClientDetails.create({
         userId: user._id,
-        clientId: user.employeeId,
+        clientId: user.clientId || user.employeeId,
         email: user.email,
         name: input.name,
         details: profile,
@@ -208,7 +189,7 @@ router.post('/', requireClientRegistrationAccess, requirePhotoAccess, ...clientU
     response.status(201).json({ ok: true, data: { client: { ...formatClient(user, details, true), ...invitation }, ...invitation } });
   } catch (error) {
     if (error?.code === 11000 && error.keyPattern?.email) return next(new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.'));
-    if (error?.code === 11000 && error.keyPattern?.employeeId) return next(new HttpError(409, 'CLIENT_ID_COLLISION', 'A Client ID could not be assigned. Please try again.'));
+    if (error?.code === 11000 && (error.keyPattern?.employeeId || error.keyPattern?.clientId)) return next(new HttpError(409, 'CLIENT_ID_COLLISION', 'A Client ID could not be assigned. Please try again.'));
     next(error);
   }
 });

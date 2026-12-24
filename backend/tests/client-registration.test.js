@@ -74,7 +74,7 @@ test('employees can register client logins while client management remains restr
     const registration = await request('/clients', 'POST', employee, { ...input, roles: [adminRole.id] });
     assert.equal(registration.status, 201);
     const { client: created } = (await registration.json()).data;
-    assert.match(created.clientId, /^CLI-\d+$/);
+    assert.match(created.clientId, /^CLI\d{2}[A-Z]{3}\d{2}$/);
     assert.equal(created.password, undefined);
     assert.equal(created.passwordHash, undefined);
     const record = await User.findById(created.id).select('+passwordHash');
@@ -198,6 +198,49 @@ test('employees can register client logins while client management remains restr
       assert.equal((await request('/uploads/profile-image', 'POST', account, photoForm())).status, 201);
       assert.equal((await request(endpoint, 'DELETE', admin)).status, 200);
       assert.equal(assets.size, 0);
+    });
+
+    await t.test('registration dates migrate once, retain old logins, and keep linked records on the same accounts', async () => {
+      const { migrateClientIds } = await import('../src/services/client-id-migration.service.js');
+      const { Quote } = await import('../src/models/quote.model.js');
+      const { Invoice } = await import('../src/models/invoice.model.js');
+      const { clientIdBase } = await import('../src/services/client-id.service.js');
+      assert.equal(clientIdBase(new Date('2026-12-23T18:30:00Z')), 'CLI24DEC26');
+      assert.equal(clientIdBase(new Date('2026-09-02T18:29:59Z')), 'CLI02SEP26');
+      const records = [];
+      for (const [i, date] of ['2024-12-23T18:30:00Z', '2024-12-24T14:00:00Z'].entries()) {
+        const user = await User.create({
+          employeeId: 'CLI-000' + (i + 1), email: 'legacy-' + i + '@example.invalid', firstName: 'Old', lastName: 'Client',
+          roles: [clientRole.id], passwordHash: record.passwordHash, createdAt: new Date(date),
+        });
+        await ClientDetails.create({ userId: user._id, name: 'Old Client', email: user.email, clientId: user.employeeId });
+        records.push(user);
+      }
+      const link = { clientId: records[1]._id, clientCode: records[1].employeeId };
+      await Quote.collection.insertOne({ ...link, quoteNumber: 'QUOTE-MIGRATION' });
+      await Invoice.collection.insertOne({ ...link, invoiceNumber: 'INVOICE-MIGRATION' });
+      const preview = { clients: 2, details: 2, quotes: 1, invoices: 1, suffixed: 1 };
+      assert.deepEqual(await migrateClientIds(), preview);
+      await assert.rejects(migrateClientIds({ apply: true, expected: 3 }), /count changed/);
+      assert.deepEqual(await migrateClientIds({ apply: true, expected: 2 }), preview);
+      assert.equal((await migrateClientIds()).clients, 0);
+      const expected = ['CLI24DEC24', 'CLI24DEC24-02'];
+      for (const [index, user] of records.entries()) {
+        assert.equal((await ClientDetails.findOne({ userId: user._id })).clientId, expected[index]);
+        for (const identifier of [user.employeeId, expected[index].toLowerCase(), user.email]) {
+          const login = await request('/auth/login', 'POST', null, { identifier, password: input.password, loginType: 'client' });
+          assert.equal(login.status, 200);
+          const { data } = await login.json();
+          assert.equal(data.user.id, user.id);
+          assert.equal(data.user.clientId, expected[index]);
+        }
+      }
+      for (const Model of [Quote, Invoice]) {
+        const saved = await Model.findOne({ clientId: records[1]._id }).lean();
+        assert.equal(saved.clientCode, expected[1]);
+      }
+      const list = (await (await request('/clients', 'GET', admin)).json()).data.clients;
+      assert.equal(list.find(({ id }) => id === records[0].id).clientId, expected[0]);
     });
 
     await t.test('replacing a client password retires earlier reset links and refresh sessions', async () => {

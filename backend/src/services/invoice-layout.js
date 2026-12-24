@@ -144,7 +144,7 @@ export function drawInvoice(layout, record, items) {
   text(record.clientCode || '', 800, 217, 212, 15, 'medium', muted, 'right');
   block(record.title, 536, 250, 478, 61, 23, 'bold');
   const byline = record.sentByName && 'Issued by ' + record.sentByName;
-  text([record.clientCompany, byline].filter(Boolean).join('   ·   '),
+  text([record.clientCompany?.trim(), byline].filter(Boolean).join('   ·   '),
     536, 318, 475, 16, 'medium', muted);
   customerDetails(layout, record, addressHeight, tableHeader);
   drawTableHeader(layout, tableHeader, tableTop, table.extra);

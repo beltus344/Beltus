@@ -75,7 +75,7 @@ export default function ClientForm({ client, invitation = false, canManage = fal
       <form className="crm-contact-form" onSubmit={submit} aria-busy={saving}>
         {canManage && <DirectoryPhoto kind="Client" account={client} disabled={saving} />}
         <label>Contact name<input name="name" required minLength="2" maxLength="160" defaultValue={client?.name || ''} placeholder="Client contact name" /></label>
-        <label>Company<input name="company" required maxLength="160" defaultValue={client?.company || ''} placeholder="Company name" /></label>
+        <label>Company (optional)<input name="company" maxLength="160" defaultValue={client?.company || ''} placeholder="Company name" /></label>
         <label>Email address<input name="email" type="email" required maxLength="254" defaultValue={client?.email || ''} placeholder="client@company.com" /></label>
         <label>Phone number<input name="phone" type="tel" maxLength="40" defaultValue={client?.phone || ''} placeholder="+91 …" /></label>
         <label className="crm-form-wide">Service or project<input name="service" maxLength="160" defaultValue={client?.service || ''} placeholder="Project or service" /></label>

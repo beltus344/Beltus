@@ -43,8 +43,8 @@ function quotationPages(record) {
     page.text.push(String(value));
   };
   drawQuotation({
-    page(extra) { pages.push({ text: [], extra }); },
-    text: append, block: append, rect() {}, rule() {}, check() {},
+    page(extra) { pages.push({ text: [], checks: [], extra }); },
+    text: append, block: append, rect() {}, rule() {}, check(x, y) { pages.at(-1).checks.push({ x, y }); },
     wrap: (value) => String(value || '').split('\n').filter(Boolean),
   }, record, pricedItems(record));
   return pages;
@@ -69,11 +69,38 @@ test('the first page lists every amount and term once, then descriptions follow 
     'Valid for ten days.', 'Items 01, 03 · Pay before launch.']) assert.ok(summary.includes(entry), entry);
   assert.equal(summary.filter((line) => line.includes('Pay before launch.')).length, 1);
   assert.doesNotMatch(summary.join(' '), /Custom layout|Live workshop|Daily backups|Scope of project/);
-  for (const entry of ['Item 01 of 03', 'Custom layout', 'Mobile gallery', '12 days', 'One year', 'Includes deployment.',
+  for (const page of pages) assert.doesNotMatch(page.text.join(' '), /Item \d+ of \d+|\d+ items/i);
+  for (const entry of ['Custom layout', 'Mobile gallery', '12 days', 'One year', 'Includes deployment.',
     'Scope of project']) assert.ok(design.includes(entry), entry);
   assert.ok(training.includes('Live workshop') && training.includes('Session recording'));
   assert.ok(hosting.includes('Daily backups') && hosting.includes('Easy recovery') && hosting.includes('Six months'));
   assert.doesNotMatch([...design, ...training, ...hosting].join(' '), /Subtotal|Quotation total|Pay before launch|Valid for ten days/);
+});
+
+test('quotations hide client codes and counts, identify the sender and use checkmarks for list entries', () => {
+  const record = {
+    title: 'Demo', clientName: 'Demo Customer', clientCode: 'CLI24DEC26', clientCompany: '   ',
+    clientPhone: '0123456789', clientEmail: 'test@example.invalid', quoteNumber: 'QUO100024DEC26',
+    sentByName: 'Admin', sentByRole: 'Admin', createdByRole: 'Employee',
+    terms: '1. Advance due\n2) Pay on delivery', subtotal: 100, total: 100,
+    items: [{ title: 'Demo service', quantity: 1, rate: 100, packageNote: '• First point\n- Second point\n✓ Third point' }],
+  };
+  const [first, second] = quotationPages(record);
+  assert.ok(first.text.includes('Beltus India Private Limited'));
+  assert.ok(first.text.includes(record.clientPhone));
+  assert.equal(first.text.includes('   '), false);
+  assert.doesNotMatch([...first.text, ...second.text].join(' '), /CLI24DEC26|Item \d+ of|[•✓]|2\) Pay/);
+  assert.equal(second.checks.length, 5);
+  for (const line of ['First point', 'Second point', 'Third point', 'Advance due', 'Pay on delivery']) assert.ok(second.text.includes(line));
+  const employee = quotationPages({ ...record, sentByName: 'Employee Example', sentByRole: 'Employee', clientCompany: 'Studio' });
+  assert.ok(employee[0].text.includes('Employee Example') && employee[0].text.includes('Studio'));
+  const multi = quotationPages({ ...record, items: [record.items[0], record.items[0]] });
+  assert.equal(multi[0].checks.length, 2);
+  assert.equal(multi[1].checks.length, 3);
+  const long = quotationPages({ ...record, terms: Array.from({ length: 95 }, (_, i) => '- Term ' + i).join('\n') });
+  assert.ok(long.length > 2);
+  assert.equal(long.flatMap((p) => p.checks).length, 98);
+  assert.doesNotMatch(long.flatMap((p) => p.text).join(' '), /CLI24DEC26|Item \d+ of/);
 });
 
 test('large quotes keep all pricing and long terms on the first page and only extend that page', () => {
