@@ -61,9 +61,6 @@ io.on('connection', (socket) => {
   logger.info('Authenticated socket connected', { socketId: socket.id });
 });
 
-await connectDatabase();
-httpServer.listen(env.PORT, () => logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV }));
-
 let shuttingDown = false;
 let workerStartup;
 let workerRetry;
@@ -76,7 +73,16 @@ function startLocalWorkers() {
     });
 }
 
-if (process.argv.includes('--with-workers') && env.REDIS_URL) startLocalWorkers();
+// Hostinger loads this entry with require(), so keep async startup inside a function.
+async function start() {
+  await connectDatabase();
+  if (shuttingDown) return;
+
+  httpServer.listen(env.PORT, () => {
+    logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV });
+    if (!shuttingDown && process.argv.includes('--with-workers') && env.REDIS_URL) startLocalWorkers();
+  });
+}
 
 async function shutdown(signal) {
   if (shuttingDown) return;
@@ -97,3 +103,8 @@ async function shutdown(signal) {
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+start().catch((error) => {
+  logger.error('CRM API startup failed', { name: error.name, code: error.code ?? error.cause?.code });
+  process.exit(1);
+});
