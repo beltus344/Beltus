@@ -14,6 +14,7 @@ const eventSchema = new mongoose.Schema({
   action: { type: String, required: true, maxlength: 80 },
   message: { type: String, trim: true, maxlength: 2000, default: '' },
   actor: { type: actorSchema, required: true },
+  assignedUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   createdAt: { type: Date, default: Date.now },
 }, { _id: false });
 

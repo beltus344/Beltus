@@ -202,6 +202,10 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
           ? <PortalAlert tone={status === 'failed' ? 'error' : 'success'} title={status === 'failed' ? 'Offer letter email failed' : 'Offer letter saved'}
               message={deliveryMessage(result)} onDismiss={() => setShowDelivery(false)} />
           : <p role="status">{deliveryMessage(result)}</p>)}
+        {record.offerLetterNeedsRefresh && !changed && !sending && <p className="crm-form-wide">
+          Resending will apply the new layout to the saved offer and replace the PDF in the employee portal.
+          The dates and employment terms will stay the same.
+        </p>}
         {record.offerLetter && changed && <p className="crm-form-wide" role="status">
           {profileChanged && 'The form includes updated employee details. '}
           The current PDF still shows the previous version. Use <strong>Generate and send</strong> to replace it in the employee portal and email the updated PDF.

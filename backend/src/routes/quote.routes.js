@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { calculateTotals, MAX_ITEM_DESCRIPTION } from '../config/quote-limits.mjs';
 import { employeeAccess } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
+import { lockAccountForWrite } from '../services/account-access.service.js';
 import { nextDocumentNumber, previewInvoiceNumber } from '../services/billing-number.service.js';
 import { snapshotPackages } from '../services/billing-package.service.js';
 import { Quote } from '../models/quote.model.js';
@@ -86,6 +87,7 @@ function assertEmployeeStatusAllowed(request, status) {
 async function findAccessibleQuote(request, id) {
   const quote = await Quote.findOne(quoteOwnerQuery(request, id));
   if (!quote) throw new HttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found or is not assigned to your account.');
+  if (quote.clientRemoved) throw new HttpError(409, 'QUOTE_CLIENT_REMOVED', 'The client account was deleted. This record is read-only.');
   return quote;
 }
 
@@ -93,6 +95,7 @@ async function senderDetails(request) {
   const user = await User.findById(request.user.id).select('firstName lastName email').lean();
   if (!user) throw new HttpError(401, 'INVALID_SESSION', 'Your account could not be verified. Sign in again.');
   return {
+    id: user._id,
     name: !request.employeeSender ? 'Admin' : [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.email,
     email: user.email,
     role: !request.employeeSender ? 'Admin' : 'Employee',
@@ -157,7 +160,8 @@ async function withInvoice(writeQuote, issuer = null) {
       throw new HttpError(409, 'QUOTE_UPDATED', 'Refresh the quote before generating an invoice.');
     }
     let invoice = await Invoice.findOne({ quoteId: current._id }).session(session);
-    if (invoice && !invoice.clientId.equals(current.clientId)) {
+    if (current.clientRemoved) throw new HttpError(409, 'QUOTE_CLIENT_REMOVED', 'The client account was deleted.');
+    if (invoice && !invoice.clientId?.equals(current.clientId)) {
       throw new HttpError(409, 'INVOICE_CLIENT_MISMATCH', 'This invoice belongs to another client.');
     }
     if (!invoice) {
@@ -191,6 +195,7 @@ async function withInvoice(writeQuote, issuer = null) {
         issuedAt,
         acceptedAt: current.acceptedAt,
         terms: current.terms,
+        sentById: issuer?.id ?? current.sentById,
         sentByName: issuer?.name ?? current.sentByName,
         sentByEmail: issuer?.email ?? current.sentByEmail,
         sentByRole: issuer?.role ?? current.sentByRole,
@@ -225,7 +230,16 @@ function invoiceDocument(quote, invoice) {
 
 async function sendQuotePdf(request, response, record) {
   let quote = record;
-  if (request.query.document === 'invoice-preview') {
+  if (record.clientRemoved) {
+    // Archived documents must never look up a replacement client or issue a new invoice.
+    if (request.query.document === 'invoice-preview') {
+      throw new HttpError(409, 'QUOTE_CLIENT_REMOVED', 'The client account was deleted.');
+    }
+    if (billedStatuses.includes(record.status) && request.query.document !== 'quotation') {
+      const invoice = await Invoice.findOne({ quoteId: record._id, clientRemoved: true });
+      if (invoice) quote = invoiceDocument(record, invoice);
+    }
+  } else if (request.query.document === 'invoice-preview') {
     if (!request.quoteRole) throw new HttpError(403, 'QUOTE_ACCESS_DENIED', 'Only staff can review draft invoices.');
     if (record.status !== 'Draft' || record.invoiceNumber) {
       throw new HttpError(409, 'INVOICE_PREVIEW_UNAVAILABLE', 'Only unbilled drafts can be reviewed. Refresh the quote list.');
@@ -467,13 +481,17 @@ router.post('/', async (request, response, next) => {
     await validateEmployeePackageDefaults(request, input);
     const data = await buildQuote(input);
     const sender = await senderDetails(request);
-    const createQuote = async (session) => new Quote({
-      ...data, quoteNumber: await nextDocumentNumber('QUO', input.createdDate, session),
-      acceptedAt: data.status === 'Accepted' ? new Date() : null,
-      createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role,
-      ...(key && { _id: key, creationHash: hash }),
-      ...(sendToClient && { quoteDelivery: pendingQuoteDelivery(), sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role }),
-    }).save({ session });
+    const createQuote = async (session) => {
+      await lockAccountForWrite(data.clientId, session);
+      if (request.employeeSender) await lockAccountForWrite(request.user.id, session);
+      return new Quote({
+        ...data, quoteNumber: await nextDocumentNumber('QUO', input.createdDate, session),
+        acceptedAt: data.status === 'Accepted' ? new Date() : null,
+        createdById: request.user.id, createdByName: sender.name, createdByEmail: sender.email, createdByRole: sender.role,
+        ...(key && { _id: key, creationHash: hash }),
+        ...(sendToClient && { quoteDelivery: pendingQuoteDelivery(), sentById: sender.id, sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role }),
+      }).save({ session });
+    };
     // Commit the number and quote together, sharing the invoice transaction for accepted quotes.
     const result = await saveQuote(data.status, (session) =>
       session ? createQuote(session) : Quote.db.transaction(createQuote));
@@ -609,7 +627,7 @@ router.post('/:id/send', async (request, response) => {
     'quoteDelivery.status': status || { $exists: false },
   }, { $set: {
     ...client, status: 'Sent', quoteDelivery: pendingQuoteDelivery((quote.quoteDelivery?.attempt || 0) + 1),
-    sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role,
+    sentById: sender.id, sentByName: sender.name, sentByEmail: sender.email, sentByRole: sender.role,
   } }, { returnDocument: 'after', runValidators: true });
   response.json({ ok: true, data: { quote: queued ? await dispatchQuoteEmail(queued) : await findAccessibleQuote(request, id) } });
 });

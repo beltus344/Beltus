@@ -10,13 +10,13 @@ import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { withDirectoryPhoto, directoryFormBody } from '../services/directory-photo.service.js';
 import { employeeSequence, formatEmployeeId } from '../config/employee-id.mjs';
 import { chooseEmployeeId, employeeIdTransaction } from '../services/employee-id.service.js';
-import { removeDeletedEmployeeConflicts, removeEmployeeFiles, removeEmployeeRecords, syncEmployeeId } from '../services/employee-records.service.js';
+import { linkLegacySender, removeDeletedEmployeeConflicts, removeEmployeeFiles, removeEmployeeRecords, syncEmployeeId } from '../services/employee-records.service.js';
 import {
   EmployeeDesignation, EmployeeDetails, EmployeePreviousSalarySlip, previousSalarySlipIds, rememberDesignation,
 } from '../models/employee-details.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
-import { saveAccountChanges } from '../services/account-access.service.js';
+import { lockAccountForWrite, saveAccountChanges } from '../services/account-access.service.js';
 import { HttpError } from '../utils/http-error.js';
 import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { mailer } from '../config/email.js';
@@ -25,7 +25,7 @@ import { latestEmployeeBirthDate } from '../config/employee-birth-date.mjs';
 import { employeeEmailSuggestion, unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
 import { dispatchEmployeeInvitation } from '../services/client-quote-delivery.service.js';
 import {
-  generateOfferLetterPdf, offerLetterFilename, offerLetterSchema, offerProfile, offerProfileUpdates,
+  OFFER_LETTER_LAYOUT_VERSION, offerLetterFilename, offerLetterSchema, offerProfile, offerProfileUpdates, prepareOfferLetter,
 } from '../services/offer-letter.service.js';
 import { deliverOfferLetter, offerLetterTimeoutCutoff, unconfirmedDelivery } from '../services/offer-letter-delivery.service.js';
 import { readEmployeeBirthdays } from '../services/employee-birthday.service.js';
@@ -182,6 +182,7 @@ function formatEmployee(user, detailsRecord) {
     hasPreviousSalarySlip: slipIds.length > 0,
     previousSalarySlipIds: slipIds,
     offerLetter,
+    offerLetterNeedsRefresh: Boolean(offerLetter && detailsRecord?.offerLetterLayoutVersion !== OFFER_LETTER_LAYOUT_VERSION),
     offerLetterUpdates: offerProfileUpdates(offerLetter, detailsRecord?.offerLetterProfile, offerProfile(name, details)),
     ...(user.employeeInvite?.status && { invitationStatus: user.employeeInvite.status }),
     offerLetterEmail: stalled ? { status: 'failed', attempt: delivery.attempt, lastError: unconfirmedDelivery }
@@ -365,7 +366,7 @@ router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, resp
     if (await User.exists({ email: input.email.toLowerCase(), deletedAt: null })) {
       throw new HttpError(409, 'EMPLOYEE_EXISTS', 'An account already exists with that email address.');
     }
-    const offerLetterPdf = offerLetter ? await generateOfferLetterPdf(offerLetter) : undefined;
+    const preparedLetter = offerLetter ? await prepareOfferLetter(offerLetter) : undefined;
     const [firstName, ...lastParts] = input.name.split(/\s+/);
     const passwordHash = await bcrypt.hash(input.password || randomBytes(32).toString('hex'), 12);
     const role = await Role.findOneAndUpdate(
@@ -396,7 +397,7 @@ router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, resp
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details, directoryPhoto,
         ...(offerLetter && {
-          offerLetter, offerLetterPdf, offerLetterProfile: offerProfile(input.name, details),
+          ...preparedLetter, offerLetterProfile: offerProfile(input.name, details),
           offerLetterEmail: { status: 'pending', attempt: 1 },
         }),
       }], { session });
@@ -480,15 +481,19 @@ router.post('/:id/offer-letter', async (request, response) => {
   const user = await findEmployee(request.params.id);
   checkRecipient(user);
   const offerLetter = offerLetterSchema.parse(request.body);
-  const offerLetterPdf = await generateOfferLetterPdf(offerLetter);
-  const profile = await EmployeeDetails.findOneAndUpdate({ userId: user._id }, {
-    $setOnInsert: {
-      employeeId: user.employeeId, email: user.email,
-      name: `${user.firstName} ${user.lastName}`.trim(), details: user.employeeProfile || {},
-    },
-  }, { upsert: true, returnDocument: 'after' }).select('name details').lean();
+  const preparedLetter = await prepareOfferLetter(offerLetter);
+  const profile = await EmployeeDetails.findOne({ userId: user._id }).select('name details').lean()
+    || await User.db.transaction(async (session) => {
+      await lockAccountForWrite(user._id, session);
+      return EmployeeDetails.findOneAndUpdate({ userId: user._id }, {
+        $setOnInsert: {
+          employeeId: user.employeeId, email: user.email,
+          name: `${user.firstName} ${user.lastName}`.trim(), details: user.employeeProfile || {},
+        },
+      }, { upsert: true, returnDocument: 'after', session }).select('name details').lean();
+    });
   await saveAndSendOfferLetter(user, response, {
-    offerLetter, offerLetterPdf, offerLetterProfile: offerProfile(profile.name, profile.details),
+    ...preparedLetter, offerLetterProfile: offerProfile(profile.name, profile.details),
   });
 });
 
@@ -496,21 +501,33 @@ router.post('/:id/offer-letter/resend', async (request, response) => {
   const user = await findEmployee(request.params.id);
   checkRecipient(user);
   const profile = await EmployeeDetails.findOne({ userId: user._id }).lean();
-  if (Object.keys(formatEmployee(user, profile).offerLetterUpdates).length) {
+  const { offerLetter, offerLetterUpdates, offerLetterNeedsRefresh } = formatEmployee(user, profile);
+  if (!profile || !offerLetter) {
+    throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'Generate an offer letter before sending it.');
+  }
+  if (Object.keys(offerLetterUpdates).length) {
     throw new HttpError(409, 'OFFER_LETTER_OUTDATED', 'Employee details changed. Use Generate and send to update the PDF.');
   }
-  await saveAndSendOfferLetter(user, response, {});
+  let update = {};
+  if (offerLetterNeedsRefresh) {
+    const saved = offerLetterSchema.safeParse(offerLetter);
+    if (!saved.success) {
+      throw new HttpError(409, 'OFFER_LETTER_INCOMPLETE', 'Review the saved offer details and use Generate and send to create a complete letter.');
+    }
+    update = await prepareOfferLetter(saved.data);
+  }
+  await saveAndSendOfferLetter(user, response, update, profile);
 });
 
-async function saveAndSendOfferLetter(user, response, update) {
+async function saveAndSendOfferLetter(user, response, update, previous) {
   const userId = user._id;
-  // Generating a replacement invalidates older queued attempts. A resend reuses a pending attempt.
-  const blocked = update.offerLetter ? ['sending'] : ['pending', 'sending'];
+  // Retry the same queued job, but never overwrite an edit or a worker claim made while rendering.
+  const retry = previous?.offerLetterEmail?.status === 'pending';
   const profile = await EmployeeDetails.findOneAndUpdate({
     userId,
-    ...(!update.offerLetter && { offerLetterPdf: { $exists: true } }),
+    ...(previous && { _id: previous._id, updatedAt: previous.updatedAt ?? null }),
     $or: [
-      { 'offerLetterEmail.status': { $nin: blocked } },
+      { 'offerLetterEmail.status': { $ne: 'sending' } },
       { 'offerLetterEmail.status': 'sending', 'offerLetterEmail.startedAt': { $lt: offerLetterTimeoutCutoff() } },
     ],
   }, {
@@ -518,31 +535,25 @@ async function saveAndSendOfferLetter(user, response, update) {
       ...update, 'offerLetterEmail.status': 'pending', 'offerLetterEmail.lastError': '',
       'offerLetterEmail.sentAt': null, 'offerLetterEmail.startedAt': null,
     },
-    $inc: { 'offerLetterEmail.attempt': 1 },
+    ...(!retry && { $inc: { 'offerLetterEmail.attempt': 1 } }),
   }, { returnDocument: 'after' });
   if (!profile) {
-    const pending = await EmployeeDetails.findOne({ userId, offerLetterPdf: { $exists: true } }).select('offerLetterEmail').lean();
-    if (!pending) throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'Generate an offer letter before sending it.');
-    if (update.offerLetter || pending.offerLetterEmail?.status === 'sending') {
-      throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The offer letter is being sent. Wait for the delivery result.');
+    throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The employee record changed or the letter is being sent. Reopen the offer letter to check its status.');
+  }
+  const { attempt } = profile.offerLetterEmail;
+  const job = await dispatchOfferLetter(userId, attempt);
+  if (retry) {
+    const state = await job?.getState();
+    if (state === 'completed' || state === 'failed') {
+      await EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': 'pending' }, {
+        $set: {
+          'offerLetterEmail.status': 'failed',
+          'offerLetterEmail.lastError': state === 'failed'
+            ? 'The previous email attempt failed. Use Resend PDF to try again.'
+            : unconfirmedDelivery,
+        },
+      });
     }
-    if (pending.offerLetterEmail?.status === 'pending') {
-      const { attempt } = pending.offerLetterEmail;
-      const job = await dispatchOfferLetter(userId, attempt);
-      const state = await job?.getState();
-      if (state === 'completed' || state === 'failed') {
-        await EmployeeDetails.updateOne({ userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': 'pending' }, {
-          $set: {
-            'offerLetterEmail.status': 'failed',
-            'offerLetterEmail.lastError': state === 'failed'
-              ? 'The previous email attempt failed. Use Resend PDF to try again.'
-              : unconfirmedDelivery,
-          },
-        });
-      }
-    }
-  } else {
-    await dispatchOfferLetter(userId, profile.offerLetterEmail.attempt);
   }
   const updated = await EmployeeDetails.findOne({ userId });
   response.set('Cache-Control', 'private, no-store').json({
@@ -590,6 +601,7 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
       }
       if (input.email) {
         user.employeeEmailTypoConfirmed = checkWorkEmail(input);
+        if (user.email !== input.email.toLowerCase()) await linkLegacySender(user, session);
         user.email = input.email.toLowerCase();
       }
       if (input.password) {

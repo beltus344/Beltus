@@ -1,5 +1,6 @@
 import { ClientDetails } from '../models/client-details.model.js';
 import { User } from '../models/user.model.js';
+import { lockAccountForWrite } from './account-access.service.js';
 
 export function clientName(user) {
   return `${user.firstName} ${user.lastName}`.trim();
@@ -19,6 +20,10 @@ export async function registeredBillingDetails(userId, session = null) {
 }
 
 export async function getOrCreateClientDetails(user, name = clientName(user), session = null) {
+  const existing = await ClientDetails.findOne({ userId: user._id }).session(session).lean();
+  if (existing) return existing;
+  if (!session) return User.db.transaction((tx) => getOrCreateClientDetails(user, name, tx));
+  await lockAccountForWrite(user._id, session);
   return ClientDetails.findOneAndUpdate(
     { userId: user._id },
     { $setOnInsert: {

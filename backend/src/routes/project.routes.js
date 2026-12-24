@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { lockAccountForWrite } from '../services/account-access.service.js';
 import { employeeAccess } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { ClientDetails } from '../models/client-details.model.js';
@@ -161,13 +162,16 @@ router.post('/', async (request, response, next) => {
       input.clientCompany = clientDetails?.details?.company || client.clientProfile?.company || '';
       input.clientEmail = client.email;
     }
-    const status = 'Pending Review';
-    const project = await Project.create({
-      ...input,
-      clientId,
-      status,
-      createdBy: actor.snapshot,
-      events: [event(actor.isAdmin ? 'created' : 'submitted', actor.isAdmin ? 'Project created by admin.' : 'Sales team submitted this client project for admin review.', actor.snapshot)],
+    const project = await Project.db.transaction(async (session) => {
+      if (clientId) await lockAccountForWrite(clientId, session);
+      if (actor.isEmployee) await lockAccountForWrite(actor.user._id, session);
+      return new Project({
+        ...input,
+        clientId,
+        status: 'Pending Review',
+        createdBy: actor.snapshot,
+        events: [event(actor.isAdmin ? 'created' : 'submitted', actor.isAdmin ? 'Project created by admin.' : 'Sales team submitted this client project for admin review.', actor.snapshot)],
+      }).save({ session });
     });
     response.status(201).json({ ok: true, data: { project } });
   } catch (error) { next(error); }
@@ -199,8 +203,14 @@ router.patch('/:id/assign', async (request, response, next) => {
     project.assignedAt = new Date();
     project.status = 'Assigned';
     const teamChange = previousServiceType === assignedServiceType ? '' : ` Delivery team changed from ${previousServiceType} to ${assignedServiceType}.`;
-    project.events.push(event('assigned', `Assigned to ${assigned.snapshot.name} (${assigned.snapshot.email}) in ${assignedServiceType}.${teamChange}`, actor.snapshot));
-    await project.save();
+    project.events.push({
+      ...event('assigned', `Assigned to ${assigned.snapshot.name} in ${assignedServiceType}.${teamChange}`, actor.snapshot),
+      assignedUserId: assigned.user._id,
+    });
+    await Project.db.transaction(async (session) => {
+      await lockAccountForWrite(assigned.user._id, session);
+      await project.save({ session });
+    });
     response.json({ ok: true, data: { project } });
   } catch (error) { next(error); }
 });

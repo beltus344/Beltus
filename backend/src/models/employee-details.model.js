@@ -14,6 +14,7 @@ const employeeDetailsSchema = new mongoose.Schema({
   previousSalarySlipIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'EmployeePreviousSalarySlip' }],
   offerLetter: mongoose.Schema.Types.Mixed,
   offerLetterProfile: mongoose.Schema.Types.Mixed,
+  offerLetterLayoutVersion: Number,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {
     status: { type: String, enum: ['pending', 'sending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },

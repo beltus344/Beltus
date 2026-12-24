@@ -818,12 +818,12 @@ export default function PortalDashboard() {
   const deleteClient = async (client) => {
     if (!(await confirmAction({
       tone: 'delete', title: 'Delete client account?', actionLabel: 'Delete account',
-      message: `Permanently remove ${client.name} (${client.clientId}) and their sign-in data? Quotes, invoices and projects will be kept.`,
+      message: `Permanently remove ${client.name} (${client.clientId}) and their account data? Their identity and contact details will be removed from linked projects, quotes and invoices. This cannot be undone.`,
     }))) return;
     try {
-      await apiRequest(`/clients/${client.id}`, { method: 'DELETE' });
+      const { fileCleanupFailed } = await apiRequest(`/clients/${client.id}`, { method: 'DELETE' });
       updateClientRows((current) => current.filter((item) => item.id !== client.id));
-      notify(`Deleted client ${client.clientId}.`);
+      notify(`Deleted client ${client.clientId}.${fileCleanupFailed ? ' Some photos could not be removed from Cloudinary.' : ''}`, fileCleanupFailed ? 'warning' : 'success');
     } catch (error) { notify(error.message || 'Could not delete client.', 'error'); }
   };
 
@@ -887,7 +887,7 @@ export default function PortalDashboard() {
   const deleteEmployee = async (employee) => {
     if (!(await confirmAction({
       tone: 'delete', title: 'Delete employee?', actionLabel: 'Delete employee',
-      message: `This permanently removes ${employee.name} (${employee.employeeId}), their account, documents, attendance, payroll history and payslips. Their email and employee number can be reused. This cannot be undone.`,
+      message: `This permanently removes ${employee.name} (${employee.employeeId}), their account, documents, attendance, payroll history and payslips. Their identity will be removed from shared records. Their email and employee number can be reused. This cannot be undone.`,
     }))) return;
     apiRequest(`/employees/${employee.id}`, { method: 'DELETE' })
       .then(({ fileCleanupFailed }) => {

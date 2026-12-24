@@ -701,20 +701,62 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const { ClientDetails } = await import('../src/models/client-details.model.js');
       const { RefreshSession } = await import('../src/models/refresh-session.model.js');
       const { client, quote } = primary[1];
+      const { Project } = await import('../src/models/project.model.js');
+      const { ActivityLog } = await import('../src/models/activity-log.model.js');
+      const project = await Project.create({
+        clientId: client.id, clientName: client.name, clientCompany: client.company, clientEmail: client.email,
+        title: 'Project to keep', serviceType: 'Other', dueDate: new Date(), createdBy: { userId: admin.id },
+      });
+      await ActivityLog.create({ entityId: client.id, entityType: 'Client', action: 'updated' });
       const clientPath = `/clients/${client.id}`;
       const related = { userId: client.id };
-      await createClientInvitationCredentials(await User.findById(client.id).lean());
+      const beforeDelete = await User.findById(client.id).lean();
+      await createClientInvitationCredentials(beforeDelete);
       assert.ok(await RefreshSession.exists(related));
       assert.ok(await PasswordResetToken.exists(related));
       assert.ok(await ClientDetails.exists(related));
       await expect(clientPath, 'DELETE', employee, undefined, 403);
       await expect(`/clients/${employee.id}`, 'DELETE', admin, undefined, 404);
+      await Quote.updateOne({ _id: quote._id }, { $set: { invoiceEmailSendingAt: new Date() } });
+      await expect(clientPath, 'DELETE', admin, undefined, 409);
+      assert.ok(await ClientDetails.exists(related));
+      await Quote.updateOne({ _id: quote._id }, { $unset: { invoiceEmailSendingAt: '' } });
       await expect(clientPath, 'DELETE', admin);
       assert.equal(await User.exists({ _id: client.id }), null);
       assert.equal(await ClientDetails.exists(related), null);
       assert.equal(await RefreshSession.exists(related), null);
       assert.equal(await PasswordResetToken.exists(related), null);
-      assert.ok(await Quote.exists({ _id: quote._id }));
+      const { getOrCreateClientDetails } = await import('../src/services/client-details.service.js');
+      await assert.rejects(getOrCreateClientDetails(beforeDelete), { code: 'ACCOUNT_REMOVED' });
+      assert.equal(await ClientDetails.exists(related), null);
+      assert.equal(await ActivityLog.exists({ entityId: client.id }), null);
+      const kept = await Project.findById(project._id);
+      assert.equal(kept.clientName, 'Former client');
+      assert.equal(kept.clientEmail, '');
+      assert.equal(kept.clientCompany, '');
+      assert.equal(kept.clientId, null);
+      assert.equal(String(kept.createdBy.userId), admin.id);
+      const archived = await Quote.findById(quote._id);
+      const bill = await Invoice.findOne({ quoteId: quote._id });
+      for (const record of [archived, bill]) {
+        assert.equal(record.total, quote.total);
+        assert.equal(record.clientRemoved, true);
+        assert.equal(record.clientName, 'Former client');
+        assert.equal(record.clientId, null);
+        for (const key of ['clientCompany', 'clientEmail', 'clientCode', 'clientPhone', 'clientAddress']) {
+          assert.equal(record[key], '');
+        }
+        await record.validate();
+      }
+      assert.equal(archived.quoteDelivery, undefined);
+      assert.equal(archived.invoiceNumber, bill.invoiceNumber);
+      const archivedPath = `/quotes/${quote._id}`;
+      await expect(`${archivedPath}/send`, 'POST', admin, undefined, 409);
+      await expect(`${archivedPath}/invoice`, 'POST', admin, undefined, 409);
+      const download = await request(`${archivedPath}/pdf`, 'GET', admin);
+      assert.equal(download.status, 200);
+      assertClientTemplate(Buffer.from(await download.arrayBuffer()));
+      assert.equal((await Quote.findById(primary[0].quote._id)).clientEmail, primary[0].client.email);
       await expect('/auth/me', 'GET', client, undefined, 401);
       await expect(clientPath, 'DELETE', admin, undefined, 404);
       const replacement = await expect('/clients', 'POST', employee, {
@@ -722,6 +764,13 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       }, 201);
       assert.notEqual(replacement.client.clientId, client.clientId);
       assert.equal(replacement.client.email, client.email);
+      await expect(`/quotes/portal/${quote._id}/pdf`, 'GET', replacement.client, undefined, 404);
+      assert.deepEqual(await processEmail({ data: {
+        template: 'client-invitation', userId: client.id, attempt: 1, idempotencyKey: 'deleted-client',
+      } }), { delivered: false });
+      assert.deepEqual(await processEmail({ data: {
+        template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'removed-quote-contact',
+      } }), { delivered: false });
     });
 
     await t.test('registration reclaims a previously soft-deleted client email and recovers a stale ID counter', { skip: !setName }, async () => {

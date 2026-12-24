@@ -6,14 +6,12 @@ import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { logger } from '../config/logger.js';
 import { directoryFormBody, removeDirectoryPhotos, withDirectoryPhoto } from '../services/directory-photo.service.js';
-import { Counter } from '../models/counter.model.js';
+import { removeClientRecords } from '../services/client-records.service.js';
 import { ClientDetails } from '../models/client-details.model.js';
-import { PasswordResetToken } from '../models/password-reset-token.model.js';
-import { RefreshSession } from '../models/refresh-session.model.js';
 import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { saveAccountChanges } from '../services/account-access.service.js';
-import { clientIdCounter, createClientUser } from '../services/client-id.service.js';
+import { createClientUser } from '../services/client-id.service.js';
 import { clientName, getOrCreateClientDetails } from '../services/client-details.service.js';
 import { dispatchClientInvitation } from '../services/client-quote-delivery.service.js';
 import { HttpError } from '../utils/http-error.js';
@@ -69,11 +67,11 @@ async function saveClientProfile(user, input, { directoryPhoto, session = null }
   }
   if (directoryPhoto !== undefined) changes.directoryPhoto = directoryPhoto;
   await saveAccountChanges(user, session);
-  if (!Object.keys(changes).length) return getOrCreateClientDetails(user);
+  if (!Object.keys(changes).length) return getOrCreateClientDetails(user, clientName(user), session);
   const details = await ClientDetails.findOneAndUpdate(
     { userId: user._id }, { $set: changes }, { returnDocument: 'after', session },
   ).lean();
-  return details || getOrCreateClientDetails(user, input.name);
+  return details || getOrCreateClientDetails(user, input.name, session);
 }
 
 async function requireClientAccount(request, _response, next) {
@@ -113,13 +111,6 @@ async function requireClientRegistrationAccess(request, _response, next) {
 
 router.use(authenticate);
 
-async function removeClientAccountData(userId, session) {
-  const details = await ClientDetails.findOneAndDelete({ userId }, { session }).select('directoryPhoto').lean();
-  await PasswordResetToken.deleteMany({ userId }, { session });
-  await RefreshSession.deleteMany({ userId }, { session });
-  return details?.directoryPhoto?.publicId;
-}
-
 async function releasePreviouslyDeletedClientEmail(email, roleId) {
   const existing = await User.findOne({ email }).select('roles isActive deletedAt employeeId clientId').lean();
   if (!existing) return;
@@ -127,17 +118,8 @@ async function releasePreviouslyDeletedClientEmail(email, roleId) {
     throw new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.');
   }
 
-  const photos = await User.db.transaction(async (session) => {
-    const removed = await User.findOneAndDelete({
-      _id: existing._id, email, roles: [roleId], isActive: false, deletedAt: existing.deletedAt,
-    }, { session }).select('profileImage').lean();
-    if (!removed) return [];
-    const match = /^(CLI\d{2}[A-Z]{3}\d{2})(?:-(\d+))?$/.exec(existing.clientId || existing.employeeId);
-    if (match) {
-      await Counter.updateOne({ _id: clientIdCounter(match[1]) }, { $max: { value: Number(match[2] || 1) } }, { session, upsert: true });
-    }
-    return [removed.profileImage?.publicId, await removeClientAccountData(existing._id, session)];
-  });
+  const photos = await User.db.transaction((session) =>
+    removeClientRecords({ id: existing._id, roleId, email, deletedAt: existing.deletedAt }, session));
   if (!await removeDirectoryPhotos(photos)) logger.warn('Could not remove an old client photo.');
 }
 
@@ -279,19 +261,11 @@ router.delete('/:id', async (request, response) => {
   const id = z.string().regex(/^[a-f\d]{24}$/i).parse(request.params.id);
   const clientRole = await Role.findOne({ name: 'Client' }).select('_id').lean();
   if (!clientRole) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Client account was not found.');
-  const photos = await User.db.transaction(async (session) => {
-    const removed = await User.findOneAndDelete({
-      _id: id, roles: clientRole._id, deletedAt: null, 'clientInvite.status': { $ne: 'Sending' },
-    }, { session }).select('profileImage').lean();
-    if (!removed) {
-      const sending = await User.exists({ _id: id, roles: clientRole._id, deletedAt: null, 'clientInvite.status': 'Sending' }).session(session);
-      if (sending) throw new HttpError(409, 'CLIENT_EMAIL_IN_PROGRESS', 'Wait for the setup email to finish before deleting this client.');
-      throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Client account was not found.');
-    }
-    return [removed.profileImage?.publicId, await removeClientAccountData(id, session)];
-  });
-  if (!await removeDirectoryPhotos(photos)) logger.warn('Could not remove a deleted client photo.');
-  response.json({ ok: true, data: { deleted: true } });
+  const photos = await User.db.transaction((session) =>
+    removeClientRecords({ id, roleId: clientRole._id }, session));
+  const fileCleanupFailed = !await removeDirectoryPhotos(photos);
+  if (fileCleanupFailed) logger.warn('Could not remove a deleted client photo.');
+  response.json({ ok: true, data: { deleted: true, fileCleanupFailed } });
 });
 
 export default router;

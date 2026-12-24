@@ -20,7 +20,7 @@ const dateInput = (value) => indiaDay.format(value ? new Date(value) : new Date(
 const dateLabel = (value) => value ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date(value)) : '—';
 const senderName = (quote) => quote.sentByName || quote.createdByName || (quote.sentByRole === 'Employee' || quote.createdByRole === 'Employee' ? 'Employee' : 'Admin');
 const senderEmail = (quote) => quote.sentByEmail || quote.createdByEmail || '';
-const canReviewInvoice = (quote) => quote.status === 'Draft' && !quote.invoiceNumber;
+const canReviewInvoice = (quote) => !quote.clientRemoved && quote.status === 'Draft' && !quote.invoiceNumber;
 const isInvoiced = (quote) => Boolean(hasInvoice(quote) || quote.invoiceNumber || quote.invoiceIssuedAt);
 const paise = (amount) => Math.round(Number(amount || 0) * 100);
 const summarize = (rows) => ({
@@ -194,7 +194,7 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
   const resetFilters = () => {
     setQuery(''); setClientFilter(''); setDateFilter('all'); setStatusFilter('All');
   };
-  const canChange = (quote) => !ownId || String(quote.createdById) === ownId;
+  const canChange = (quote) => !quote.clientRemoved && (!ownId || String(quote.createdById) === ownId);
   const selectable = filteredQuotes.filter(canChange);
   const visibleSelection = selectable.filter((q) => selectedIds.includes(q._id)).map((q) => q._id);
 
@@ -285,7 +285,7 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
     } catch (statusError) { setError(statusError.message || 'Could not update quote status.'); }
   };
   const isBillingRecord = (quote) => Boolean(quote.invoiceNumber || quote.acceptedAt || hasInvoice(quote));
-  const canSendInvoice = (quote) => isAdmin && !quote.invoiceEmailSentAt &&
+  const canSendInvoice = (quote) => isAdmin && !quote.clientRemoved && !quote.invoiceEmailSentAt &&
     (hasInvoice(quote) || (quote.status === 'Sent' && !quote.invoiceNumber));
   const sendInvoice = async (quote) => {
     if (billingId || !canSendInvoice(quote)) return;
@@ -485,7 +485,7 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
                 <div role="cell" className={styles.client}>
                   <strong>{quote.clientCompany || quote.clientName}</strong>
                   <small title={quote.clientEmail}>{quote.clientEmail}</small>
-                  {delivery && <small className={styles.delivery} data-status={delivery}><Mail size={12} />{billed ? 'Invoice' : 'Quote'} email · {delivery}</small>}
+                  {!quote.clientRemoved && delivery && <small className={styles.delivery} data-status={delivery}><Mail size={12} />{billed ? 'Invoice' : 'Quote'} email · {delivery}</small>}
                 </div>
                 <div role="cell" className={styles.status} data-status={quote.status}>
                   {canChange(quote) && editableStatuses.includes(quote.status) ?

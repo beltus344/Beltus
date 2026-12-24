@@ -142,7 +142,10 @@ export async function deliverClientEmail(job, sendEmail) {
   const id = job[idField];
   const attempt = job.attempt;
   const filter = { _id: id, [`${field}.attempt`]: attempt };
-  if (delivery === inviteDelivery && !(await delivery.details.exists({ userId: id }))) throw new Error('Account registration details are not available.');
+  if (delivery === inviteDelivery && !(await delivery.details.exists({ userId: id }))) {
+    if (!(await User.exists({ _id: id, deletedAt: null }))) return { delivered: false };
+    throw new Error('Account registration details are not available.');
+  }
   const record = await model.findOneAndUpdate({ ...filter, [`${field}.status`]: 'Pending' }, {
     $set: { [`${field}.status`]: 'Sending', [`${field}.updatedAt`]: new Date() },
   }, { returnDocument: 'after' }).select(isQuote ? '' : `+${field}`).lean();
