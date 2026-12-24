@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
     "docker:dev": "BELTUS_DEV_CRM_API_INTERNAL_URL=http://host.docker.internal:4000 docker compose -p beltus --env-file .env.docker -f docker-compose.yml -f docker-compose.dev.yml up --no-deps --build --watch frontend",
     "test:frontend": "node --test tests/*.test.mjs",
