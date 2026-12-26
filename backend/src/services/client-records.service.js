@@ -1,3 +1,4 @@
+import { queueFileCleanup } from './private-file.service.js';
 import { ClientDetails } from '../models/client-details.model.js';
 import { Counter } from '../models/counter.model.js';
 import { Invoice } from '../models/invoice.model.js';
@@ -42,5 +43,7 @@ export async function removeClientRecords({ id, roleId, deletedAt = null, email 
     $unset: { creationHash: '', quoteDelivery: '', invoiceEmailSendingAt: '' },
   }, { session });
   await Invoice.updateMany({ clientId }, { $set: formerBillingContact }, { session });
-  return [user.profileImage?.publicId, ...profiles.map((profile) => profile.directoryPhoto?.publicId)].filter(Boolean);
+  const ids = [user.profileImage?.publicId, ...profiles.map((profile) => profile.directoryPhoto?.publicId)].filter(Boolean);
+  await queueFileCleanup(ids, session);
+  return ids;
 }

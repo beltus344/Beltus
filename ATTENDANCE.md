@@ -14,7 +14,7 @@ Open **My Attendance** in the Employee Portal or **Attendance Management** in th
 
 | MongoDB collection | Purpose and indexes |
 | --- | --- |
-| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date and check-in history. Records retain the schedule and timezone. Camera logins also store the JPEG, thumbnail and original login timestamp. |
+| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date and check-in history. Records retain the schedule and timezone. Camera logins store references to the authenticated Cloudinary JPEG and thumbnail, along with the original login timestamp. |
 | `attendance_locations` | Unique record and action, with a TTL index on the expiration date. Reports exclude expired coordinates immediately. |
 | `attendance_settings` | Workspace policy and per-employee write serialization using the existing MongoDB primary key. |
 | `attendance_exceptions` | One pending request per employee, date, and type, with status and history indexes. |
@@ -24,7 +24,7 @@ The default policy uses Asia/Kolkata, Monday through Saturday, and a 10:30 to 19
 
 The pinned MediaPipe detector and model load from the Beltus frontend. The browser checks one face in the 720 × 720 center crop shown in the camera preview. Only the confirmed login sends a JPEG. The API validates the image dimensions, re-encodes it without device metadata, and creates a 160 × 160 thumbnail. The employee and authorized attendance managers can request these images through private, uncached endpoints. Photo bytes are excluded from reports, exports, address lookups, and audit logs. No face template or raw IP is stored in attendance records.
 
-Photos stay with the attendance record independently of GPS expiry. Corrections preserve the original photo and its timestamp. Deleting the attendance record or employee account removes both images. Logout frames are discarded on the device.
+Photos stay linked to the attendance record independently of GPS expiry. Corrections preserve the original photo and its timestamp. Deleting the attendance record or employee account removes both images. Logout frames are discarded on the device.
 
 GPS is requested for the action only. Map requests load after a manager opens the map. The backend matches GPS to a nearby named road using a bundled map of central Kolkata. This lookup runs locally. When a private address service is configured, the backend tries that service first with rounded coordinates and falls back to the bundled map if necessary. The lookup sends no employee identifiers, photos, or browser IPs. Saved location names expire along with their GPS positions.
 
@@ -58,7 +58,7 @@ After a deletion, the employee can check in again for that business day with a f
 
 ## Local setup and Coolify
 
-1. Use the existing backend `MONGODB_URI`, `REDIS_URL`, and JWT configuration. MongoDB must support transactions through a replica set or Atlas. The bundled central Kolkata map works without an API key. For wider address coverage, set `ATTENDANCE_REVERSE_GEOCODER_URL` to the full `/reverse` URL of a private Nominatim-compatible service the backend can reach. Use the existing backend environment configuration for localhost, Docker, or Coolify. Restart the backend after setting the URL. New check-ins and check-outs look up the address automatically. For existing records with saved coordinates, use **Look up address**. GPS capture still works when there is no nearby mapped street or the position is outside coverage.
+1. Configure authenticated Cloudinary storage on the backend and workers. See the [private file rollout](README.md#private-file-rollout). Use the existing backend `MONGODB_URI`, `REDIS_URL`, and JWT configuration. MongoDB must support transactions through a replica set or Atlas. The bundled central Kolkata map works without an API key. For wider address coverage, set `ATTENDANCE_REVERSE_GEOCODER_URL` to the full `/reverse` URL of a private Nominatim-compatible service the backend can reach. Use the existing backend environment configuration for localhost, Docker, or Coolify. Restart the backend after setting the URL. New check-ins and check-outs look up the address automatically. For existing records with saved coordinates, use **Look up address**. GPS capture still works when there is no nearby mapped street or the position is outside coverage.
 2. Keep `NEXT_PUBLIC_CRM_API_URL=/api/v1` and set `CRM_API_INTERNAL_URL` to the existing private backend origin. Coolify must serve the public frontend over HTTPS and allow the site's camera and geolocation permissions. Keep MongoDB and Redis private.
 3. When deployment is authorized, deploy the backend and then the frontend from the same revision through their existing Coolify applications. The backend creates attendance indexes idempotently on attendance writes. The standalone frontend build includes the MediaPipe runtime assets and Docker copies the model from `public`.
 4. Verify on staging with an eligible employee, an employee in another department, and an authorized administrator. Exercise check-in and check-out on physical Android and iPhone devices, review a permission-denied request, and download the reports before enabling production use.

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { useId, useRef, useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { latestEmployeeBirthDate } from '@/backend/src/config/employee-birth-date.mjs';
@@ -28,7 +29,7 @@ export default function EmployeeBirthDateField({ savedDate = '' }) {
   const [maxYear, maxMonth] = max.split('-').map(Number);
   const savedText = toInputDate(savedDate);
   const initialDate = toIsoDate(savedText) && savedDate <= max ? savedDate : '';
-  const [text, setText] = useState(toInputDate(initialDate));
+  const [text, setText] = useRefreshState('birthDate', toInputDate(initialDate));
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(maxYear);
   const [month, setMonth] = useState(maxMonth);

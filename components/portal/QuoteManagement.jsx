@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshRecord, useRefreshState } from './PortalRefresh';
 import PortalAlert, { usePortalConfirm } from './PortalAlert';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -81,24 +82,25 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
   const [packages, setPackages] = useState(() => initialPackage ? [initialPackage] : []);
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [clientFilter, setClientFilter] = useState('');
-  const [dateFilter, setDateFilter] = useState('all');
+  const [query, setQuery] = useRefreshState('quotes.query', '');
+  const [statusFilter, setStatusFilter] = useRefreshState('quotes.statusFilter', 'All');
+  const [clientFilter, setClientFilter] = useRefreshState('quotes.clientFilter', '');
+  const [dateFilter, setDateFilter] = useRefreshState('quotes.dateFilter', 'all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkAction, setBulkAction] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [showForm, setShowForm] = useState(initialCreate);
-  const [showClientForm, setShowClientForm] = useState(false);
+  const [showForm, setShowForm] = useRefreshState('quotes.showForm', initialCreate);
+  const [showClientForm, setShowClientForm] = useRefreshState('quotes.showClientForm', false);
   const [createdClient, setCreatedClient] = useState(null);
   const creationKey = useRef(null);
-  const [editingQuote, setEditingQuote] = useState(null);
-  const [viewingId, setViewingId] = useState(null);
+  const [editingQuote, setEditingQuote, editingId] = useRefreshRecord('quotes.edit', quotes);
+  const [viewingId, setViewingId] = useRefreshState('quotes.viewingId', null);
   const viewingQuote = quotes.find((quote) => quote._id === viewingId);
   const [billingId, setBillingId] = useState(null);
-  const [form, setForm] = useState(() => initialPackage ? applyPackage(defaultForm(), 0, initialPackage) : { ...defaultForm(), clientId: initialClientId || '' });
+  const [form, setForm] = useRefreshState('quotes.form', () => initialPackage ? applyPackage(defaultForm(), 0, initialPackage) : { ...defaultForm(), clientId: initialClientId || '' },
+    (draft) => showForm ? draft : undefined);
   const [saving, setSaving] = useState(false);
   const quoteRefreshInFlight = useRef(false);
 
@@ -516,14 +518,14 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
       </section>
     </div>
 
-    {showForm && <div className="crm-modal-backdrop" role="presentation"><section className={`crm-modal crm-quote-modal ${styles.editor}`} role="dialog" aria-modal={!showClientForm} aria-labelledby="quote-form-title">
+    {showForm && (!editingId || (editingQuote && canChange(editingQuote) && editableStatuses.includes(editingQuote.status))) && <div className="crm-modal-backdrop" role="presentation"><section className={`crm-modal crm-quote-modal ${styles.editor}`} role="dialog" aria-modal={!showClientForm} aria-labelledby="quote-form-title">
       <div className="crm-modal-heading">
         <div className="crm-quote-heading-copy"><div className="crm-eyebrow">QUOTE DETAILS</div><h2 id="quote-form-title">{editingQuote ? `Edit ${editingQuote.quoteNumber}` : 'Create a quote'}</h2>
           <p>{isEmployee ? 'Choose an Admin package. Its tax rate and terms are locked for this quote.' : 'Client, services, tax, discount and validity.'}</p>
         </div>
         <div className="crm-quote-heading-actions">
           {!editingQuote && <button className="crm-primary-button" type="button" disabled={saving} onClick={() => setShowClientForm(true)}><Plus size={15} /> Add Client</button>}
-          <button className="crm-icon-button" type="button" disabled={saving} onClick={() => setShowForm(false)} aria-label="Close"><X size={18} /></button>
+          <button className="crm-icon-button" type="button" disabled={saving} onClick={() => { setShowForm(false); setEditingQuote(null); }} aria-label="Close"><X size={18} /></button>
         </div>
       </div>
       {createdClient && createdClient.id === form.clientId && (
@@ -553,7 +555,7 @@ export default function QuoteManagement({ role = 'admin', ownId, canManageClient
         <label className="crm-form-wide">Terms & Conditions<textarea name="terms" rows="4" maxLength="5000" value={form.terms} onChange={setField} readOnly={isEmployee} placeholder="Payment terms, delivery notes, and other conditions" /><small>{isEmployee ? "Fixed by Admin; choosing a package loads its settings." : "You can adjust these for this quote."}</small></label>
         {editingQuote && (isEmployee && !editableStatuses.includes(form.status) ? <label>Status (set by Admin)<input value={form.status} readOnly /></label> : <label>Status<select name="status" value={form.status} onChange={setField}>{editableStatuses.map((status) => <option key={status}>{status}</option>)}</select></label>)}
         <div className="crm-form-actions crm-form-wide">
-          <button type="button" className="crm-secondary-button" disabled={saving} onClick={() => setShowForm(false)}>Cancel</button>
+          <button type="button" className="crm-secondary-button" disabled={saving} onClick={() => { setShowForm(false); setEditingQuote(null); }}>Cancel</button>
           {!editingQuote && <button className="crm-secondary-button" disabled={saving} type="submit" value="draft">Save draft</button>}
           <button className="crm-primary-button" disabled={saving} type="submit" value="send"><Check size={15} />{saving ? 'Saving…' : editingQuote ? 'Save changes' : 'Create and email quote'}</button>
         </div>

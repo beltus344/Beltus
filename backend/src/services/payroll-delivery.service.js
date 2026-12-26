@@ -1,3 +1,4 @@
+import { hasFile, readFileBytes } from './private-file.service.js';
 import { createHmac, randomInt } from 'node:crypto';
 import { env } from '../config/env.js';
 import { mailer } from '../config/email.js';
@@ -72,17 +73,25 @@ async function finishDelivery(item, status, address, reason) {
 export async function deliverPayrollPayslip({ payrollId, attempt }, sendEmail) {
   const item = await PayrollItem.findOneAndUpdate({
     _id: payrollId, 'delivery.status': 'Pending', 'delivery.attempt': attempt, status: { $ne: 'Reversed' },
-  }, { $set: { 'delivery.status': 'Sending', 'delivery.updatedAt': new Date() } }, { new: true }).select('+pdf');
+  }, { $set: { 'delivery.status': 'Sending', 'delivery.updatedAt': new Date() } }, { new: true }).select('+pdf +pdfFile');
   if (!item) return { delivered: false };
   const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').lean();
   const user = employeeRole && await User.findOne({ _id: item.employee, isActive: true, deletedAt: null, roles: employeeRole._id }).select('email').lean();
   const verified = user && await PayrollEmailVerification.exists({ _id: user._id, address: user.email, verifiedAt: { $ne: null } });
-  if (!item.pdf || !verified) {
-    await finishDelivery(item, item.pdf ? 'Unverified' : 'Failed', undefined, item.pdf ? 'Employee must verify the registered email.' : 'Payslip unavailable.');
-    if (item.pdf && user && await PayrollEmailVerification.exists({ _id: user._id, address: user.email, verifiedAt: { $ne: null } })) {
+  const available = hasFile(item, 'pdf');
+  if (!available || !verified) {
+    await finishDelivery(item, available ? 'Unverified' : 'Failed', undefined, available ? 'Employee must verify the registered email.' : 'Payslip unavailable.');
+    if (available && user && await PayrollEmailVerification.exists({ _id: user._id, address: user.email, verifiedAt: { $ne: null } })) {
       await PayrollItem.updateOne({ _id: item._id, 'delivery.status': 'Unverified', 'delivery.attempt': attempt, status: { $ne: 'Reversed' } },
         { $set: { 'delivery.status': 'Pending', 'delivery.updatedAt': new Date() }, $inc: { 'delivery.attempt': 1 } });
     }
+    return { delivered: false };
+  }
+  let pdf;
+  try {
+    pdf = await readFileBytes(item, 'pdf');
+  } catch {
+    await finishDelivery(item, 'Failed', undefined, 'Could not retrieve the payslip. Retry delivery.');
     return { delivered: false };
   }
   try {
@@ -90,7 +99,7 @@ export async function deliverPayrollPayslip({ payrollId, attempt }, sendEmail) {
       to: user.email,
       subject: `Your Beltus Software payslip for ${item.period}`,
       text: `Hello ${item.snapshot.name},\n\nYour individual payslip for ${item.period} is attached. You can also access it in My Salary & Payslips in the Beltus Employee Portal.\n\nBeltus Software Payroll`,
-      attachments: [{ filename: `Beltus-Payslip-${item.period}.pdf`, content: Buffer.from(item.pdf), contentType: 'application/pdf' }],
+      attachments: [{ filename: `Beltus-Payslip-${item.period}.pdf`, content: pdf, contentType: 'application/pdf' }],
     });
   } catch (error) {
     const rejected = /^Brevo rejected the email \(HTTP 4\d\d\)\.$/.test(error.message);

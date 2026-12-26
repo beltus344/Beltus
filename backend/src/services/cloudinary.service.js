@@ -60,16 +60,15 @@ export async function uploadBlogImage(buffer, { requestId } = {}) {
   return { url: result.secure_url, publicId: result.public_id, format: result.format, bytes: result.bytes };
 }
 
-export async function uploadPrivateDocument(buffer, { folder = 'beltuz-crm/private-documents', resourceType = 'raw' } = {}) {
+export async function uploadPrivateDocument(buffer, publicId) {
   ensureConfigured();
   const result = await uploadStream(buffer, {
-    folder,
-    resource_type: resourceType,
-    type: 'authenticated',
-    unique_filename: true,
-    overwrite: false,
+    public_id: publicId, resource_type: 'raw', type: 'authenticated', overwrite: false, timeout: 25_000,
   });
-  return { publicId: result.public_id, resourceType: result.resource_type, format: result.format, bytes: result.bytes };
+  if (result.public_id !== publicId || result.resource_type !== 'raw' || result.type !== 'authenticated'
+      || result.existing || result.bytes !== buffer.length) {
+    throw new HttpError(502, 'STORAGE_MISMATCH', 'The private file upload could not be verified.');
+  }
 }
 
 export function createPrivateDownloadUrl(publicId, format, { resourceType = 'raw', expiresInSeconds = 300 } = {}) {
@@ -88,5 +87,5 @@ export async function deleteCloudinaryAsset(publicId, { resourceType = 'image', 
     type: visibility,
     invalidate: true,
   });
-  return result.result === 'ok';
+  return ['ok', 'not found'].includes(result.result);
 }

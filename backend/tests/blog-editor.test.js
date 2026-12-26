@@ -42,6 +42,18 @@ test('blog drafts, scheduling, revisions and stale edits use the existing admin 
     const created = await request('', 'POST', draft);
     assert.equal(created.status, 201);
     const { blog } = (await created.json()).data;
+    const libraryPath = '/admin?view=library';
+    assert.equal((await fetch(base + libraryPath)).status, 401);
+    const library = (await (await request(libraryPath)).json()).data;
+    assert.equal(library.blogs.length, 1);
+    assert.equal(library.blogs[0].title, draft.title);
+    assert.equal(library.blogs[0].content, undefined);
+    assert.equal(library.blogs[0].contentHtml, undefined);
+    assert.equal(library.next, null);
+    const next = await request(libraryPath + '&after=' + blog._id);
+    assert.deepEqual((await next.json()).data.blogs, []);
+    const detail = await request('/admin/' + blog._id);
+    assert.equal((await detail.json()).data.blog.contentHtml, '');
     assert.equal((await fetch(base + '/' + blog.slug)).status, 404);
     assert.equal((await request('/' + blog._id + '/status', 'PATCH', { status: 'published' })).status, 422);
 
@@ -55,6 +67,9 @@ test('blog drafts, scheduling, revisions and stale edits use the existing admin 
     assert.equal(update.status, 200);
     const updated = (await update.json()).data.blog;
     assert.equal(updated.contentHtml, '<p>A <strong>visual</strong> post.</p>');
+    const scheduled = (await (await request(libraryPath)).json()).data.blogs[0];
+    assert.equal(scheduled.publishedAt, article.publishedAt);
+    assert.equal(scheduled.contentHtml, undefined);
     assert.equal((await fetch(base + '/' + blog.slug)).status, 404);
     assert.equal((await request('/' + blog._id, 'PUT', article)).status, 409);
 
@@ -64,7 +79,7 @@ test('blog drafts, scheduling, revisions and stale edits use the existing admin 
     assert.equal(revisions[0].snapshot.title, 'First draft');
 
     const publish = await request('/' + blog._id, 'PUT', {
-      ...article, publishedAt: new Date(Date.now() - 1000).toISOString(), baseUpdatedAt: updated.updatedAt,
+      ...article, publishedAt: null, baseUpdatedAt: updated.updatedAt,
     });
     assert.equal(publish.status, 200);
     const publicResponse = await fetch(base + '/' + blog.slug);

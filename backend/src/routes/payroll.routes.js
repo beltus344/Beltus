@@ -1,3 +1,4 @@
+import { hasFile, readFileBytes } from '../services/private-file.service.js';
 import express from 'express';
 import { z } from 'zod';
 import { authenticate } from '../middleware/authenticate.js';
@@ -80,7 +81,7 @@ router.post('/payslips', issueAccess, async (request, response) => {
     throw payrollError(422, 'Enter the date the payment was actually made.');
   }
   const actor = await actorFor(request);
-  const item = await transaction((session) => issuePayslip(input, actor, session));
+  const item = await transaction((session, store) => issuePayslip(input, actor, session, store));
   success(response, deliverySummary(item));
 });
 
@@ -169,7 +170,7 @@ router.post('/items/batch-action', async (request, response) => {
   const result = { updated: 0, errors: [] };
   for (const id of new Set(detail.ids)) {
     try {
-      await transaction((session) => transitionPayroll({ id, action: detail.action, detail, actor, session }));
+      await transaction((session, store) => transitionPayroll({ id, action: detail.action, detail, actor, session, store }));
       result.updated += 1;
     } catch (error) {
       if (!(error instanceof HttpError) || error.statusCode >= 500) throw error;
@@ -183,7 +184,7 @@ router.post('/items/:id/action', async (request, response) => {
   if (!request.payroll.permissions.includes(`payroll.${actionPermissions[detail.action]}`)) throw payrollError(403, 'You do not have permission for this payroll action.');
   const id = itemId.parse(request.params.id);
   const actor = await actorFor(request);
-  const result = await transaction((session) => transitionPayroll({ id, action: detail.action, detail, actor, session }));
+  const result = await transaction((session, store) => transitionPayroll({ id, action: detail.action, detail, actor, session, store }));
   success(response, { id, status: result.status });
 });
 router.post('/items/:id/retry-email', permit('email'), async (request, response) => {
@@ -201,10 +202,10 @@ router.post('/items/:id/retry-email', permit('email'), async (request, response)
 });
 
 async function sendPayslip(request, response, employee) {
-  const item = await PayrollItem.findOne({ _id: itemId.parse(request.params.id), status: { $in: finalized }, ...(employee && { employee }) }).select('+pdf');
-  if (!item?.pdf) throw payrollError(404, 'Payslip not found.');
+  const item = await PayrollItem.findOne({ _id: itemId.parse(request.params.id), status: { $in: finalized }, ...(employee && { employee }) }).select('+pdf +pdfFile');
+  if (!hasFile(item, 'pdf')) throw payrollError(404, 'Payslip not found.');
   const pdf = item.snapshot.payslipTemplate || item.status === 'Approved' || item.snapshot.issuedStatus === item.status
-    ? item.pdf : await payslipPdf(item, item.snapshot.companyDetails);
+    ? await readFileBytes(item, 'pdf') : await payslipPdf(item, item.snapshot.companyDetails);
   response.type('pdf').set('Content-Disposition', `${request.query.download === '1' ? 'attachment' : 'inline'}; filename="Beltus-Payslip-${item.period}.pdf"`).send(pdf);
 }
 router.get('/items/:id/payslip', permit('read'), (request, response) => sendPayslip(request, response));

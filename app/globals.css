@@ -394,10 +394,6 @@
 .crm-avatar-image{display:block;width:32px;height:32px;flex:0 0 32px;border-radius:10px;object-fit:cover}.crm-avatar-image.large,.crm-avatar.large{width:64px;height:64px;flex-basis:64px;border-radius:18px;font-size:19px}.crm-settings-panel{max-width:760px;padding:22px}.crm-settings-title h2,.crm-preferences h2{margin:0;color:#373430;font-size:14px}.crm-settings-title p,.crm-preferences p{margin:5px 0 0;color:#96918b;font-size:10px}.crm-photo-editor{display:flex;align-items:center;gap:15px;margin:22px 0;padding:17px 0;border-top:1px solid #f0eeeb;border-bottom:1px solid #f0eeeb}.crm-photo-editor strong{color:#4d4944;font-size:11px}.crm-photo-editor p{margin:5px 0 9px;color:#96918b;font-size:9px}.crm-upload-button{position:relative;min-height:30px;padding:0 10px;font-size:9px;cursor:pointer}.crm-upload-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.crm-remove-photo{margin-left:8px;padding:5px 7px;border:0;background:transparent;color:#a96549;font-size:9px;cursor:pointer}.crm-settings-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.crm-settings-form>label{display:grid;align-content:start;gap:6px;color:#5c5751;font-size:10px;font-weight:650}.crm-settings-form input{height:38px;padding:0 10px;border:1px solid #e8e5e1;border-radius:7px;outline:0;background:#fff;color:#393632;font:inherit;font-size:11px}.crm-settings-form input:focus{border-color:#dc9167;box-shadow:0 0 0 3px #df78471c}.crm-settings-form input[readonly]{background:#f7f6f4;color:#89837c}.crm-settings-form small{color:#a19a93;font-size:8px;font-weight:400}.crm-settings-form .crm-form-actions{grid-column:1/-1;margin-top:0}.crm-preferences{max-width:760px;margin-top:12px}.crm-preferences .crm-secondary-button{margin-top:14px;min-height:32px;font-size:9px}
 @media(max-width:700px){.crm-settings-panel{padding:16px}.crm-settings-form{grid-template-columns:1fr;gap:12px}.crm-settings-form .crm-form-actions{grid-column:auto}.crm-photo-editor{align-items:flex-start}.crm-avatar-image.large,.crm-avatar.large{width:56px;height:56px;flex-basis:56px}.crm-remove-photo{margin-left:3px}}
 
-/* Blog management */
-.crm-blog-error{border-color:#f3d7d4;background:#fff4f2;color:#a84b42}.crm-blog-filters{display:flex;align-items:center;gap:8px}.crm-blog-filters>select{height:34px;padding:0 10px;border:1px solid #e8e5e1;border-radius:7px;background:#fff;color:#5c5751;font:inherit;font-size:10px}.crm-blog-table{min-width:850px}.crm-blog-title-cell{display:flex;align-items:center;gap:10px;min-width:240px}.crm-blog-title-cell>img,.crm-blog-thumb-placeholder{width:54px;height:42px;flex:0 0 54px;border-radius:7px;object-fit:cover}.crm-blog-thumb-placeholder{display:grid;place-items:center;background:#f4f0ed;color:#b36a4b}.crm-blog-title-cell>span:last-child{display:grid;gap:4px}.crm-blog-title-cell strong{max-width:290px;overflow:hidden;color:#393632;font-size:10px;text-overflow:ellipsis;white-space:nowrap}.crm-blog-title-cell small{color:#a09a93;font-size:8px}.crm-blog-status{display:inline-flex;padding:5px 8px;border-radius:999px;font-size:8px;font-weight:700;text-transform:capitalize}.crm-blog-status.published{background:#e8f5ed;color:#437b55}.crm-blog-status.draft{background:#f2eee8;color:#8c7661}.crm-blog-row-actions{display:flex;align-items:center;gap:5px}.crm-blog-row-actions .crm-secondary-button{min-height:28px;padding:0 8px;font-size:8px}.crm-blog-delete{display:grid;width:28px;height:28px;place-items:center;border:1px solid #f0dcda;border-radius:7px;background:#fff;color:#bd5d53;cursor:pointer}.crm-blog-delete:hover{background:#fff3f1}.crm-blog-state{padding:35px;text-align:center;color:#89837c;font-size:11px}.crm-blog-empty{display:grid;justify-items:center;padding:48px 20px;text-align:center}.crm-blog-empty>span{display:grid;width:48px;height:48px;place-items:center;border-radius:15px;background:#f6eee9;color:#b86f50}.crm-blog-empty h3{margin:14px 0 0;color:#393632;font-size:14px}.crm-blog-empty p{margin:5px 0 15px;color:#96918b;font-size:10px}.crm-blog-backdrop{z-index:90}.crm-blog-editor-modal{display:flex;width:min(1000px,100%);max-height:94vh;flex-direction:column;padding:24px;overflow:hidden}.crm-blog-editor-tabs{display:flex;gap:5px;margin:17px 0 0;padding-bottom:10px;border-bottom:1px solid #f0eeeb}.crm-blog-editor-tabs button{display:inline-flex;align-items:center;gap:6px;padding:7px 11px;border:0;border-radius:8px;background:transparent;color:#89837c;font-size:10px;cursor:pointer}.crm-blog-editor-tabs button.active,.crm-blog-editor-tabs button:hover{background:#f6eee9;color:#9e5738}.crm-blog-editor-form{min-height:0;overflow-y:auto;padding:3px 3px 2px 0}.crm-blog-editor-form .crm-form-grid{gap:12px}.crm-blog-editor-form label{color:#5c5751;font-size:10px;font-weight:650}.crm-blog-editor-form label small{display:block;margin-top:4px;color:#a19a93;font-size:8px;font-weight:400;line-height:1.4}.crm-blog-editor-form .crm-form-grid input,.crm-blog-editor-form .crm-form-grid select,.crm-blog-editor-form .crm-form-grid textarea{width:100%;min-width:0;padding:9px 10px;border:1px solid #e8e5e1;border-radius:7px;outline:0;background:#fff;color:#393632;font:inherit;font-size:10px}.crm-blog-editor-form .crm-form-grid input,.crm-blog-editor-form .crm-form-grid select{height:37px;padding-top:0;padding-bottom:0}.crm-blog-editor-form .crm-form-grid input:focus,.crm-blog-editor-form .crm-form-grid select:focus,.crm-blog-editor-form .crm-form-grid textarea:focus{border-color:#dc9167;box-shadow:0 0 0 3px #df78471c}.crm-blog-upload-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin:14px 0}.crm-blog-upload-panel{min-width:0;padding:12px;border:1px solid #eee9e4;border-radius:10px;background:#fff}.crm-blog-upload-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.crm-blog-upload-heading>div{display:grid;gap:4px}.crm-blog-upload-heading strong{color:#514c46;font-size:9px}.crm-blog-upload-heading small{color:#a19a93;font-size:7px}.crm-blog-upload-button{position:relative;display:inline-flex;min-height:29px;align-items:center;gap:5px;overflow:hidden;padding:0 9px;font-size:8px;white-space:nowrap}.crm-blog-upload-button input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.crm-blog-upload-empty{display:grid;min-height:100px;place-items:center;margin:10px 0 0;border:1px dashed #e5dfd9;border-radius:8px;color:#aaa39c;font-size:8px;text-align:center}.crm-blog-feature-preview{position:relative;margin-top:10px;overflow:hidden;border-radius:8px;background:#f6f4f1}.crm-blog-feature-preview img{display:block;width:100%;height:145px;object-fit:cover}.crm-blog-feature-preview button,.crm-blog-content-images button{position:absolute;top:6px;right:6px;display:grid;width:23px;height:23px;place-items:center;border:0;border-radius:50%;background:#211a14b8;color:#fff;cursor:pointer}.crm-blog-content-images{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.crm-blog-content-images>div{position:relative}.crm-blog-content-images img{width:70px;height:58px;border-radius:7px;object-fit:cover}.crm-blog-content-images button{width:20px;height:20px}.crm-markdown-toolbar{display:flex;flex-wrap:wrap;gap:4px;margin:7px 0}.crm-markdown-toolbar button{min-width:30px;height:27px;padding:0 7px;border:1px solid #e8e5e1;border-radius:6px;background:#fff;color:#625b55;font-size:9px;cursor:pointer}.crm-markdown-toolbar button:hover{border-color:#dc9167;color:#9e5738}.crm-blog-editor-form>label>textarea{width:100%;min-height:260px;padding:12px;border:1px solid #e8e5e1;border-radius:8px;outline:0;color:#393632;font:inherit;font-size:10px;line-height:1.7;resize:vertical}.crm-blog-editor-form>label>textarea:focus{border-color:#dc9167;box-shadow:0 0 0 3px #df78471c}.crm-blog-preview{min-height:0;overflow-y:auto;padding:24px 8px 8px}.crm-blog-preview h1{margin:10px 0;font-family:var(--font-display);font-size:28px;font-weight:700;color:#27231f}.crm-blog-preview-excerpt,.crm-blog-preview-author{color:#89837c;font-size:11px;line-height:1.6}.crm-blog-preview-image{width:100%;max-height:350px;margin:20px 0;object-fit:cover;border-radius:12px}.crm-blog-preview .prose-beltus{margin-top:20px}.crm-blog-preview .prose-beltus p,.crm-blog-preview .prose-beltus li{font-size:12px}
-@media(max-width:700px){.crm-blog-filters{width:100%;align-items:stretch;flex-direction:column}.crm-blog-filters .crm-search{width:100%}.crm-blog-editor-modal{padding:16px}.crm-blog-upload-grid{grid-template-columns:1fr}.crm-blog-editor-form .crm-form-grid{grid-template-columns:1fr}.crm-blog-editor-form .crm-form-wide{grid-column:auto}.crm-blog-preview h1{font-size:22px}}
-
 /* MongoDB backed client project workflow */
 .crm-project-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-9px 0 14px;padding:10px 12px;border:1px solid #dcebdd;border-radius:8px;background:#f3faf4;color:#4e805b;font-size:10px}.crm-project-notice button{display:grid;width:24px;height:24px;place-items:center;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer}.crm-project-panel{padding:18px}.crm-project-toolbar{display:flex;align-items:center;justify-content:space-between;gap:15px}.crm-project-toolbar h2{margin:0;color:#373430;font-size:13px}.crm-project-toolbar p{margin:5px 0 0;color:#96918b;font-size:9px}.crm-project-toolbar .crm-search{width:min(300px,45%)}.crm-project-filters{display:flex;gap:5px;overflow-x:auto;margin-top:18px;padding-bottom:12px;border-bottom:1px solid #efedeb}.crm-project-filters button{display:flex;align-items:center;gap:6px;padding:7px 9px;border:0;border-radius:7px;background:transparent;color:#827c75;font-size:9px;white-space:nowrap;cursor:pointer}.crm-project-filters button.active,.crm-project-filters button:hover{background:#fff0e7;color:#bd6036}.crm-project-filters button span{color:#a19a93}.crm-project-list{display:grid;gap:10px;padding-top:12px}.crm-project-card{padding:15px;border:1px solid #efedea;border-radius:10px;background:#fff}.crm-project-card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:15px}.crm-project-card-heading>div{min-width:0}.crm-project-card-heading h3{margin:9px 0 3px;color:#393632;font-size:13px;font-weight:700}.crm-project-card-heading p{margin:0;color:#938d86;font-size:9px;overflow-wrap:anywhere}.crm-project-card-heading>strong{color:#bd6036;font-size:13px;white-space:nowrap}.crm-project-status{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border-radius:999px;background:#f3f1ee;color:#78716a;font-size:8px;font-weight:650}.crm-project-status i{width:5px;height:5px;border-radius:50%;background:#a5a09a}.status-pending-review{background:#fff2e3;color:#b8793f}.status-pending-review i{background:#d89950}.status-assigned{background:#eef2f8;color:#627b9a}.status-assigned i{background:#7a91ad}.status-in-progress{background:#f0edfc;color:#7866ae}.status-in-progress i{background:#8d78cb}.status-submitted{background:#eaf5ed;color:#548660}.status-submitted i{background:#61a276}.status-revision-requested{background:#fff0e8;color:#bb6740}.status-revision-requested i{background:#d47b4d}.status-completed{background:#e8f5ed;color:#52845f}.status-completed i{background:#5ca476}.status-declined{background:#f9ecea;color:#a66560}.status-declined i{background:#c5726a}.crm-project-meta,.crm-project-ownership{display:flex;flex-wrap:wrap;gap:8px 17px;margin-top:12px;color:#8d8780;font-size:8px}.crm-project-meta span,.crm-project-ownership span{display:inline-flex;align-items:center;gap:5px}.crm-project-meta svg,.crm-project-ownership svg{flex:0 0 auto;color:#b57855}.crm-project-ownership{padding-top:10px;border-top:1px solid #f2f0ed}.crm-project-ownership strong{color:#544f49;font-weight:650}.crm-project-submission{display:grid;gap:5px;margin-top:11px;padding:10px 11px;border:1px solid #e7efe8;border-radius:8px;background:#f8fcf8;color:#817b74;font-size:9px}.crm-project-submission strong{color:#4b7655}.crm-project-submission p{margin:0;color:#625e58;line-height:1.55;white-space:pre-wrap}.crm-project-submission a,.crm-project-full-description a{display:inline-flex;width:max-content;align-items:center;gap:5px;color:#bd6036;text-decoration:none}.crm-project-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:7px;margin-top:12px;padding-top:11px;border-top:1px solid #f2f0ed}.crm-project-actions .crm-primary-button,.crm-project-actions .crm-secondary-button,.crm-project-actions .crm-danger-button{min-height:30px;padding:0 9px;font-size:8px}.crm-danger-button{display:inline-flex;min-height:30px;align-items:center;justify-content:center;padding:0 9px;border:1px solid #f0d9d5;border-radius:7px;background:#fff8f6;color:#b7594e;font-size:8px;font-weight:650;cursor:pointer}.crm-project-assign{display:grid;gap:4px;color:#878078;font-size:8px}.crm-project-assign select{min-width:190px;height:30px;padding:0 8px;border:1px solid #e8e5e1;border-radius:7px;background:#fff;color:#514c46;font:inherit;font-size:8px}.crm-project-empty{display:grid;justify-items:center;gap:7px;padding:46px 15px;color:#aaa39c;text-align:center}.crm-project-empty>strong{color:#57524c;font-size:11px}.crm-project-empty p{margin:0;color:#99938c;font-size:9px}.crm-project-modal,.crm-project-details-modal{width:min(760px,100%);max-height:90vh;overflow-y:auto}.crm-project-modal .crm-contact-form{grid-template-columns:repeat(2,minmax(0,1fr))}.crm-project-modal .crm-contact-form input,.crm-project-modal .crm-contact-form select,.crm-project-modal .crm-contact-form textarea,.crm-contact-form select,.crm-contact-form textarea{width:100%;min-width:0;padding:9px 10px;border:1px solid #e8e5e1;border-radius:7px;outline:0;background:#fff;color:#393632;font:inherit;font-size:10px}.crm-project-modal .crm-contact-form input,.crm-project-modal .crm-contact-form select,.crm-contact-form select{height:37px;padding-top:0;padding-bottom:0}.crm-project-modal .crm-contact-form textarea,.crm-contact-form textarea{resize:vertical}.crm-project-modal .crm-contact-form input:focus,.crm-project-modal .crm-contact-form select:focus,.crm-project-modal .crm-contact-form textarea:focus,.crm-contact-form select:focus,.crm-contact-form textarea:focus{border-color:#dc9167;box-shadow:0 0 0 3px #df78471c}.crm-project-modal .crm-form-wide,.crm-project-modal .crm-form-actions{grid-column:1/-1}.crm-project-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin-top:18px;border:1px solid #efedea;border-radius:9px;overflow:hidden}.crm-project-detail-grid>div{display:grid;align-content:start;gap:5px;min-height:65px;padding:10px;border-right:1px solid #efedea;border-bottom:1px solid #efedea}.crm-project-detail-grid>div:nth-child(3n){border-right:0}.crm-project-detail-grid>div:nth-last-child(-n+3){border-bottom:0}.crm-project-detail-grid span,.crm-project-detail-grid small{color:#99928a;font-size:8px}.crm-project-detail-grid strong{color:#514c46;font-size:9px;overflow-wrap:anywhere}.crm-project-full-description{margin-top:13px;padding:12px;border-radius:8px;background:#faf9f7}.crm-project-full-description>strong{color:#514c46;font-size:9px}.crm-project-full-description p{margin:6px 0 0;color:#736d66;font-size:9px;line-height:1.6;white-space:pre-wrap}.crm-project-timeline-heading{display:flex;align-items:center;justify-content:space-between;margin-top:18px;padding-bottom:8px;border-bottom:1px solid #efedea}.crm-project-timeline-heading h3{margin:0;color:#403c37;font-size:11px}.crm-project-timeline-heading span{color:#99928a;font-size:8px}.crm-project-timeline{display:grid;gap:0;margin:0;padding:9px 0 0;list-style:none}.crm-project-timeline li{position:relative;display:grid;grid-template-columns:12px 1fr;gap:9px;padding:8px 0}.crm-project-event-dot{width:8px;height:8px;margin-top:3px;border-radius:50%;background:#df7847;box-shadow:0 0 0 3px #fff0e7}.crm-project-timeline li>div{display:grid;gap:4px}.crm-project-timeline li strong{color:#514c46;font-size:9px;text-transform:capitalize}.crm-project-timeline li p{margin:0;color:#77716b;font-size:9px;line-height:1.5;white-space:pre-wrap}.crm-project-timeline li small{color:#a09a93;font-size:8px}
 .crm-project-heading-actions{display:flex;align-items:center;gap:8px}.crm-project-heading-actions .crm-secondary-button,.crm-project-heading-actions .crm-primary-button{min-height:37px}.crm-project-refreshing{animation:crm-project-spin .8s linear infinite}.crm-project-meta .is-overdue{color:#b7574c}.crm-project-meta .is-overdue svg{color:#b7574c}@keyframes crm-project-spin{to{transform:rotate(360deg)}}
@@ -523,8 +519,7 @@
   .crm-secondary-button,
   .crm-search input,
   .crm-quote-filters select,
-  .crm-quote-list-controls select,
-  .crm-blog-filters > select {
+  .crm-quote-list-controls select {
     font-size: 0.8125rem;
   }
 
@@ -536,8 +531,7 @@
 
   .crm-search,
   .crm-quote-filters select,
-  .crm-quote-list-controls select,
-  .crm-blog-filters > select {
+  .crm-quote-list-controls select {
     min-height: 2.375rem;
   }
 
@@ -546,14 +540,12 @@
     min-width: 0;
   }
 
-  .crm-quote-filters .crm-search,
-  .crm-blog-filters .crm-search {
+  .crm-quote-filters .crm-search {
     width: clamp(12rem, 17vw, 17rem);
   }
 
   .crm-project-heading-actions,
   .crm-quote-filters,
-  .crm-blog-filters,
   .crm-quote-list-controls,
   .crm-quote-status-filters,
   .crm-project-filters {
@@ -655,14 +647,12 @@
 
   .crm-table td,
   .crm-table-person strong,
-  .crm-quote-table td > strong,
-  .crm-blog-title-cell strong {
+  .crm-quote-table td > strong {
     font-size: 0.8125rem;
   }
 
   .crm-table-person small,
-  .crm-quote-table td > small,
-  .crm-blog-title-cell small {
+  .crm-quote-table td > small {
     font-size: 0.75rem;
   }
 
@@ -671,19 +661,11 @@
     white-space: nowrap;
   }
 
-  .crm-table-person > span:last-child,
-  .crm-blog-title-cell,
-  .crm-blog-title-cell > span:last-child {
+  .crm-table-person > span:last-child {
     min-width: 0;
   }
 
-  .crm-blog-title-cell strong {
-    max-width: none;
-    white-space: normal;
-  }
-
-  .crm-quote-actions,
-  .crm-blog-row-actions {
+  .crm-quote-actions {
     flex-wrap: wrap;
   }
 
@@ -916,9 +898,6 @@
   max-height: 100%;
   min-width: 0;
   overscroll-behavior: contain;
-}
-
-.crm-modal-backdrop > .crm-modal:not(.crm-blog-editor-modal) {
   overflow-y: auto;
 }
 
@@ -997,7 +976,6 @@
   }
 
   .crm-quote-actions button,
-  .crm-blog-row-actions button,
   .crm-employee-actions-trigger {
     min-width: 40px;
     min-height: 40px;
@@ -1082,17 +1060,14 @@
   }
 }
 
-.crm-editor-body { min-width: 0; margin: 0; border: 0; padding: 0; }
-.crm-editor-body > legend { margin-bottom: 8px; font-weight: 650; }
-.crm-editor-body > label > textarea { width: 100%; min-height: 240px; padding: 12px; border: 1px solid #e8e5e1; border-radius: 8px; resize: vertical; }
 .crm-visual-editor { min-width: 0; border: 1px solid #e8e5e1; border-radius: 12px; background: #fff; }
 .crm-visual-editor:focus-within { border-color: #dc9167; }
-.crm-visual-toolbar, .crm-editor-detail, .crm-editor-recovery, .crm-editor-history {
+.crm-visual-toolbar, .crm-editor-detail {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px;
 }
 .crm-visual-toolbar, .crm-editor-detail, .crm-editor-outline { border-bottom: 1px solid #e8e5e1; background: #faf8f6; }
 .crm-visual-toolbar:first-child { border-radius: 11px 11px 0 0; }
-.crm-visual-toolbar > button, .crm-visual-toolbar > select, .crm-editor-detail input, .crm-blog-editor-tabs > select {
+.crm-visual-toolbar > button, .crm-visual-toolbar > select, .crm-editor-detail input {
   min-height: 36px; max-width: 100%; border: 1px solid #e8e5e1; border-radius: 6px; padding: 4px 8px; background: #fff; color: #514c46; font-size: 12px;
 }
 .crm-visual-toolbar > button:hover, .crm-visual-toolbar > button[aria-pressed="true"] { border-color: #dc9167; background: #faeae0; }
@@ -1102,12 +1077,6 @@
 .crm-editor-count { margin: 0; padding: 8px 12px; border-top: 1px solid #e8e5e1; color: #706961; font-size: 11px; }
 .crm-editor-outline { display: grid; gap: 4px; padding: 8px; }
 .crm-editor-outline button { text-align: left; }
-.crm-editor-history { max-height: 140px; overflow: auto; }
-.crm-blog-preview-frame { margin: 0 auto; }
-.crm-blog-preview-frame.preview-tablet { max-width: 768px; }
-.crm-blog-preview-frame.preview-phone { max-width: 390px; }
-.crm-blog-editor-tabs { flex-wrap: wrap; }
-.crm-blog-editor-tabs > small { margin-inline-start: auto; color: #706961; }
 .blog-rich-content { overflow-wrap: anywhere; }
 .blog-rich-content img { max-width: 100%; height: auto; margin-block: 12px; border-radius: 8px; }
 .blog-rich-content .blog-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 8px; margin-block: 12px; }
@@ -1775,14 +1744,6 @@
   }
 }
 
-.crm-responsive-table.crm-blog-table {
-  min-width: 0;
-}
-
-.crm-responsive-table .crm-blog-title-cell {
-  min-width: 0;
-}
-
 @media (max-width: 1050px) {
   .crm-responsive-table,
   .crm-responsive-table tbody {
@@ -1837,10 +1798,6 @@
     width: auto;
   }
 
-  .crm-responsive-table .crm-blog-row-actions button {
-    min-height: 44px;
-    min-width: 44px;
-  }
 }
 
 @media (max-width: 1050px), (max-width: 1440px) and (hover: none) and (pointer: coarse) {

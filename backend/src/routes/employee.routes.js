@@ -1,3 +1,4 @@
+import { claimQualifications, cleanFiles, documentIds, hasFile, queueFileCleanup, readFileBytes, withPrivateFiles } from '../services/private-file.service.js';
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
@@ -121,8 +122,24 @@ const editEmployeeSchema = detailsSchema.partial().extend({
   removeProfileImage: z.boolean().optional(),
 });
 
-function saveWithPhoto(file, transaction, save) {
-  return withDirectoryPhoto(file, 'employee', (photo) => transaction((session) => save(session, photo)));
+async function storeLetter(update, store) {
+  const { offerLetterPdf, ...fields } = update;
+  if (offerLetterPdf) fields.offerLetterPdfFile = await store('offerLetterPdf', offerLetterPdf);
+  return fields;
+}
+
+function saveWithPhoto(file, transaction, save, slips = [], preparedLetter = {}) {
+  return withDirectoryPhoto(file, 'employee', (photo) => withPrivateFiles(async (store) => {
+    const letter = await storeLetter(preparedLetter, store);
+    const uploads = [];
+    for (const slip of slips) {
+      if (!salarySlipExtensions.has(slip.mimetype)) {
+        throw new HttpError(415, 'INVALID_SALARY_SLIP_TYPE', 'Upload previous salary slips as PDF, JPG, or PNG.');
+      }
+      uploads.push({ mime: slip.mimetype, contentFile: await store('content', slip.buffer) });
+    }
+    return transaction((session) => save(session, photo, uploads, letter));
+  }));
 }
 
 async function appendPreviousSalarySlips(profile, files, session) {
@@ -133,15 +150,8 @@ async function appendPreviousSalarySlips(profile, files, session) {
   if (previousSalarySlipIds(profile).length + files.length > maxPreviousSalarySlips) {
     throw new HttpError(422, 'TOO_MANY_SALARY_SLIPS', 'You can save up to three previous salary slips per employee.');
   }
-  for (const file of files) {
-    if (!salarySlipExtensions.has(file.mimetype)) {
-      throw new HttpError(415, 'INVALID_SALARY_SLIP_TYPE', 'Upload previous salary slips as PDF, JPG, or PNG.');
-    }
-  }
   const slips = await EmployeePreviousSalarySlip.insertMany(files.map((file) => ({
-    userId: profile.userId,
-    mime: file.mimetype,
-    content: file.buffer,
+    userId: profile.userId, ...file,
   })), { session });
   profile.previousSalarySlipIds.push(...slips.map((slip) => slip._id));
 }
@@ -213,14 +223,15 @@ async function findEmployee(id, { activeOnly = true } = {}) {
 }
 
 async function sendOfferLetterPdf(userId, response) {
-  const profile = await EmployeeDetails.findOne({ userId }).select('employeeId +offerLetterPdf');
-  if (!profile?.offerLetterPdf?.length) {
+  const profile = await EmployeeDetails.findOne({ userId }).select('employeeId +offerLetterPdf +offerLetterPdfFile');
+  if (!hasFile(profile, 'offerLetterPdf')) {
     throw new HttpError(404, 'OFFER_LETTER_NOT_FOUND', 'No offer letter has been issued.');
   }
+  const pdf = await readFileBytes(profile, 'offerLetterPdf');
   response.set('Cache-Control', 'private, no-store')
     .type('application/pdf')
     .set('Content-Disposition', `inline; filename="${offerLetterFilename(profile.employeeId)}"`)
-    .send(Buffer.from(profile.offerLetterPdf));
+    .send(pdf);
 }
 
 async function sendPreviousSalarySlip(userId, requestedId, response) {
@@ -232,10 +243,10 @@ async function sendPreviousSalarySlip(userId, requestedId, response) {
     throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No matching previous salary slip is on file.');
   }
   const slip = id === 'legacy'
-    ? await EmployeeDetails.findById(profile._id).select('previousSalarySlipMime +previousSalarySlip')
-    : await EmployeePreviousSalarySlip.findOne({ _id: id, userId }).select('mime +content');
+    ? await EmployeeDetails.findById(profile._id).select('previousSalarySlipMime +previousSalarySlip +previousSalarySlipFile')
+    : await EmployeePreviousSalarySlip.findOne({ _id: id, userId }).select('mime +content +contentFile');
   const mime = slip?.mime ?? slip?.previousSalarySlipMime;
-  const content = slip?.content ?? slip?.previousSalarySlip;
+  const content = await readFileBytes(slip, id === 'legacy' ? 'previousSalarySlip' : 'content');
   const extension = salarySlipExtensions.get(mime);
   if (!extension || !content?.length) {
     throw new HttpError(404, 'SALARY_SLIP_NOT_FOUND', 'No matching previous salary slip is on file.');
@@ -281,7 +292,10 @@ function offerLetterWorkerOnline(record) {
 
 router.get('/me/offer-letter', authenticate, requireEmployeeAccount, async (request, response) => {
   const profile = await EmployeeDetails.findOne({
-    userId: request.user.id, offerLetterPdf: { $type: 'binData', $ne: Buffer.alloc(0) },
+    userId: request.user.id, $or: [
+      { 'offerLetterPdfFile.publicId': { $type: 'string' } },
+      { offerLetterPdf: { $type: 'binData', $ne: Buffer.alloc(0) } },
+    ],
   }).select('offerLetter.issueDate').lean();
   response.set('Cache-Control', 'private, no-store').json({
     ok: true, data: { available: Boolean(profile), issueDate: profile?.offerLetter?.issueDate ?? null },
@@ -376,7 +390,8 @@ router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, resp
     ).select('_id').lean();
     const details = profileFields(input);
     const photo = request.files?.profileImage?.[0];
-    const { user, profile, files } = await saveWithPhoto(photo, employeeIdTransaction, async (session, directoryPhoto) => {
+    const { user, profile, files } = await saveWithPhoto(photo, employeeIdTransaction, async (session, directoryPhoto, slips, letter) => {
+      await claimQualifications(details.qualifications, [], request.user.id, session);
       const employeeId = await chooseEmployeeId({
         roleId: role._id, joiningDate: input.joiningDate, requestedId: input.employeeId, session,
       });
@@ -397,17 +412,17 @@ router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, resp
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details, directoryPhoto,
         ...(offerLetter && {
-          ...preparedLetter, offerLetterProfile: offerProfile(input.name, details),
+          ...letter, offerLetterProfile: offerProfile(input.name, details),
           offerLetterEmail: { status: 'pending', attempt: 1 },
         }),
       }], { session });
-      if (request.files?.previousSalarySlip?.length) {
-        await appendPreviousSalarySlips(profile, request.files.previousSalarySlip, session);
+      if (slips.length) {
+        await appendPreviousSalarySlips(profile, slips, session);
         await profile.save({ session });
       }
       await rememberDesignation(input.designation, session);
       return { user, profile, files };
-    });
+    }, request.files?.previousSalarySlip, preparedLetter);
     if (!await removeEmployeeFiles(files)) logger.warn('Some previous employee files could not be removed.');
     let employeeDetails = profile;
     const userId = String(user._id);
@@ -523,23 +538,34 @@ async function saveAndSendOfferLetter(user, response, update, previous) {
   const userId = user._id;
   // Retry the same queued job, but never overwrite an edit or a worker claim made while rendering.
   const retry = previous?.offerLetterEmail?.status === 'pending';
-  const profile = await EmployeeDetails.findOneAndUpdate({
-    userId,
-    ...(previous && { _id: previous._id, updatedAt: previous.updatedAt ?? null }),
-    $or: [
-      { 'offerLetterEmail.status': { $ne: 'sending' } },
-      { 'offerLetterEmail.status': 'sending', 'offerLetterEmail.startedAt': { $lt: offerLetterTimeoutCutoff() } },
-    ],
-  }, {
-    $set: {
-      ...update, 'offerLetterEmail.status': 'pending', 'offerLetterEmail.lastError': '',
-      'offerLetterEmail.sentAt': null, 'offerLetterEmail.startedAt': null,
-    },
-    ...(!retry && { $inc: { 'offerLetterEmail.attempt': 1 } }),
-  }, { returnDocument: 'after' });
-  if (!profile) {
-    throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The employee record changed or the letter is being sent. Reopen the offer letter to check its status.');
-  }
+  const { profile, oldId } = await withPrivateFiles(async (store) => {
+    const fields = await storeLetter(update, store);
+    return User.db.transaction(async (session) => {
+      const current = await EmployeeDetails.findOneAndUpdate({
+        userId,
+        ...(previous && { _id: previous._id, updatedAt: previous.updatedAt ?? null }),
+        $or: [
+          { 'offerLetterEmail.status': { $ne: 'sending' } },
+          { 'offerLetterEmail.status': 'sending', 'offerLetterEmail.startedAt': { $lt: offerLetterTimeoutCutoff() } },
+        ],
+      }, {
+        $set: {
+          ...fields, 'offerLetterEmail.status': 'pending', 'offerLetterEmail.lastError': '',
+          'offerLetterEmail.sentAt': null, 'offerLetterEmail.startedAt': null,
+        },
+        ...(fields.offerLetterPdfFile && { $unset: { offerLetterPdf: '' } }),
+        ...(!retry && { $inc: { 'offerLetterEmail.attempt': 1 } }),
+      }, { session, returnDocument: 'before' }).select('offerLetterEmail +offerLetterPdfFile');
+      if (!current) {
+        throw new HttpError(409, 'OFFER_LETTER_PENDING', 'The employee record changed or the letter is being sent. Reopen the offer letter to check its status.');
+      }
+      const oldId = fields.offerLetterPdfFile && current.offerLetterPdfFile?.publicId;
+      await queueFileCleanup([oldId], session);
+      const profile = await EmployeeDetails.findById(current._id).select('offerLetterEmail').session(session);
+      return { profile, oldId };
+    });
+  });
+  await cleanFiles([oldId]);
   const { attempt } = profile.offerLetterEmail;
   const job = await dispatchOfferLetter(userId, attempt);
   if (retry) {
@@ -573,12 +599,12 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
     await checkDelegatedTitle(request, input.designation);
     const transaction = input.employeeId !== undefined || input.joiningDate || input.email
       ? employeeIdTransaction : (work) => User.db.transaction(work);
-    const { user, details, files, releasedEmployeeNumber } = await saveWithPhoto(photo, transaction, async (session, directoryPhoto) => {
+    const { user, details, files, releasedEmployeeNumber } = await saveWithPhoto(photo, transaction, async (session, directoryPhoto, slips) => {
       const employeeRole = await Role.findOne({ name: 'Employee' }).select('_id').session(session).lean();
       const user = employeeRole && await User.findOne({ _id: request.params.id, deletedAt: null, roles: employeeRole._id })
         .select('+passwordHash +employeeInvite').session(session);
       if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
-      const existing = await EmployeeDetails.findOne({ userId: user._id }).session(session);
+      const existing = await EmployeeDetails.findOne({ userId: user._id }).select('+previousSalarySlipFile').session(session);
       const previousDate = existing?.details?.joiningDate ?? user.employeeProfile?.joiningDate;
       const joiningDate = input.joiningDate ?? previousDate;
       const sequence = employeeSequence(user.employeeId);
@@ -611,8 +637,9 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
       }
       if (input.status) user.isActive = input.status === 'Active';
       const details = existing || new EmployeeDetails({ userId: user._id, details: user.employeeProfile || {} });
+      const removed = [];
       if (directoryPhoto || removeProfileImage) {
-        if (details.directoryPhoto?.publicId) files.push({ images: [details.directoryPhoto.publicId] });
+        if (details.directoryPhoto?.publicId) removed.push(details.directoryPhoto.publicId);
         details.directoryPhoto = directoryPhoto || null;
       }
       details.employeeId = user.employeeId;
@@ -628,23 +655,35 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
         delete profile.employeeId;
         await syncEmployeeId(user, session);
       }
+      if (input.qualifications) {
+        const before = documentIds([...(details.details?.qualifications || []), ...(user.employeeProfile?.qualifications || [])]);
+        removed.push(...await claimQualifications(input.qualifications, before, request.user.id, session));
+        if (user.employeeProfile?.qualifications) {
+          delete user.employeeProfile.qualifications;
+          user.markModified('employeeProfile');
+        }
+      }
       details.details = profile;
-      await appendPreviousSalarySlips(details, request.files?.previousSalarySlip, session);
+      await appendPreviousSalarySlips(details, slips, session);
       if (input.experience?.years === 0) {
+        const previous = await EmployeePreviousSalarySlip.find({ userId: user._id }).select('_id +contentFile').session(session);
+        removed.push(details.previousSalarySlipFile?.publicId, ...previous.map((slip) => slip.contentFile?.publicId));
         await EmployeeDetails.updateOne({ _id: details._id }, {
-          $unset: { previousSalarySlip: '', previousSalarySlipMime: '' },
+          $unset: { previousSalarySlip: '', previousSalarySlipMime: '', previousSalarySlipFile: '' },
         }, { session });
         details.previousSalarySlipMime = undefined;
         details.previousSalarySlipIds = [];
         await EmployeePreviousSalarySlip.deleteMany({ userId: user._id }, { session });
       }
+      files.push({ documents: removed });
+      await queueFileCleanup(removed, session);
       await details.save({ session });
       await saveAccountChanges(user, session);
       if (input.designation) await rememberDesignation(input.designation, session);
       const releasedEmployeeNumber = Number.isSafeInteger(sequence) && sequence !== employeeSequence(user.employeeId)
         ? sequence : undefined;
       return { user, details, files, releasedEmployeeNumber };
-    });
+    }, request.files?.previousSalarySlip);
     if (!await removeEmployeeFiles(files)) logger.warn('Some previous employee files could not be removed.');
     response.json({ ok: true, data: { employee: formatEmployee(user, details), releasedEmployeeNumber } });
   } catch (error) {

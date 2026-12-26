@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshForm, useRefreshRecord, useRefreshState } from './PortalRefresh';
 import PortalAlert, { usePortalConfirm } from './PortalAlert';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,25 +36,25 @@ export default function ProjectManagement({ session, projects = [], initialView,
   const canSubmit = isAdmin || isSales(session);
   const [employees, setEmployees] = useState([]);
   const [registeredClients, setRegisteredClients] = useState([]);
-  const [selectedClientId, setSelectedClientId] = useState('');
-  const [otherClientName, setOtherClientName] = useState('');
-  const [clientCompany, setClientCompany] = useState('');
-  const [clientEmail, setClientEmail] = useState('');
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState(initialView?.status || 'All');
-  const [showCreate, setShowCreate] = useState(canSubmit && Boolean(initialView?.create));
-  const [selected, setSelected] = useState(initialView?.project || null);
+  const [selectedClientId, setSelectedClientId] = useRefreshState('project.selectedClientId', '');
+  const [otherClientName, setOtherClientName] = useRefreshState('project.otherClientName', '');
+  const [clientCompany, setClientCompany] = useRefreshState('project.clientCompany', '');
+  const [clientEmail, setClientEmail] = useRefreshState('project.clientEmail', '');
+  const [search, setSearch] = useRefreshState('project.search', '');
+  const [statusFilter, setStatusFilter] = useRefreshState('project.statusFilter', initialView?.status || 'All');
+  const [showCreate, setShowCreate] = useRefreshState('project.showCreate', canSubmit && Boolean(initialView?.create));
+  const [selected, setSelected] = useRefreshRecord('project.selected', projects, initialView?.project);
   const [notice, setNotice] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
   const [busyId, setBusyId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [revisionProject, setRevisionProject] = useState(null);
-  const [submitProject, setSubmitProject] = useState(null);
-  const [progressProject, setProgressProject] = useState(null);
-  const [createServiceType, setCreateServiceType] = useState('Web Development');
-  const [createAssigneeId, setCreateAssigneeId] = useState('');
-  const [assignmentServiceTypes, setAssignmentServiceTypes] = useState({});
+  const [revisionProject, setRevisionProject] = useRefreshRecord('project.revisionProject', projects);
+  const [submitProject, setSubmitProject] = useRefreshRecord('project.submitProject', projects);
+  const [progressProject, setProgressProject] = useRefreshRecord('project.progressProject', projects);
+  const [createServiceType, setCreateServiceType] = useRefreshState('project.createServiceType', 'Web Development');
+  const [createAssigneeId, setCreateAssigneeId] = useRefreshState('project.createAssigneeId', '');
+  const [assignmentServiceTypes, setAssignmentServiceTypes] = useRefreshState('project.assignmentServiceTypes', {});
 
   const openCreate = () => {
     setSelectedClientId('');
@@ -100,12 +101,6 @@ export default function ProjectManagement({ session, projects = [], initialView,
       listVersion.current += 1;
     };
   }, [loadProjects, session?.role]);
-
-  useEffect(() => {
-    if (!selected) return;
-    const latest = projects.find((project) => project._id === selected._id);
-    if (latest !== selected) setSelected(latest || null);
-  }, [projects, selected]);
 
   const visibleProjects = useMemo(() => projects.filter((project) => {
     const phrase = `${project.title} ${project.clientName} ${project.clientCompany} ${project.clientEmail} ${project.assignedTo?.name || ''} ${project.createdBy?.name || ''}`.toLowerCase();
@@ -261,20 +256,20 @@ export default function ProjectManagement({ session, projects = [], initialView,
       }) : <div className="crm-project-empty"><Activity size={22} /><strong>{projects.length ? 'No projects match these filters.' : isAdmin ? 'No projects yet.' : isSales(session) ? 'No projects submitted yet.' : 'No projects assigned to you yet.'}</strong><p>{canSubmit && !projects.length ? 'Create or submit a project to start tracking client work.' : 'New assignments and updates will appear here.'}</p></div>}</div>
     </section>
 
-    {showCreate && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-project-modal" role="dialog" aria-modal="true" aria-labelledby="create-project-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">PROJECT INTAKE</div><h2 id="create-project-title">{isAdmin ? 'Create client project' : 'Submit a client project'}</h2><p>{isAdmin ? 'Create and optionally assign the project to a delivery team member.' : 'Send the client requirement to admin for review and team assignment.'}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowCreate(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={createProject}>
+    {showCreate && canSubmit && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal crm-project-modal" role="dialog" aria-modal="true" aria-labelledby="create-project-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">PROJECT INTAKE</div><h2 id="create-project-title">{isAdmin ? 'Create client project' : 'Submit a client project'}</h2><p>{isAdmin ? 'Create and optionally assign the project to a delivery team member.' : 'Send the client requirement to admin for review and team assignment.'}</p></div><button className="crm-icon-button" type="button" onClick={() => setShowCreate(false)} aria-label="Close"><X size={18} /></button></div><RefreshForm draftKey="project.create" className="crm-contact-form" onSubmit={createProject}>
       <label>Project name<input name="title" required minLength="2" maxLength="180" placeholder="e.g. Company website redesign" /></label><label>Service team<select name="serviceType" required value={createServiceType} onChange={(event) => { setCreateServiceType(event.target.value); setCreateAssigneeId(''); }}><option>Web Development</option><option>Digital Marketing</option><option>Other</option></select></label>
       <label>Client contact name<select name="clientChoice" required value={selectedClientId} onChange={(event) => { const value = event.target.value; setSelectedClientId(value); const client = registeredClients.find((item) => item.id === value); setOtherClientName(''); setClientCompany(client?.company || ''); setClientEmail(client?.email || ''); }}><option value="" disabled>Select a registered client</option>{registeredClients.map((client) => <option key={client.id} value={client.id}>{client.name}{client.company ? ` · ${client.company}` : ''}</option>)}<option value="other">Others (unregistered client)</option></select></label>
       {selectedClientId === 'other' ? <label>Contact name<input name="clientName" required minLength="2" value={otherClientName} onChange={(event) => setOtherClientName(event.target.value)} placeholder="Client contact name" /></label> : <input type="hidden" name="clientName" value={registeredClients.find((client) => client.id === selectedClientId)?.name || ''} />}
       <label>Client company<input name="clientCompany" value={clientCompany} onChange={(event) => setClientCompany(event.target.value)} readOnly={Boolean(selectedClientId && selectedClientId !== 'other')} placeholder="Company or business name" /></label><label>Client email<input name="clientEmail" type="email" value={clientEmail} onChange={(event) => setClientEmail(event.target.value)} readOnly={Boolean(selectedClientId && selectedClientId !== 'other')} placeholder="client@company.com" /></label><label>Estimated project value (₹)<input name="estimatedValue" type="number" min="0" step="0.01" defaultValue="0" /></label>
       <label>Expected submission date<input name="dueDate" type="date" required min={new Date().toISOString().slice(0, 10)} defaultValue={todayInput()} /></label>{isAdmin && <label>Assign employee (optional)<select name="assignedTo" value={createAssigneeId} onChange={(event) => setCreateAssigneeId(event.target.value)}><option value="">Leave unassigned for now</option>{createAssignees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.email}{employee.designation ? ` · ${employee.designation}` : ''}</option>)}</select><small>Only active employees matching the selected service team are listed.</small></label>}
       <label className="crm-form-wide">Project brief and client requirements<textarea name="description" rows="4" maxLength="10000" placeholder="Scope, goals, important requirements, and context…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowCreate(false)}>Cancel</button><button className="crm-primary-button" disabled={submitting} type="submit"><Plus size={15} />{submitting ? 'Saving…' : isAdmin ? 'Create project' : 'Submit to admin'}</button></div>
-    </form></section></div>}
+    </RefreshForm></section></div>}
 
-    {submitProject && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="submit-work-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{submitProject.title}</div><h2 id="submit-work-title">Submit work to admin</h2><p>This creates a timestamped delivery record for the project.</p></div><button className="crm-icon-button" type="button" onClick={() => setSubmitProject(null)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={submitWork}><label className="crm-form-wide">Work completed and handoff notes<textarea name="notes" rows="5" required minLength="2" maxLength="5000" placeholder="Summarize what is complete and anything the reviewer should know…" /></label><label className="crm-form-wide">Deliverable link (optional)<input name="deliverableUrl" type="url" maxLength="2000" placeholder="https://…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setSubmitProject(null)}>Cancel</button><button className="crm-primary-button" disabled={submitting} type="submit"><Send size={15} />{submitting ? 'Submitting…' : 'Submit for review'}</button></div></form></section></div>}
+    {submitProject && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="submit-work-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{submitProject.title}</div><h2 id="submit-work-title">Submit work to admin</h2><p>This creates a timestamped delivery record for the project.</p></div><button className="crm-icon-button" type="button" onClick={() => setSubmitProject(null)} aria-label="Close"><X size={18} /></button></div><RefreshForm draftKey={'project.submit.' + submitProject._id} className="crm-contact-form" onSubmit={submitWork}><label className="crm-form-wide">Work completed and handoff notes<textarea name="notes" rows="5" required minLength="2" maxLength="5000" placeholder="Summarize what is complete and anything the reviewer should know…" /></label><label className="crm-form-wide">Deliverable link (optional)<input name="deliverableUrl" type="url" maxLength="2000" placeholder="https://…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setSubmitProject(null)}>Cancel</button><button className="crm-primary-button" disabled={submitting} type="submit"><Send size={15} />{submitting ? 'Submitting…' : 'Submit for review'}</button></div></RefreshForm></section></div>}
 
-    {progressProject && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="progress-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{progressProject.title}</div><h2 id="progress-title">Log a progress update</h2><p>Admins can see this note and its exact timestamp in the activity history.</p></div><button className="crm-icon-button" type="button" onClick={() => setProgressProject(null)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={submitProgress}><label className="crm-form-wide">What are you working on?<textarea name="message" rows="4" required minLength="2" maxLength="2000" placeholder="Describe completed milestones, current work, blockers, or next steps…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setProgressProject(null)}>Cancel</button><button className="crm-primary-button" disabled={submitting} type="submit"><Activity size={15} />{submitting ? 'Saving…' : 'Save progress update'}</button></div></form></section></div>}
+    {progressProject && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="progress-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{progressProject.title}</div><h2 id="progress-title">Log a progress update</h2><p>Admins can see this note and its exact timestamp in the activity history.</p></div><button className="crm-icon-button" type="button" onClick={() => setProgressProject(null)} aria-label="Close"><X size={18} /></button></div><RefreshForm draftKey={'project.progress.' + progressProject._id} className="crm-contact-form" onSubmit={submitProgress}><label className="crm-form-wide">What are you working on?<textarea name="message" rows="4" required minLength="2" maxLength="2000" placeholder="Describe completed milestones, current work, blockers, or next steps…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setProgressProject(null)}>Cancel</button><button className="crm-primary-button" disabled={submitting} type="submit"><Activity size={15} />{submitting ? 'Saving…' : 'Save progress update'}</button></div></RefreshForm></section></div>}
 
-    {revisionProject && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="revision-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{revisionProject.title}</div><h2 id="revision-title">Request a revision</h2><p>Tell the assigned employee what needs attention.</p></div><button className="crm-icon-button" type="button" onClick={() => setRevisionProject(null)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={(event) => { event.preventDefault(); const message = String(new FormData(event.currentTarget).get('message') || '').trim(); void changeStatus(revisionProject, 'Revision Requested', message); }}><label className="crm-form-wide">Revision notes<textarea name="message" required minLength="2" maxLength="2000" rows="4" placeholder="Describe the changes needed…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setRevisionProject(null)}>Cancel</button><button className="crm-primary-button" type="submit"><RotateCcw size={15} />Send revision request</button></div></form></section></div>}
+    {revisionProject && isAdmin && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="revision-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">{revisionProject.title}</div><h2 id="revision-title">Request a revision</h2><p>Tell the assigned employee what needs attention.</p></div><button className="crm-icon-button" type="button" onClick={() => setRevisionProject(null)} aria-label="Close"><X size={18} /></button></div><RefreshForm draftKey={'project.revision.' + revisionProject._id} className="crm-contact-form" onSubmit={(event) => { event.preventDefault(); const message = String(new FormData(event.currentTarget).get('message') || '').trim(); void changeStatus(revisionProject, 'Revision Requested', message); }}><label className="crm-form-wide">Revision notes<textarea name="message" required minLength="2" maxLength="2000" rows="4" placeholder="Describe the changes needed…" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setRevisionProject(null)}>Cancel</button><button className="crm-primary-button" type="submit"><RotateCcw size={15} />Send revision request</button></div></RefreshForm></section></div>}
 
     {selected && <ProjectDetails project={selected} onClose={() => setSelected(null)} />}
   </>;

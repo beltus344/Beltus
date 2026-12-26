@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshForm } from './PortalRefresh';
 import PortalAlert from './PortalAlert';
 import DirectoryPhoto from './DirectoryPhoto';
 import styles from './AccountDirectory.module.css';
@@ -72,7 +73,7 @@ export default function ClientForm({ client, invitation = false, canManage = fal
         <button className="crm-icon-button" type="button" onClick={onClose} disabled={saving} aria-label="Close"><X size={18} /></button>
       </div>
       <PortalAlert title="Client could not be saved" message={error} onDismiss={() => setError('')} />
-      <form className="crm-contact-form" onSubmit={submit} aria-busy={saving}>
+      <RefreshForm draftKey="client" className="crm-contact-form" onSubmit={submit} aria-busy={saving}>
         {canManage && <DirectoryPhoto kind="Client" account={client} disabled={saving} />}
         <label>Contact name<input name="name" required minLength="2" maxLength="160" defaultValue={client?.name || ''} placeholder="Client contact name" /></label>
         <label>Company (optional)<input name="company" maxLength="160" defaultValue={client?.company || ''} placeholder="Company name" /></label>
@@ -90,6 +91,6 @@ export default function ClientForm({ client, invitation = false, canManage = fal
           <button type="button" className="crm-secondary-button" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="submit" className="crm-primary-button" disabled={saving}><Building2 size={15} /> {saving ? 'Saving…' : client ? 'Save client' : 'Create client'}</button>
         </div>
-      </form>
+      </RefreshForm>
   </dialog>;
 }

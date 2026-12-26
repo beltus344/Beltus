@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshForm, useRefreshState } from './PortalRefresh';
 import PortalAlert, { usePortalConfirm } from './PortalAlert';
 
 import { useEffect, useState } from 'react';
@@ -108,7 +109,7 @@ function RecordTable({ rows, timezone, onCorrect, onDelete, onMap, addressLookup
 }
 
 function CorrectionForm({ row, busy, onSave, onClose }) {
-  const [reject, setReject] = useState(false);
+  const [reject, setReject] = useRefreshState('attendance.reject', false);
   const isLeave = row.kind === 'leave';
   const dateTime = (value) => value?.slice(0, 16) || '';
   return <section className="crm-panel attendance-panel" aria-label="Attendance correction">
@@ -119,7 +120,7 @@ function CorrectionForm({ row, busy, onSave, onClose }) {
       <p>{row.name} · {row.date}{row.kind ? ` · ${row.kind}` : ''}</p>
     </div>
     {row.reason && <p>Employee reason: {row.reason}</p>}
-    <form className="attendance-form" onSubmit={(event) => {
+    <RefreshForm draftKey="attendance.correction" className="attendance-form" onSubmit={(event) => {
       event.preventDefault();
       const values = new FormData(event.currentTarget);
       const iso = (name) => values.get(name) ? new Date(`${values.get(name)}Z`).toISOString() : undefined;
@@ -135,12 +136,12 @@ function CorrectionForm({ row, busy, onSave, onClose }) {
       </>}
       <label className="attendance-wide">Reason<textarea name="reason" required minLength={3} maxLength={300} rows={2} /></label>
       <div className="attendance-wide"><button type="submit" className="crm-primary-button" disabled={busy}>{busy ? 'Saving…' : 'Save decision'}</button></div>
-    </form>
+    </RefreshForm>
   </section>;
 }
 
 function PolicyForm({ policy, onSave, busy }) {
-  return <form className="crm-panel attendance-panel attendance-form" onSubmit={(event) => {
+  return <RefreshForm draftKey="attendance.settings" className="crm-panel attendance-panel attendance-form" onSubmit={(event) => {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const int = (key) => Number(fields.get(key));
@@ -165,19 +166,25 @@ function PolicyForm({ policy, onSave, busy }) {
     <label className="attendance-wide">Public holidays (YYYY-MM-DD, one per line)<textarea rows={3} name="holidays" defaultValue={policy.holidays.join('\n')} /></label>
     <label className="attendance-checkbox attendance-wide"><input type="checkbox" name="exceptionsEnabled" defaultChecked={policy.exceptionsEnabled} />Allow attendance exception and leave submissions</label>
     <div className="attendance-wide"><button type="submit" className="crm-primary-button" disabled={busy}>Save settings</button></div>
-  </form>;
+  </RefreshForm>;
 }
 
 export default function AttendanceManagement({ readOnly = false, delegateId = null }) {
   const [confirmAction, confirmation] = usePortalConfirm();
-  const [tab, setTab] = useState('Records');
-  const [filters, setFilters] = useState(emptyFilters);
+  const [tab, setTab] = useRefreshState('attendance.tab', 'Records');
+  const [filters, setFilters] = useRefreshState('attendance.filters', emptyFilters);
   const [data, setData] = useState(null);
   const [overview, setOverview] = useState(null);
   const [other, setOther] = useState(null);
-  const [auditPage, setAuditPage] = useState(1);
+  const [auditPage, setAuditPage] = useRefreshState('attendance.auditPage', 1);
   const [version, setVersion] = useState(0);
-  const [correction, setCorrection] = useState(null);
+  const [correction, setCorrection] = useRefreshState('attendance.correction', null, (row) => {
+    if (!row || readOnly) return null;
+    const { _id, userId, date, name, kind, reason, record } = row;
+    return { _id, userId, date, name, kind, reason, record: record && {
+      checkInAt: record.checkInAt, checkOutAt: record.checkOutAt,
+    } };
+  });
   const [point, setPoint] = useState(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -279,7 +286,7 @@ export default function AttendanceManagement({ readOnly = false, delegateId = nu
       {tabs.filter((name) => !readOnly || name !== 'Settings').map((name) => <button key={name} type="button" className={tab === name ? 'crm-primary-button' : 'crm-secondary-button'}
         aria-current={tab === name ? 'page' : undefined} onClick={() => { if (tab !== name) switchTab(name); }}>{name}</button>)}
     </nav>
-    {correction && <CorrectionForm key={correction._id || correction.userId + correction.date} row={correction} busy={busy} onClose={() => setCorrection(null)}
+    {!readOnly && correction && correction.userId !== delegateId && <CorrectionForm key={correction._id || correction.userId + correction.date} row={correction} busy={busy} onClose={() => setCorrection(null)}
       onSave={(payload) => run(async () => { await post('corrections', payload); setCorrection(null); }, 'Attendance decision recorded.')} />}
     {point && <AttendanceMap key={`${point.latitude}:${point.longitude}`} point={point} close={() => setPoint(null)} />}
     {loading && <p role="status">Loading attendance…</p>}
@@ -291,7 +298,7 @@ export default function AttendanceManagement({ readOnly = false, delegateId = nu
           <button type="button" className="crm-secondary-button" disabled={busy} onClick={() => run(() => exportExcel(filters))}>Export Excel</button>
         </div>
       </div>
-      <form key={query} className="attendance-form attendance-filters" onSubmit={(event) => {
+      <RefreshForm draftKey="attendance.filters" key={query} className="attendance-form attendance-filters" onSubmit={(event) => {
         event.preventDefault(); update({ ...Object.fromEntries(new FormData(event.currentTarget)), page: 1 });
       }}>
         <div className="attendance-actions attendance-wide">
@@ -310,7 +317,7 @@ export default function AttendanceManagement({ readOnly = false, delegateId = nu
         <label>Search<input name="search" defaultValue={filters.search} maxLength={160} placeholder="Name, ID, or email" /></label>
         <div className="attendance-actions attendance-wide"><button type="submit" className="crm-primary-button"><ListFilter size={16} aria-hidden="true" />Apply filters</button>
           <button type="button" className="crm-secondary-button" disabled={!filters.employee} onClick={() => showEmployee(filters.employee)}>View selected employee month</button></div>
-      </form>
+      </RefreshForm>
       {!loading && <>
         <p>{data.count} results · {formatMinutes(data.summary.minutes)} worked · {data.summary.late} late · {data.summary.absent} absent</p>
         {filters.employee && data.from.endsWith('-01') && !filters.status && !filters.search && data.from.slice(0, 7) === data.to.slice(0, 7) &&

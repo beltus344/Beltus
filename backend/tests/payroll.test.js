@@ -1,3 +1,4 @@
+import { privateStorage, storageEnv } from './private-storage.fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -96,9 +97,9 @@ if (uri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/\?replicaSet=[a-zA-Z0-9-]+$/.test(ur
   throw new Error('Use a disposable loopback MongoDB replica set.');
 }
 
-test('payroll approval, secure portal, delivery retries, filters, and manual confirmation use real transactions', { skip: !uri }, async () => {
+test('payroll approval, secure portal, delivery retries, filters, and manual confirmation use real transactions', { skip: !uri }, async (t) => {
   Object.assign(process.env, {
-    NODE_ENV: 'test', MONGODB_URI: uri, REDIS_URL: '', FRONTEND_ORIGIN: 'http://localhost:3000',
+    ...storageEnv, NODE_ENV: 'test', MONGODB_URI: uri, REDIS_URL: '', FRONTEND_ORIGIN: 'http://localhost:3000',
     JWT_ACCESS_SECRET: 'isolated-test-jwt-credential-32-character-minimum',
     JWT_REFRESH_SECRET: 'isolated-test-refresh-credential-32-character-minimum',
     BREVO_API_KEY: 'test-only', BREVO_SENDER_EMAIL: 'payroll@example.invalid',
@@ -109,7 +110,7 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
   const { Role } = await import('../src/models/role.model.js');
   const { User } = await import('../src/models/user.model.js');
   const { EmployeeDetails } = await import('../src/models/employee-details.model.js');
-  const { PayrollItem, PayrollAudit, PayrollSalary } = await import('../src/models/payroll.model.js');
+  const { PayrollItem, PayrollEntry, PayrollAudit, PayrollSalary } = await import('../src/models/payroll.model.js');
   const { createEmailProcessor } = await import('../src/jobs/processors/email.processor.js');
   const networkFetch = globalThis.fetch;
   let verificationCode;
@@ -120,6 +121,7 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     verificationCode = body.textContent.match(/\b\d{6}\b/)[0];
     return new Response('{}', { status: 201 });
   };
+  const files = await privateStorage(t);
   await mongoose.connect(uri, { dbName: `payroll_test_${randomUUID().replaceAll('-', '')}` });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -169,6 +171,9 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
       currency: 'USD', amount: '2500', description: 'Work travel', expenseDate: '2026-01-04', method: 'Separate', employee: other.id })) expense.set(key, value);
     expense.set('receipt', new Blob(['%PDF-1.7\nreceipt'], { type: 'application/pdf' }), 'receipt.pdf');
     const { id: entryId } = await expect(employee, '/me/expenses', 'POST', expense);
+    const receipt = await PayrollEntry.findById(entryId).select('+receipt +receiptFile');
+    assert.equal(receipt.receipt, undefined);
+    assert.ok(files.has(receipt.receiptFile.publicId));
     expense.set('method', 'Payroll');
     await expect(employee, '/me/expenses', 'POST', expense, 409);
     assert.equal((await request(other, `/me/expenses/${entryId}/receipt`)).status, 404);
@@ -208,6 +213,9 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     assert.equal(employeePdf.headers.get('cache-control'), 'private, no-store');
     assert.match(employeePdf.headers.get('content-disposition'), /^attachment;/);
     const originalPdf = Buffer.from(await employeePdf.arrayBuffer());
+    const stored = await PayrollItem.findById(item._id).select('+pdf +pdfFile');
+    assert.equal(stored.pdf, undefined);
+    assert.deepEqual(files.get(stored.pdfFile.publicId), originalPdf);
     assert.equal((await request(other, `/me/${item._id}/payslip`)).status, 404);
     assert.equal((await request(employee, `/items/${item._id}/payslip`)).status, 403);
     assert.equal((await expect(other, `/me?employee=${employee.id}`)).total, 0);
@@ -375,6 +383,13 @@ test('payroll approval, secure portal, delivery retries, filters, and manual con
     assert.equal(partialRecord.snapshot.payable, Math.round(100000 * 29.5 / 31));
     assert.equal(partialRecord.snapshot.attendance.daysPaid, 29.5);
     assert.deepEqual(partialRecord.snapshot.deductions, [{ label: 'Professional Tax', amount: 0 }]);
+    const { removeEmployeeRecords, removeEmployeeFiles } = await import('../src/services/employee-records.service.js');
+    const roleId = (await Role.findOne({ name: 'Employee' }))._id;
+    const cleanup = await mongoose.connection.transaction((session) => removeEmployeeRecords({ id: employee._id, roleId }, session));
+    assert.ok(files.has(stored.pdfFile.publicId));
+    assert.ok(await removeEmployeeFiles([cleanup]));
+    assert.ok(!files.has(stored.pdfFile.publicId));
+    assert.ok(!files.has(receipt.receiptFile.publicId));
 
   } finally {
     globalThis.fetch = networkFetch;

@@ -1,3 +1,5 @@
+import { cleanFiles, queueFileCleanup, withPrivateFiles } from './private-file.service.js';
+import { lockAccountForWrite } from './account-access.service.js';
 import sharp from 'sharp';
 import { AttendanceAudit, AttendanceException, AttendanceLocation, AttendanceRecord, AttendanceSettings } from '../models/attendance.model.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
@@ -153,10 +155,13 @@ export async function deleteAttendance({ actor, recordId }) {
   await ensureAttendanceIndexes();
   const target = await AttendanceRecord.findById(recordId).select('userId').lean();
   if (!target) return;
-  await AttendanceRecord.db.transaction(async (session) => {
+  const removed = await AttendanceRecord.db.transaction(async (session) => {
     const state = await lockAttendanceEmployee(target.userId, session);
-    const record = await AttendanceRecord.findOneAndDelete({ _id: recordId, userId: target.userId }, { session }).lean();
-    if (!record) return;
+    const record = await AttendanceRecord.findOneAndDelete({ _id: recordId, userId: target.userId }, { session })
+      .select('+checkInPhotoFile +checkInThumbnailFile').lean();
+    if (!record) return [];
+    const ids = [record.checkInPhotoFile?.publicId, record.checkInThumbnailFile?.publicId];
+    await queueFileCleanup(ids, session);
     const now = new Date();
     await AttendanceLocation.deleteMany({ recordId }, { session });
     await AttendanceSettings.updateOne({ _id: state._id }, { $inc: { resetVersion: 1 } }, { session });
@@ -165,7 +170,9 @@ export async function deleteAttendance({ actor, recordId }) {
       userId: record.userId, recordId, action: 'deleted', before: publicRecord(record, now),
       after: null, reason: 'Admin deleted the attendance record', occurredAt: now,
     }], { session });
+    return ids;
   });
+  await cleanFiles(removed);
 }
 
 async function prepareCheckInPhoto(encoded) {
@@ -191,42 +198,52 @@ export async function markAttendance({ employee, action, challenge, location, ph
   const images = action === 'check-in' ? await prepareCheckInPhoto(photo) : null;
   await ensureAttendanceIndexes();
   try {
-    return await AttendanceRecord.db.transaction(async (session) => {
-      const state = await lockAttendanceEmployee(employee.userId, session);
-      if ((state.resetVersion ?? 0) !== (challenge.resetVersion ?? 0)) {
-        throw conflict('An administrator reset your attendance. Start a fresh capture.');
+    return await withPrivateFiles(async (store) => {
+      const saved = {};
+      if (images) {
+        const results = await Promise.allSettled(Object.entries(images).map(async ([field, buffer]) => {
+          saved[field + 'File'] = await store(field, buffer);
+        }));
+        for (const result of results) if (result.status === 'rejected') throw result.reason;
       }
-      const requestField = action === 'check-in' ? 'checkInRequest' : 'checkOutRequest';
-      const existing = await AttendanceRecord.findOne({ userId: employee.userId, [requestField]: challenge.jti }).session(session).lean();
-      if (existing) return publicRecord(existing, now);
-      const policy = await readAttendancePolicy(session);
-      let record;
-      if (action === 'check-in') {
-        const date = attendanceDate(now, policy);
-        if (date !== challenge.date) throw conflict('The attendance date changed. Start a new capture.');
-        const approvedLeave = await AttendanceException.exists({
-          userId: employee.userId, attendanceDate: date, kind: 'leave', status: 'approved',
-        }).session(session);
-        if (approvedLeave) throw conflict('Approved leave is already recorded for this date.');
-        [record] = await AttendanceRecord.create([{
-          userId: employee.userId, employeeId: employee.employeeId, department: attendanceDepartment,
-          attendanceDate: date, timezone: policy.timezone, schedule: scheduleOf(policy), open: true,
-          checkInAt: now, checkInPhotoAt: now, ...images,
-          checkInRequest: challenge.jti, checkInMethod: 'browser-face-detection', noticeVersion,
+      return AttendanceRecord.db.transaction(async (session) => {
+        await lockAccountForWrite(employee.userId, session);
+        const state = await lockAttendanceEmployee(employee.userId, session);
+        if ((state.resetVersion ?? 0) !== (challenge.resetVersion ?? 0)) {
+          throw conflict('An administrator reset your attendance. Start a fresh capture.');
+        }
+        const requestField = action === 'check-in' ? 'checkInRequest' : 'checkOutRequest';
+        const existing = await AttendanceRecord.findOne({ userId: employee.userId, [requestField]: challenge.jti }).session(session).lean();
+        if (existing) return publicRecord(existing, now);
+        const policy = await readAttendancePolicy(session);
+        let record;
+        if (action === 'check-in') {
+          const date = attendanceDate(now, policy);
+          if (date !== challenge.date) throw conflict('The attendance date changed. Start a new capture.');
+          const approvedLeave = await AttendanceException.exists({
+            userId: employee.userId, attendanceDate: date, kind: 'leave', status: 'approved',
+          }).session(session);
+          if (approvedLeave) throw conflict('Approved leave is already recorded for this date.');
+          [record] = await AttendanceRecord.create([{
+            userId: employee.userId, employeeId: employee.employeeId, department: attendanceDepartment,
+            attendanceDate: date, timezone: policy.timezone, schedule: scheduleOf(policy), open: true,
+            checkInAt: now, checkInPhotoAt: now, ...saved,
+            checkInRequest: challenge.jti, checkInMethod: 'browser-face-detection', noticeVersion,
+          }], { session });
+        } else {
+          const active = await AttendanceRecord.findOne({ _id: challenge.record, userId: employee.userId, open: true }).session(session);
+          if (!active) throw conflict('There is no matching open check-in.');
+          if (now < active.checkInAt) throw conflict('The check-out time is earlier than the check-in.');
+          active.set({ checkOutAt: now, open: false, checkOutRequest: challenge.jti, checkOutMethod: 'browser-face-detection',
+            workingDurationMinutes: workDuration(active.checkInAt, now, active.schedule.breakMinutes) });
+          record = await active.save({ session });
+        }
+        await AttendanceLocation.create([{
+          recordId: record.id, userId: employee.userId, action, point: location,
+          expiresAt: new Date(+now + policy.locationRetentionDays * 86400000),
         }], { session });
-      } else {
-        const active = await AttendanceRecord.findOne({ _id: challenge.record, userId: employee.userId, open: true }).session(session);
-        if (!active) throw conflict('There is no matching open check-in.');
-        if (now < active.checkInAt) throw conflict('The check-out time is earlier than the check-in.');
-        active.set({ checkOutAt: now, open: false, checkOutRequest: challenge.jti, checkOutMethod: 'browser-face-detection',
-          workingDurationMinutes: workDuration(active.checkInAt, now, active.schedule.breakMinutes) });
-        record = await active.save({ session });
-      }
-      await AttendanceLocation.create([{
-        recordId: record.id, userId: employee.userId, action, point: location,
-        expiresAt: new Date(+now + policy.locationRetentionDays * 86400000),
-      }], { session });
-      return publicRecord(record, now);
+        return publicRecord(record, now);
+      });
     });
   } catch (error) {
     if (error.code !== 11000) throw error;

@@ -1,3 +1,4 @@
+import { cleanFiles, queueFileCleanup } from '../services/private-file.service.js';
 import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
@@ -5,7 +6,7 @@ import { z } from 'zod';
 import { authenticate, requirePermission } from '../middleware/authenticate.js';
 import { upload, verifyFileSignatures } from '../middleware/upload.js';
 import { logger } from '../config/logger.js';
-import { directoryFormBody, removeDirectoryPhotos, withDirectoryPhoto } from '../services/directory-photo.service.js';
+import { directoryFormBody, withDirectoryPhoto } from '../services/directory-photo.service.js';
 import { removeClientRecords } from '../services/client-records.service.js';
 import { ClientDetails } from '../models/client-details.model.js';
 import { Role } from '../models/role.model.js';
@@ -120,7 +121,7 @@ async function releasePreviouslyDeletedClientEmail(email, roleId) {
 
   const photos = await User.db.transaction((session) =>
     removeClientRecords({ id: existing._id, roleId, email, deletedAt: existing.deletedAt }, session));
-  if (!await removeDirectoryPhotos(photos)) logger.warn('Could not remove an old client photo.');
+  if (!await cleanFiles(photos)) logger.warn('Could not remove an old client photo.');
 }
 
 // Employees can still register clients using the existing JSON form. Directory photos are admin-managed.
@@ -245,11 +246,12 @@ router.patch('/:id', ...clientUpload, async (request, response, next) => {
         }
         if (input.status) user.isActive = input.status === 'Active';
         const details = await saveClientProfile(user, input, { directoryPhoto, session });
+        if (existing?.directoryPhoto) await queueFileCleanup([existing.directoryPhoto.publicId], session);
         return { client: formatClient(user, details, true), previous: existing?.directoryPhoto?.publicId };
       };
       return directoryPhoto !== undefined ? User.db.transaction(save) : save();
     });
-    if (previous && !await removeDirectoryPhotos([previous])) logger.warn('Could not remove a previous client photo.');
+    if (previous && !await cleanFiles([previous])) logger.warn('Could not remove a previous client photo.');
     response.json({ ok: true, data: { client } });
   } catch (error) {
     if (error?.code === 11000) return next(new HttpError(409, 'CLIENT_EXISTS', 'An account already exists with that email.'));
@@ -263,7 +265,7 @@ router.delete('/:id', async (request, response) => {
   if (!clientRole) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Client account was not found.');
   const photos = await User.db.transaction((session) =>
     removeClientRecords({ id, roleId: clientRole._id }, session));
-  const fileCleanupFailed = !await removeDirectoryPhotos(photos);
+  const fileCleanupFailed = !await cleanFiles(photos);
   if (fileCleanupFailed) logger.warn('Could not remove a deleted client photo.');
   response.json({ ok: true, data: { deleted: true, fileCleanupFailed } });
 });

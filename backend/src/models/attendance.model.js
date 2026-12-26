@@ -1,3 +1,4 @@
+import { privateFile } from './private-file.schema.js';
 import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
@@ -11,7 +12,9 @@ const recordSchema = new Schema({
   timezone: { type: String, required: true },
   checkInAt: { type: Date, required: true },
   checkInPhotoAt: Date,
+  checkInPhotoFile: privateFile,
   checkInPhoto: { type: Buffer, select: false },
+  checkInThumbnailFile: privateFile,
   checkInThumbnail: { type: Buffer, select: false },
   checkOutAt: Date,
   open: { type: Boolean, required: true },

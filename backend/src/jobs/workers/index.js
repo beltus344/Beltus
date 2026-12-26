@@ -1,3 +1,4 @@
+import { reportFileWorkerReady } from '../../services/private-file-migration.service.js';
 import Redis from 'ioredis';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -50,8 +51,11 @@ export async function startWorkers({ manageDatabase = true } = {}) {
   logger.info('BullMQ workers started', { queues: Object.values(QUEUE_NAMES) });
   let payrollSweep;
   const sweepPayslips = () => {
-    payrollSweep ??= Promise.allSettled([enqueuePendingPayslips(), enqueuePendingClientEmails(), enqueuePendingEmployeeInvitations()]).then((results) => {
-      if (results.some(({ status }) => status === 'rejected')) logger.error('Pending email queue reconciliation failed.');
+    payrollSweep ??= Promise.allSettled([
+      enqueuePendingPayslips(), enqueuePendingClientEmails(), enqueuePendingEmployeeInvitations(),
+      isReady() && reportFileWorkerReady(),
+    ]).then((results) => {
+      if (results.some(({ status }) => status === 'rejected')) logger.error('Worker maintenance will retry.');
     }).finally(() => { payrollSweep = undefined; });
   };
   const payrollTimer = setInterval(sweepPayslips, 30_000);

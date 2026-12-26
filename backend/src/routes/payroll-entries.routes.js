@@ -1,3 +1,5 @@
+import { readFileBytes } from '../services/private-file.service.js';
+import { lockAccountForWrite } from '../services/account-access.service.js';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
@@ -25,7 +27,7 @@ async function createEntry(request, response, employee, self) {
   if (entry.sourcePayrollId && entry.kind === 'reimbursement') throw payrollError(422, 'Use a bonus or deduction to make a payroll correction.');
   if (entry.kind !== 'reimbursement' && (entry.method === 'Separate' || request.file || entry.expenseDate)) throw payrollError(422, 'Only reimbursements can include a receipt or be paid separately.');
   const actor = await actorFor(request);
-  const id = await transaction(async (session) => {
+  const id = await transaction(async (session, store) => {
     if (!self && !(await employeeDirectory([employee], session)).length) throw payrollError(404, 'Active employee not found.');
     if (entry.sourcePayrollId) {
       const original = await PayrollItem.findOne({ _id: entry.sourcePayrollId, employee, period: { $lt: entry.period },
@@ -38,8 +40,10 @@ async function createEntry(request, response, employee, self) {
     if (receiptId && await PayrollEntry.exists({ _id: receiptId }).session(session)) {
       throw payrollError(409, 'A reimbursement already exists for this receipt, date and amount.');
     }
+    const receiptFile = request.file && await store('receipt', request.file.buffer);
+    await lockAccountForWrite(employee, session);
     const record = await new PayrollEntry({ ...entry, employee, ...(receiptId && { _id: receiptId }), status: 'Pending Approval', createdBy: actor.id,
-      ...(request.file && { receipt: request.file.buffer, receiptType: request.file.mimetype }),
+      ...(request.file && { receiptFile, receiptType: request.file.mimetype }),
     }).save({ session });
     await audit(actor, `${entry.kind}.created`, record.id, null, { ...entry, employee, status: record.status }, session);
     return record.id;
@@ -73,11 +77,12 @@ payrollEntries.get('/entries', permit('read', 'prepare', 'approve', 'pay'), (req
 payrollEntries.get('/me/expenses', async (request, response) => listEntries(request, response, await ownEmployee(request)));
 
 async function receipt(request, response, employee) {
-  const entry = await PayrollEntry.findOne({ _id: objectId.parse(request.params.id), ...(employee && { employee }) }).select('receiptType +receipt');
-  if (!entry?.receipt) throw payrollError(404, 'Receipt not found.');
+  const entry = await PayrollEntry.findOne({ _id: objectId.parse(request.params.id), ...(employee && { employee }) }).select('receiptType +receipt +receiptFile');
+  const bytes = await readFileBytes(entry, 'receipt');
+  if (!bytes) throw payrollError(404, 'Receipt not found.');
   const extension = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png',
     'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' }[entry.receiptType];
-  response.type(entry.receiptType).set('Content-Disposition', `attachment; filename="expense-receipt.${extension}"`).send(entry.receipt);
+  response.type(entry.receiptType).set('Content-Disposition', `attachment; filename="expense-receipt.${extension}"`).send(bytes);
 }
 payrollEntries.get('/entries/:id/receipt', permit('read', 'approve'), (request, response) => receipt(request, response));
 payrollEntries.get('/me/expenses/:id/receipt', async (request, response) => receipt(request, response, await ownEmployee(request)));
@@ -131,7 +136,7 @@ const advanceInput = z.object({
 payrollEntries.post('/advances', permit('prepare'), async (request, response) => {
   const data = advanceInput.parse(request.body);
   const actor = await actorFor(request);
-  const id = await transaction(async (session) => {
+  const id = await transaction(async (session, store) => {
     if (!(await employeeDirectory([data.employee], session)).length) throw payrollError(404, 'Active employee not found.');
     const record = await new PayrollAdvance({ ...data, createdBy: actor.id, status: 'Pending Approval' }).save({ session });
     await audit(actor, 'advance.created', record.id, null, data, session);

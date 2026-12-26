@@ -1,379 +1,321 @@
 'use client';
 
-import PortalAlert, { usePortalConfirm } from './PortalAlert';
-
+import { useRefreshState } from './PortalRefresh';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Eye, FileText, ImagePlus, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import Image from 'next/image';
+import {
+  ArrowDownWideNarrow, ArrowUpRight, CalendarDays, CalendarClock, ChevronDown,
+  ChevronLeft, ChevronRight, CircleCheck, Clock3, Ellipsis, Eye, FilePenLine, Filter,
+  Layers, LayoutGrid, List, Newspaper, Pencil, Plus, RefreshCw, Search, Send, Trash2, Undo2, X,
+} from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
-import { getPortalSession } from '@/lib/portalAuth';
 import { blogCategories } from '@/data/blog';
-import BlogArticleContent from '@/components/blog/BlogArticleContent';
-import VisualBlogEditor from '@/components/portal/VisualBlogEditor';
-import { sanitizeBlogHtml } from '@/backend/src/config/blog-content.mjs';
+import PortalAlert, { usePortalConfirm } from './PortalAlert';
+import { BlogDialog, blankBlog, categoryName, localDateTime } from './BlogShared';
+import s from './BlogManagement.module.css';
 
-const blankBlog = (author = '') => ({
-  title: '', slug: '', excerpt: '', featuredImage: null, content: '', contentHtml: '', contentImages: [],
-  category: 'web-development', tags: [], author, status: 'draft', metaTitle: '', metaDescription: '', publishedAt: '',
+const BlogEditor = dynamic(() => import('./BlogEditor'), {
+  loading: () => <div className={s.opening} role="status">Opening post…</div>,
 });
 
-function explainRequestError(error) {
-  const fieldErrors = Array.isArray(error?.fields) ? error.fields
-    .map(({ field, message }) => `${field ? `${field}: ` : ''}${message}`)
-    .filter(Boolean) : [];
-  if (fieldErrors.length) return `Please fix these fields: ${fieldErrors.join(' · ')}`;
-  return error?.message || 'Could not save the blog post.';
+const filters = [
+  ['all', 'All posts', Layers], ['published', 'Published', CircleCheck],
+  ['scheduled', 'Scheduled', CalendarClock], ['draft', 'Drafts', FilePenLine],
+];
+const views = [['grid', 'Grid', LayoutGrid], ['list', 'List', List], ['calendar', 'Calendar', CalendarDays]];
+const labels = { draft: 'Draft', published: 'Published', scheduled: 'Scheduled' };
+const dateLabel = (value, options = { day: 'numeric', month: 'short', year: 'numeric' }) =>
+  new Date(value).toLocaleDateString('en-GB', options);
+const timeLabel = (value) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dateKey = (date) => localDateTime(date).slice(0, 10);
+const statusOf = (blog, now) => blog.status === 'draft' ? 'draft' : Date.parse(blog.publishedAt) > now ? 'scheduled' : 'published';
+const calendarDate = (blog) => blog.status === 'draft' ? blog.updatedAt : blog.publishedAt || blog.updatedAt;
+const initial = (name) => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+
+function coverLoader({ src, width }) {
+  return src.replace('/image/upload/', '/image/upload/f_auto,q_auto,c_limit,w_' + width + '/');
 }
 
-function explainUploadError(error, fallback) {
-  const message = error.message || fallback;
-  return error.requestId ? `${message} (Reference ${error.requestId})` : message;
+function Cover({ post }) {
+  const [failures, setFailures] = useState(0);
+  const url = post.featuredImage?.url;
+  const resize = /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/v\d+\/blogs\//.test(url);
+  if (url && failures < (resize ? 2 : 1)) return <Image fill className={s.coverImage} src={url}
+    loader={resize && !failures ? coverLoader : undefined} unoptimized={!resize || failures > 0}
+    sizes="(max-width: 640px) 100vw, (max-width: 1150px) 48vw, 370px"
+    alt="" onError={() => setFailures((current) => current + 1)} />;
+  const variant = Array.from(post.slug).reduce((sum, character) => sum + character.charCodeAt(0), 0) % 4;
+  return <svg className={s.art} data-variant={variant} viewBox="0 0 360 158" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <rect width="360" height="158" fill="var(--paper)" />
+    <g transform={variant % 2 ? 'translate(360) scale(-1 1)' : undefined}>
+      <circle cx="248" cy="56" r="98" fill="var(--print)" />
+      <circle cx="98" cy="123" r="60" fill="var(--spot)" />
+      <path d="M178 178V86a68 68 0 0 1 136 0v92" fill="var(--paper)" />
+      <g fill="none" stroke="var(--print)" strokeWidth="1.5">
+        {Array.from({ length: 11 }, (_, i) => <path key={i} d="M-30 57h87c63 0 45 80 109 80h53c43 0 40-54 74-54h104" transform={'translate(0 ' + (i * 5 - 18) + ')'} />)}
+      </g>
+      <path d="M244 29q0 32 32 32-32 0-32 32 0-32-32-32 32 0 32-32" fill="var(--spot)" />
+    </g>
+  </svg>;
 }
 
-const slugify = (value) => value.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 180);
-const localDateTime = (value) => {
-  if (!value) return '';
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) return '';
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return local.toISOString().slice(0, 16);
-};
-const isScheduled = (blog) => blog.status === 'published' && new Date(blog.publishedAt).getTime() > Date.now();
-const blogForm = (post) => ({
-  ...blankBlog(), ...post, contentHtml: post.contentHtml ?? (post._id ? null : ''),
-  contentImages: post.contentImages || [],
-  tagInput: (post.tags || []).join(', '),
-});
-const savedDraftKey = 'beltus-blog-draft';
-const imageTypes = 'image/jpeg,image/png,image/webp,image/gif,image/avif';
+function Post({ post, now, locked, readOnly, open, actions }) {
+  const status = statusOf(post, now);
+  const date = status === 'scheduled' ? post.publishedAt : post.updatedAt;
+  return <article className={s.post}>
+    <button type="button" disabled={locked} className={s.cover} onClick={() => open(post, true)} aria-label={'Preview ' + post.title}>
+      <Cover key={post.featuredImage?.url} post={post} />
+    </button>
+    <span className={s.status} data-tone={status}><i />{labels[status]}</span>
+    <div className={s.copy}>
+      <div className={s.meta}>
+        <span>{categoryName(post.category)}</span>
+        <time dateTime={date} title={(status === 'scheduled' ? 'Scheduled for ' : 'Updated ') + new Date(date).toLocaleString()}>
+          {status === 'scheduled' && <Clock3 size={13} />}{dateLabel(date)}{status === 'scheduled' && ' · ' + timeLabel(date)}
+        </time>
+      </div>
+      <h2><button type="button" disabled={locked} onClick={() => open(post, readOnly)}>{post.title}</button></h2>
+      <p>{post.excerpt || '/blog/' + post.slug}</p>
+    </div>
+    <div className={s.byline}><span aria-hidden="true">{initial(post.author)}</span><span>{post.author}</span></div>
+    <div className={s.rowActions}>
+      {!readOnly && <button type="button" className={s.edit} disabled={locked} onClick={() => open(post, false)}><Pencil size={15} />Edit</button>}
+      <button type="button" className={s.icon} title="Preview" aria-label="Preview post" disabled={locked} onClick={() => open(post, true)}><Eye size={18} /></button>
+      {!readOnly && <button type="button" className={s.icon} aria-label={'More actions for ' + post.title} disabled={locked} title="More actions" onClick={() => actions(post)}><Ellipsis size={20} /></button>}
+    </div>
+  </article>;
+}
 
-export default function BlogManagement({ readOnly = false }) {
+function Calendar({ posts, now, readOnly, open, create }) {
+  const [timestamp, setDate] = useRefreshState('blog.calendar', now);
+  const date = new Date(timestamp);
+  const month = date.getMonth();
+  const year = date.getFullYear();
+  const days = new Date(year, month + 1, 0).getDate();
+  const offset = (new Date(year, month, 1).getDay() + 6) % 7;
+  const byDate = useMemo(() => {
+    const map = new Map();
+    for (const post of posts) {
+      const key = dateKey(calendarDate(post));
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(post);
+    }
+    return map;
+  }, [posts]);
+  const selected = dateKey(date);
+  const today = dateKey(now);
+  const entries = byDate.get(selected) || [];
+  return <div className={s.planner}>
+    <div className={s.month}>
+      <div className={s.monthHead}>
+        <h2 aria-live="polite">{dateLabel(date, { month: 'long', year: 'numeric' })}</h2>
+        <button type="button" className={s.today} onClick={() => setDate(new Date())}>Today</button>
+        <button type="button" aria-label="Previous month" className={s.icon} onClick={() => setDate(new Date(year, month - 1, 1))}><ChevronLeft size={19} /></button>
+        <button type="button" aria-label="Next month" className={s.icon} onClick={() => setDate(new Date(year, month + 1, 1))}><ChevronRight size={19} /></button>
+      </div>
+      <div className={s.days}>
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((name) => <span key={name}>{name}</span>)}
+        {Array.from({ length: days }, (_, index) => {
+          const day = new Date(year, month, index + 1);
+          const key = dateKey(day);
+          const items = byDate.get(key) || [];
+          return <button type="button" style={index === 0 ? { gridColumnStart: offset + 1 } : undefined}
+            key={key} aria-label={dateLabel(day) + ', ' + items.length + (items.length === 1 ? ' post' : ' posts')}
+            aria-pressed={key === selected} aria-current={key === today ? 'date' : undefined} onClick={() => setDate(day)}>
+            {index + 1}
+            <span>{[...new Set(items.map((item) => statusOf(item, now)))].map((status) => <i key={status} data-tone={status} />)}</span>
+          </button>;
+        })}
+      </div>
+      <div className={s.legend}>{Object.entries(labels).map(([key, label]) => <span key={key} data-tone={key}><i />{label}</span>)}</div>
+      <p>Drafts appear on their last edit date. Dates use your local time.</p>
+    </div>
+    <section className={s.agenda}>
+      <h3>{dateLabel(date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
+      {entries.length ? entries.map((post) => <button type="button" key={post._id} onClick={() => open(post, readOnly)}>
+        <span data-tone={statusOf(post, now)}>{timeLabel(calendarDate(post))} · {labels[statusOf(post, now)]}</span>
+        {post.title}
+      </button>) : <p>No matching posts for this day.</p>}
+      {!readOnly && selected >= today && <button type="button" className={s.primary} onClick={() => create(selected === today ? '' : selected + 'T09:00')}>
+        <Plus size={17} />{selected === today ? 'New post' : 'Schedule for ' + dateLabel(date, { day: 'numeric', month: 'short' })}
+      </button>}
+    </section>
+  </div>;
+}
+
+export default function BlogManagement({ readOnly = false, user }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const [blogs, setBlogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [editorBlog, setEditorBlog] = useState(undefined);
-  const [defaultAuthor, setDefaultAuthor] = useState('');
-  const [editorUserId, setEditorUserId] = useState('');
+  const [query, setQuery] = useRefreshState('blog.query', '');
+  const [status, setStatusFilter] = useRefreshState('blog.status', 'all');
+  const [category, setCategory] = useRefreshState('blog.category', '');
+  const [sort, setSort] = useRefreshState('blog.sort', 'recent');
+  const [view, setView] = useRefreshState('blog.view', 'grid');
+  const [limit, setLimit] = useRefreshState('blog.limit', 12);
+  const [editor, setEditor] = useRefreshState('blog.editor', null, (open) => {
+    if (!open) return null;
+    // The editor keeps the working copy. Keep the original version for conflict checks.
+    const { _id, updatedAt, status, publishedAt } = open.blog;
+    return { blog: { _id, updatedAt, status, publishedAt }, previewOnly: open.previewOnly };
+  });
+  const [menu, setMenu] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const request = useRef(null);
 
   const loadBlogs = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
-      if (query.trim()) params.set('q', query.trim());
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      const result = await apiRequest(`/blogs/admin?${params.toString()}`);
-      setBlogs(result.blogs || []);
-    } catch (requestError) {
-      setError(requestError.message || 'Could not load blog posts.');
+      let after;
+      const posts = [];
+      do {
+        const result = await apiRequest('/blogs/admin?view=library' + (after ? '&after=' + after : ''), { signal, cache: 'no-store' });
+        posts.push(...result.blogs);
+        after = result.next;
+      } while (after && !signal.aborted);
+      if (!signal.aborted) { setBlogs(posts); setNow(Date.now()); }
+    } catch (failure) {
+      if (!signal.aborted) setError(failure.message || 'Could not load posts.');
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
-  }, [query, statusFilter]);
+  }, []);
 
-  useEffect(() => { loadBlogs(); }, [loadBlogs]);
-  useEffect(() => { getPortalSession().then((user) => {
-    setDefaultAuthor(user.name || '');
-    setEditorUserId(user.id || '');
-  }).catch(() => {}); }, []);
+  useEffect(() => {
+    loadBlogs();
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => { request.current?.abort(); clearInterval(timer); };
+  }, [loadBlogs]);
 
-  const counts = useMemo(() => ({
-    all: blogs.length,
-    published: blogs.filter((blog) => blog.status === 'published' && !isScheduled(blog)).length,
-    scheduled: blogs.filter(isScheduled).length,
-    draft: blogs.filter((blog) => blog.status === 'draft').length,
-  }), [blogs]);
-
-  const setStatus = async (blog, status) => {
-    try {
-      const result = await apiRequest(`/blogs/${blog._id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
-      setNotice(status === 'draft' ? 'Blog unpublished and saved as a draft.'
-        : isScheduled(result.blog) ? 'Blog scheduled for publication.' : 'Blog published on the public website.');
-      await loadBlogs();
-    } catch (requestError) { setError(requestError.message || 'Could not update blog status.'); }
+  const counts = useMemo(() => {
+    const totals = { all: blogs.length, published: 0, scheduled: 0, draft: 0 };
+    for (const post of blogs) totals[statusOf(post, now)]++;
+    return totals;
+  }, [blogs, now]);
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return blogs.filter((post) => (status === 'all' || statusOf(post, now) === status)
+      && (!category || category === post.category)
+      && (!term || [post.title, post.author, post.slug, post.excerpt, post.category, categoryName(post.category), ...(post.tags || [])]
+        .some((text) => text?.toLowerCase().includes(term))))
+      .sort((a, b) => view === 'calendar' ? Date.parse(calendarDate(a)) - Date.parse(calendarDate(b))
+        : sort === 'title' ? a.title.localeCompare(b.title) : (sort === 'oldest' ? -1 : 1) * (Date.parse(b.updatedAt) - Date.parse(a.updatedAt)));
+  }, [blogs, category, now, query, sort, status, view]);
+  const filtered = Boolean(category || query || status !== 'all');
+  const reset = () => { setCategory(''); setQuery(''); setStatusFilter('all'); setLimit(12); };
+  const create = (date = '') => {
+    setNotice('');
+    setEditor({ blog: blankBlog(user?.name || '', date), previewOnly: false });
   };
-
-  const deleteBlog = async (blog) => {
-    if (!(await confirmAction({
-      tone: 'delete', title: 'Delete blog post?', actionLabel: 'Delete post',
-      message: `Delete “${blog.title}” and its Cloudinary images? This cannot be undone.`,
-    }))) return;
+  const open = async (post, previewOnly) => {
+    if (busy) return;
+    setBusy(true); setNotice('');
     try {
-      await apiRequest(`/blogs/${blog._id}`, { method: 'DELETE' });
-      setNotice('Blog post and its Cloudinary images deleted.');
-      await loadBlogs();
-    } catch (requestError) { setError(requestError.message || 'Could not delete blog post.'); }
-  };
-
-  const openNew = () => { setNotice(''); setError(''); setEditorBlog(blankBlog(defaultAuthor)); };
-  const openEdit = (blog) => {
-    setNotice(''); setError('');
-    setEditorBlog({ ...blog, publishedAt: localDateTime(blog.publishedAt) });
+      const { blog } = await apiRequest('/blogs/admin/' + post._id, { cache: 'no-store' });
+      setEditor({ blog: { ...blog, publishedAt: localDateTime(blog.publishedAt) }, previewOnly });
+    } catch (failure) { setError(failure.message || 'Could not open the post.'); }
+    finally { setBusy(false); }
   };
   const onSaved = async (message) => {
-    setEditorBlog(undefined);
+    setEditor(null);
     setNotice(message);
     await loadBlogs();
   };
-
-  return <>
-    <div className="crm-page-heading"><div><div className="crm-eyebrow">CONTENT & PUBLISHING</div><h1>Blog Management</h1><p>{readOnly ? 'Preview published articles and drafts.' : 'Create, preview, and publish posts to the public Blog page.'}</p></div>{!readOnly && <button type="button" className="crm-primary-button" onClick={openNew}><Plus size={16} /> Create New Blog</button>}</div>
-    {confirmation}
-    <PortalAlert message={[notice, error].filter(Boolean).join(' ')}
-      tone={error ? (notice ? 'warning' : 'error') : 'success'}
-      onDismiss={() => { setNotice(''); setError(''); }} />
-    <section className="crm-panel crm-full-panel">
-      <div className="crm-list-toolbar"><div><h2>All blog posts <span className="crm-count-pill">{counts.all}</span></h2><p>{counts.published} published · {counts.scheduled} scheduled · {counts.draft} drafts</p></div><div className="crm-blog-filters"><label className="crm-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search blogs…" aria-label="Search blog posts" /></label><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter blog status"><option value="all">All statuses</option><option value="published">Published</option><option value="draft">Drafts</option></select></div></div>
-      {loading ? <p className="crm-blog-state" role="status">Loading blog posts…</p> : error && !blogs.length ? <p className="crm-blog-state">Could not load blog posts. Check your connection and try again.</p> : blogs.length ? <div className="crm-table-wrap" role="region" tabIndex={0} aria-label="Blog posts table"><table role="table" className="crm-responsive-table crm-table crm-blog-table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">POST</th><th role="columnheader" scope="col">CATEGORY</th><th role="columnheader" scope="col">UPDATED</th><th role="columnheader" scope="col">STATUS</th><th role="columnheader" scope="col">ACTIONS</th></tr></thead><tbody role="rowgroup">{blogs.map((blog) => <tr role="row" key={blog._id}>
-        <td role="cell"><div className="crm-blog-title-cell">{blog.featuredImage?.url ? <img src={blog.featuredImage.url} alt="" loading="lazy" /> : <span className="crm-blog-thumb-placeholder"><FileText size={17} /></span>}<span><strong>{blog.title}</strong><small>/{blog.slug}</small></span></div></td>
-        <td role="cell" data-label="Category">{blogCategories.find((item) => item.id === blog.category)?.label || blog.category}</td>
-        <td role="cell" data-label="Updated"><time dateTime={blog.updatedAt}>{new Date(blog.updatedAt).toLocaleDateString()}</time></td>
-        <td role="cell" data-label="Status"><span className={`crm-blog-status ${blog.status}`}>{isScheduled(blog) ? 'Scheduled' : blog.status === 'published' ? 'Published' : 'Draft'}</span></td>
-        <td role="cell"><div className="crm-blog-row-actions">{readOnly ? <button type="button" className="crm-secondary-button" onClick={() => setEditorBlog(blog)}><Eye size={14} /> Preview</button> : <><button type="button" className="crm-secondary-button" onClick={() => openEdit(blog)}><Pencil size={13} /> Edit</button><button type="button" className="crm-secondary-button" onClick={() => setStatus(blog, blog.status === 'published' ? 'draft' : 'published')}><Send size={13} /> {blog.status === 'published' ? 'Unpublish' : 'Publish'}</button><button type="button" className="crm-blog-delete" onClick={() => deleteBlog(blog)} aria-label={`Delete ${blog.title}`}><Trash2 size={15} /></button></>}</div></td>
-      </tr>)}</tbody></table></div> : <div className="crm-blog-empty"><span><FileText size={22} /></span><h3>No blog posts yet</h3><p>Create a draft or publish your first article to the public website.</p>{!readOnly && <button type="button" className="crm-primary-button" onClick={openNew}><Plus size={15} /> Create New Blog</button>}</div>}
-    </section>
-    {editorBlog && readOnly && <div className="crm-modal-backdrop"><section className="crm-modal crm-blog-editor-modal" role="dialog" aria-label="Article preview" aria-modal="true">
-      <div className="crm-modal-heading"><h2>{editorBlog.title}</h2><button type="button" className="crm-icon-button" aria-label="Close" onClick={() => setEditorBlog(undefined)}><X size={18} /></button></div>
-      <div className="prose-beltus"><BlogArticleContent content={editorBlog.content} contentHtml={editorBlog.contentHtml} /></div>
-    </section></div>}
-    {!readOnly && editorBlog !== undefined && <BlogEditor blog={editorBlog} editorUserId={editorUserId} onClose={() => setEditorBlog(undefined)} onSaved={onSaved} />}
-  </>;
-}
-
-function BlogEditor({ blog, editorUserId, onClose, onSaved }) {
-  const [initialForm] = useState(() => blogForm(blog));
-  const [form, setForm] = useState(initialForm);
-  const [slugEdited, setSlugEdited] = useState(Boolean(blog.slug));
-  const [preview, setPreview] = useState(false);
-  const [previewDevice, setPreviewDevice] = useState('desktop');
-  const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState('');
-  const [error, setError] = useState('');
-  const [editorVersion, setEditorVersion] = useState(0);
-  const [revisions, setRevisions] = useState(null);
-  const [showHistory, setShowHistory] = useState(false);
-  const [recovery, setRecovery] = useState(null);
-  const [draftSavedAt, setDraftSavedAt] = useState('');
-  const editorControls = useRef(null);
-  const draftKey = editorUserId ? `${savedDraftKey}:${editorUserId}:${blog._id || 'new'}` : null;
-  const visual = form.contentHtml != null;
-  const scheduled = isScheduled(form);
-
-  useEffect(() => {
-    if (!draftKey) return;
+  const changePost = async (post, remove) => {
+    setMenu(null);
+    const movingToDraft = post.status === 'published';
+    const planned = Date.parse(post.publishedAt) > Date.now();
+    const actionLabel = remove ? 'Delete post' : movingToDraft ? (planned ? 'Cancel schedule' : 'Unpublish') : planned ? 'Schedule' : 'Publish';
+    if (!await confirmAction({
+      tone: remove ? 'delete' : 'send', title: actionLabel + '?', actionLabel,
+      message: remove ? 'Delete “' + post.title + '” and its images? This cannot be undone.'
+        : movingToDraft ? '“' + post.title + '” will return to drafts.'
+          : planned ? '“' + post.title + '” will go live on ' + new Date(post.publishedAt).toLocaleString() + '.'
+            : '“' + post.title + '” will be visible on your public blog.',
+    })) return;
+    setBusy(true);
     try {
-      const draft = JSON.parse(localStorage.getItem(draftKey));
-      if (draft?.form) setRecovery(draft.form);
-    } catch { /* An unavailable or unreadable local draft does not prevent editing. */ }
-  }, [draftKey]);
-
-  const storeDraft = useCallback(() => {
-    if (!draftKey || form === initialForm) return;
-    try {
-      localStorage.setItem(draftKey, JSON.stringify({ form }));
-      setDraftSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    } catch { setDraftSavedAt(''); }
-  }, [draftKey, form, initialForm]);
-
-  useEffect(() => {
-    const timer = setTimeout(storeDraft, 750);
-    const saveOnExit = () => storeDraft();
-    window.addEventListener('pagehide', saveOnExit);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener('pagehide', saveOnExit);
-    };
-  }, [storeDraft]);
-
-  function closeEditor() {
-    storeDraft();
-    onClose();
-  }
-
-  function replaceForm(next) {
-    setForm(next);
-    setSlugEdited(Boolean(next.slug));
-    setEditorVersion((version) => version + 1);
-  }
-
-  async function showRevisions() {
-    setShowHistory(!showHistory);
-    if (showHistory || revisions !== null) return;
-    try {
-      const result = await apiRequest(`/blogs/admin/${blog._id}/revisions`, { cache: 'no-store' });
-      setRevisions(result.revisions || []);
-    } catch (requestError) {
-      setShowHistory(false);
-      setError(explainRequestError(requestError));
-    }
-  }
-
-  async function convertToVisual() {
-    try {
-      const { marked } = await import('marked');
-      const contentHtml = sanitizeBlogHtml(marked.parse(form.content));
-      const doc = new DOMParser().parseFromString(contentHtml, 'text/html');
-      replaceForm({ ...form, contentHtml, content: doc.body.textContent || '' });
-    } catch { setError('The Markdown could not be converted. Your original text is still available.'); }
-  }
-
-  const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  const uploadImage = async (file) => {
-    const body = new FormData();
-    body.append('file', file);
-    const { asset } = await apiRequest('/uploads/blog-image', { method: 'POST', body });
-    return { url: asset.url, publicId: asset.publicId };
-  };
-  const setFeaturedImage = async (file) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) { setError('Choose a JPG, PNG, WebP, GIF, or AVIF image.'); return; }
-    if (file.size > 8 * 1024 * 1024) { setError('Choose an image smaller than 8 MB.'); return; }
-    setUploading('featured'); setError('');
-    try { update('featuredImage', await uploadImage(file)); }
-    catch (requestError) { setError(explainUploadError(requestError, 'Featured image upload failed.')); }
-    finally { setUploading(''); }
-  };
-  const addContentImages = async (files) => {
-    if (!files.length) return;
-    if (form.contentImages.length + files.length > 20) { setError('A post can have up to 20 article images.'); return; }
-    if (files.some((file) => !imageTypes.split(',').includes(file.type) || file.size > 8 * 1024 * 1024)) {
-      setError('Choose JPG, PNG, WebP, GIF, or AVIF images up to 8 MB each.');
-      return;
-    }
-    setUploading('content'); setError('');
-    const assets = [];
-    try {
-      for (const file of files) {
-        const image = await uploadImage(file);
-        const alt = file.name.replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '');
-        assets.push({ ...image, alt });
-      }
-    } catch (requestError) { setError(explainUploadError(requestError, 'Content image upload failed.')); }
-    finally {
-      if (assets.length) {
-        const inserted = !visual || editorControls.current?.insertImages(assets);
-        if (!inserted) setError('The images could not be inserted in the visual editor.');
-        else setForm((current) => ({
-          ...current,
-          contentImages: [...current.contentImages, ...assets.map(({ url, publicId }) => ({ url, publicId }))],
-          ...(!visual && { content: [current.content, ...assets.map(({ url, alt }) => `![${alt}](${url})`)].filter(Boolean).join('\n\n') }),
-        }));
-      }
-      setUploading('');
-    }
-  };
-  const removeContentImage = (image) => {
-    if (visual) { editorControls.current?.removeImage(image.url); return; }
-    const markdownImage = new RegExp(`!?\\[[^\\]]*\\]\\(${image.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`, 'g');
-    setForm((current) => ({
-      ...current,
-      contentImages: current.contentImages.filter((item) => item.publicId !== image.publicId),
-      content: current.content.replace(markdownImage, '').replace(/\n{3,}/g, '\n\n').trim(),
-    }));
-  };
-  const shownImages = visual ? form.contentImages.filter((image) => form.contentHtml.includes(image.url)) : form.contentImages;
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    setSaving(true); setError('');
-    try {
-      const { tagInput, ...document } = form;
-      const payload = {
-        ...document,
-        contentImages: shownImages,
-        tags: tagInput.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 20),
-        publishedAt: form.publishedAt ? new Date(form.publishedAt).toISOString() : null,
-        ...(blog.updatedAt && { baseUpdatedAt: new Date(blog.updatedAt).toISOString() }),
-      };
-      await apiRequest(blog._id ? `/blogs/${blog._id}` : '/blogs', { method: blog._id ? 'PUT' : 'POST', body: JSON.stringify(payload) });
-      if (draftKey) {
-        try { localStorage.removeItem(draftKey); } catch { /* The post is already saved on the server. */ }
-      }
-      await onSaved(scheduled ? 'Blog scheduled for publication.'
-        : payload.status === 'published' ? 'Blog published on the public website.' : 'Draft saved successfully.');
-    } catch (requestError) { setError(explainRequestError(requestError)); }
-    finally { setSaving(false); }
+      await apiRequest('/blogs/' + post._id + (remove ? '' : '/status'), remove ? { method: 'DELETE' } : {
+        method: 'PATCH', body: JSON.stringify({ status: movingToDraft ? 'draft' : 'published' }),
+      });
+      await onSaved(remove ? 'Post deleted.' : movingToDraft ? 'Moved to drafts.' : planned ? 'Post scheduled.' : 'Post published.');
+    } catch (failure) { setError(failure.message || 'Could not update the post.'); }
+    finally { setBusy(false); }
   };
 
-  return <div className="crm-modal-backdrop crm-blog-backdrop" role="presentation">
-    <section className="crm-modal crm-blog-editor-modal" role="dialog" aria-modal="true" aria-labelledby="blog-editor-title">
-      <div className="crm-modal-heading"><div><div className="crm-eyebrow">BLOG CONTENT</div><h2 id="blog-editor-title">{blog._id ? 'Edit blog post' : 'Create new blog'}</h2><p>{blog._id ? 'Update the post, image, content, or publishing status.' : 'Write a new draft or publish directly to the public website.'}</p></div><button className="crm-icon-button" type="button" onClick={closeEditor} disabled={saving || Boolean(uploading)} aria-label="Close editor"><X size={18} /></button></div>
-      <PortalAlert message={error} title="Blog editor" onDismiss={() => setError('')} />
-      <div className="crm-blog-editor-tabs">
-        <button type="button" onClick={() => setPreview(false)} disabled={Boolean(uploading)} className={!preview ? 'active' : ''}><Pencil size={13} /> Edit</button>
-        <button type="button" onClick={() => setPreview(true)} disabled={Boolean(uploading)} className={preview ? 'active' : ''}><Eye size={13} /> Preview</button>
-        {blog._id && <button type="button" onClick={showRevisions} disabled={saving || Boolean(uploading)} aria-expanded={showHistory}>Revisions</button>}
-        {preview && <select aria-label="Preview screen size" value={previewDevice} onChange={(event) => setPreviewDevice(event.target.value)}>
-          <option value="desktop">Desktop</option><option value="tablet">Tablet</option><option value="phone">Phone</option>
-        </select>}
-        {draftSavedAt && <small role="status">Saved on this device at {draftSavedAt}</small>}
+  return <div className={s.library}>
+    <header className={s.heading}>
+      <div><h1>Blog Management</h1><p>{readOnly ? 'Browse articles and preview upcoming posts.' : 'Write, schedule and publish articles for your website.'}</p></div>
+      <div className={s.actions}>
+        <a className={s.site} href="/blog" target="_blank" rel="noreferrer" aria-label="View blog in a new tab"><span>View blog</span><ArrowUpRight size={17} /></a>
+        {!readOnly && <button type="button" className={s.primary} disabled={busy} onClick={() => create()}><Plus size={18} />New post</button>}
       </div>
-      {recovery && <div className="crm-editor-recovery">
-        <p>Unsaved edits from this device are available.</p>
-        <button type="button" className="crm-secondary-button" disabled={saving || Boolean(uploading)} onClick={() => { replaceForm(recovery); setRecovery(null); }}>Recover edits</button>
-        <button type="button" className="crm-secondary-button" onClick={() => {
-          try { localStorage.removeItem(draftKey); } catch { /* Recovery can still be dismissed. */ }
-          setRecovery(null);
-        }}>Discard recovery</button>
-      </div>}
-      {showHistory && <div className="crm-editor-history">
-        {revisions === null ? <p role="status">Loading revisions…</p> : revisions.length ? revisions.map(({ _id, savedAt, snapshot }) => (
-          <button key={_id} type="button" className="crm-secondary-button" disabled={saving || Boolean(uploading)} onClick={() => {
-            replaceForm(blogForm({ ...form, ...snapshot, status: form.status, publishedAt: form.publishedAt }));
-            setShowHistory(false);
-            setPreview(false);
-          }}>Load revision from {new Date(savedAt).toLocaleString()}</button>
-        )) : <p>No previous revisions yet.</p>}
-      </div>}
-      {preview ? <div className="crm-blog-preview">
-        <div className={`crm-blog-preview-frame preview-${previewDevice}`}>
-          <div className="crm-eyebrow">{blogCategories.find((item) => item.id === form.category)?.label || form.category}</div>
-          <h1>{form.title || 'Your blog title'}</h1>
-          <p className="crm-blog-preview-excerpt">{form.excerpt}</p>
-          {form.featuredImage?.url && <img className="crm-blog-preview-image" src={form.featuredImage.url} alt={form.title} />}
-          {form.author && <p className="crm-blog-preview-author">By {form.author}</p>}
-          <div className="prose-beltus"><BlogArticleContent content={form.content} contentHtml={form.contentHtml} /></div>
+    </header>
+    <div className={s.metrics} role="group" aria-label="Filter by status">
+      {filters.map(([key, label, Icon]) => <button key={key} type="button" data-tone={key} aria-pressed={key === status}
+        onClick={() => { setStatusFilter(key); setLimit(12); }}>
+        <span><Icon size={20} /></span><strong>{loading && !blogs.length ? '–' : counts[key]}</strong><small>{label}</small>
+      </button>)}
+    </div>
+    <div className={s.bar}>
+      <div className={s.search}>
+        <Search size={18} /><input type="search" value={query} aria-label="Search posts" placeholder="Search posts, authors or tags"
+          onChange={(event) => { setQuery(event.target.value); setLimit(12); }} />
+        {query && <button type="button" className={s.icon} aria-label="Clear search" onClick={() => setQuery('')}><X size={16} /></button>}
+      </div>
+      <label className={s.select} data-empty={!category}><Filter size={15} /><select aria-label="Filter category" value={category}
+        onChange={(event) => { setCategory(event.target.value); setLimit(12); }}>
+        <option value="">All categories</option>
+        {blogCategories.filter((item) => item.id !== 'all').map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select><ChevronDown size={15} /></label>
+      {view !== 'calendar' && <label className={s.select}><ArrowDownWideNarrow size={16} />
+        <select aria-label="Sort posts" title="Sort posts" value={sort} onChange={(event) => setSort(event.target.value)}>
+          <option value="recent">Last updated</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option>
+        </select><ChevronDown size={15} /></label>}
+      <div className={s.views} role="group" aria-label="Post layout">
+        {views.map(([mode, title, Icon]) => <button type="button" key={mode} title={title} aria-label={title + ' view'} aria-pressed={view === mode}
+          onClick={() => setView(mode)}><Icon size={18} /></button>)}
+      </div>
+    </div>
+    {filtered && <div className={s.matches}><span role="status">{visible.length} matching {visible.length === 1 ? 'post' : 'posts'}</span>
+      <button type="button" onClick={reset}>Clear filters <X size={14} /></button></div>}
+    {loading && !blogs.length ? <div className={s.grid} role="status" aria-label="Loading posts">
+      {[1, 2, 3].map((id) => <div className={s.skeleton} key={id} />)}
+    </div> : view === 'calendar' && !error ? <Calendar posts={visible} now={now} readOnly={readOnly} open={open} create={create} />
+      : visible.length ? <>
+        <div className={view === 'list' ? s.list : s.grid} aria-busy={busy || loading}>
+          {visible.slice(0, limit).map((post) => <Post key={post._id} post={post} now={now} locked={busy || loading} readOnly={readOnly} open={open} actions={setMenu} />)}
         </div>
-      </div> : <form className="crm-contact-form crm-blog-editor-form" onSubmit={handleSubmit}>
-        <div className="crm-form-grid"><label className="crm-form-wide">Blog title<input value={form.title} required minLength="3" maxLength="180" onChange={(event) => { const title = event.target.value; setForm((current) => ({ ...current, title, ...(!slugEdited ? { slug: slugify(title) } : {}) })); }} placeholder="Write a clear, specific title" /></label><label>Blog slug<input value={form.slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" onChange={(event) => { setSlugEdited(true); update('slug', slugify(event.target.value)); }} placeholder="auto-generated-from-title" /><small>Public URL: /blog/{form.slug || 'your-post-slug'}</small></label><label>Category<select value={form.category} onChange={(event) => update('category', event.target.value)}>{blogCategories.filter((item) => item.id !== 'all').map((category) => <option key={category.id} value={category.id}>{category.label}</option>)}</select></label><label className="crm-form-wide">Short description / excerpt<textarea value={form.excerpt} required={form.status === 'published'} minLength={form.status === 'published' ? 10 : undefined} maxLength="600" rows="3" onChange={(event) => update('excerpt', event.target.value)} placeholder="A concise summary for blog cards and search results" /></label></div>
-
-        <div className="crm-blog-upload-grid">
-          <div className="crm-blog-upload-panel"><div className="crm-blog-upload-heading"><div><strong>Featured image</strong><small>JPG, PNG, WebP, GIF or AVIF · Up to 8 MB</small></div><label className="crm-secondary-button crm-blog-upload-button"><ImagePlus size={14} />{uploading === 'featured' ? 'Uploading…' : form.featuredImage ? 'Replace image' : 'Upload image'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={(event) => setFeaturedImage(event.target.files?.[0])} disabled={Boolean(uploading)} /></label></div>{form.featuredImage?.url ? <div className="crm-blog-feature-preview"><img src={form.featuredImage.url} alt="Featured image preview" /><button type="button" onClick={() => update('featuredImage', null)} aria-label="Remove featured image"><X size={15} /></button></div> : <p className="crm-blog-upload-empty">Featured image preview will appear here after upload.</p>}</div>
-          <div className="crm-blog-upload-panel">
-            <div className="crm-blog-upload-heading">
-              <strong>Article images</strong>
-              <label className="crm-secondary-button crm-blog-upload-button">
-                <ImagePlus size={14} />{uploading === 'content' ? 'Uploading…' : 'Add images'}
-                <input type="file" accept={imageTypes} multiple disabled={Boolean(uploading) || saving || form.contentImages.length >= 20}
-                  onChange={(event) => { const files = Array.from(event.target.files || []); event.target.value = ''; void addContentImages(files); }} />
-              </label>
-            </div>
-            {shownImages.length > 0 && <div className="crm-blog-content-images">{shownImages.map((image) => (
-              <div key={image.publicId}>
-                <img src={image.url} alt="Article image preview" />
-                <button type="button" onClick={() => removeContentImage(image)} aria-label="Remove article image"><X size={13} /></button>
-              </div>
-            ))}</div>}
-          </div>
-        </div>
-
-        <fieldset className="crm-editor-body" disabled={saving}>
-          <legend>Blog content</legend>
-          {visual ? <VisualBlogEditor key={editorVersion} html={form.contentHtml} editorControls={editorControls} disabled={saving}
-            onChange={(content) => setForm((current) => ({ ...current, ...content }))} /> : <>
-            <div className="crm-markdown-toolbar">
-              <button type="button" onClick={convertToVisual} disabled={Boolean(uploading)}>Convert Markdown to visual editor</button>
-            </div>
-            <label>Markdown<textarea value={form.content} maxLength="150000" rows="15"
-              onChange={(event) => update('content', event.target.value)} aria-label="Article body" /></label>
-          </>}
-        </fieldset>
-
-        <div className="crm-form-section-label">AUTHOR & SEARCH PREVIEW</div><div className="crm-form-grid"><label>Author name<input value={form.author} required maxLength="120" onChange={(event) => update('author', event.target.value)} /></label><label>Publish status<select value={form.status} onChange={(event) => update('status', event.target.value)}><option value="draft">Draft</option><option value="published">Published</option></select></label><label>Published date<input type="datetime-local" value={form.publishedAt || ''} onChange={(event) => update('publishedAt', event.target.value)} /><small>Select a future date and Published status to schedule the post. Times use your device’s timezone.</small></label><label>SEO meta title<input value={form.metaTitle} maxLength="180" onChange={(event) => update('metaTitle', event.target.value)} placeholder="Defaults to the blog title" /></label><label className="crm-form-wide">SEO meta description<textarea value={form.metaDescription} maxLength="320" rows="2" onChange={(event) => update('metaDescription', event.target.value)} placeholder="Defaults to the short description" /></label><label className="crm-form-wide">Tags / keywords<input value={form.tagInput} onChange={(event) => update('tagInput', event.target.value)} placeholder="SEO, Web Development, Growth" /><small>Separate tags with commas, up to 20.</small></label></div>
-        <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={closeEditor} disabled={saving || Boolean(uploading)}>Close</button><button type="submit" className="crm-primary-button" disabled={saving || Boolean(uploading)}>{saving ? 'Saving…' : scheduled ? 'Schedule Post' : form.status === 'published' ? <><Send size={14} /> Save & Publish</> : 'Save Draft'}</button></div>
-      </form>}
-    </section>
+        {limit < visible.length && <button type="button" className={s.more} onClick={() => setLimit(limit + 12)}>Show more posts <ChevronDown size={17} /></button>}
+      </> : <div className={s.empty}><Newspaper size={33} />
+        <h2>{error ? 'Could not load your library' : filtered ? 'No matching posts' : 'Your first post starts here'}</h2>
+        <p>{error ? 'Check your connection and try again.' : filtered ? 'Try a different keyword or clear your filters.' : 'Drafts and published articles will appear here.'}</p>
+        {error ? <button type="button" className={s.primary} onClick={loadBlogs}><RefreshCw size={16} />Retry</button>
+          : filtered ? <button type="button" className={s.primary} onClick={reset}>Clear filters</button>
+            : !readOnly && <button type="button" className={s.primary} onClick={() => create()}><Plus size={17} />New post</button>}
+      </div>}
+    {menu && <BlogDialog label="Post actions" className={s.menu} onClose={() => setMenu(null)}>
+      <section><header><h2>{menu.title}</h2><button type="button" className={s.icon} aria-label="Close actions" onClick={() => setMenu(null)}><X size={20} /></button></header>
+        {statusOf(menu, now) === 'published' && <a href={'/blog/' + menu.slug} target="_blank" rel="noreferrer"><ArrowUpRight size={18} />View live post</a>}
+        <button type="button" onClick={() => changePost(menu, false)}>
+          {menu.status === 'published' ? <><Undo2 size={18} />{statusOf(menu, now) === 'scheduled' ? 'Cancel schedule' : 'Unpublish'}</>
+            : <><Send size={18} />{Date.parse(menu.publishedAt) > now ? 'Schedule' : 'Publish'}</>}
+        </button>
+        <button type="button" className={s.danger} onClick={() => changePost(menu, true)}><Trash2 size={18} />Delete post</button>
+      </section>
+    </BlogDialog>}
+    {confirmation}
+    <PortalAlert message={error || notice} tone={error ? 'error' : 'success'} onDismiss={() => { setNotice(''); setError(''); }} />
+    {editor && <BlogEditor {...editor} canEdit={!readOnly} editorUserId={user?.id} onClose={() => setEditor(null)}
+      onEdit={() => setEditor({ ...editor, previewOnly: false })} onSaved={onSaved} />}
   </div>;
 }

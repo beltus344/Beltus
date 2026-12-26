@@ -1,7 +1,9 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import Image from 'next/image';
-import { useEffect, useRef, useState } from 'react';
+import RefreshFile from './RefreshFile';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, RotateCcw, Trash2, Upload, UserRound, X } from 'lucide-react';
 import styles from './AccountDirectory.module.css';
 
@@ -22,11 +24,13 @@ export function DirectoryAvatar({ account, preview, size = 44, kind }) {
 export default function DirectoryPhoto({ account, kind, disabled }) {
   const fileInput = useRef(null);
   const [preview, setPreview] = useState('');
-  const [remove, setRemove] = useState(false);
+  const [remove, setRemove] = useRefreshState('directory.remove', false);
   const [error, setError] = useState('');
   const existing = account?.profileImage?.secureUrl;
 
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+
+  const restorePreview = useCallback((file) => setPreview(URL.createObjectURL(file)), []);
 
   function reset() {
     fileInput.current.value = '';
@@ -61,7 +65,8 @@ export default function DirectoryPhoto({ account, kind, disabled }) {
       {error && <p role="alert">{error}</p>}
     </div>
     <div className={styles.photoActions}>
-      <input type="file" name="profileImage" accept={formats.join(',')} hidden ref={fileInput}
+      <RefreshFile fileKey={kind + '.photo'} name="profileImage" accept={formats.join(',')} hidden
+        inputRef={fileInput} onRestore={restorePreview}
         aria-label={kind + ' photo'} disabled={disabled} onChange={choose} />
       {remove && <input type="hidden" name="removeProfileImage" value="true" />}
       <button type="button" disabled={disabled} onClick={() => fileInput.current.click()}>

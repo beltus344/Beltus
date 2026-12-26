@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshScope, useRefreshState } from './PortalRefresh';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -131,22 +132,26 @@ function TermsAndOffers() {
 export default function PackageCatalog({ isAdmin = false, isEmployee = false, onQuote }) {
   const [confirmAction, confirmation] = usePortalConfirm();
   const [packages, setPackages] = useState([]);
-  const [filters, setFilters] = useState(defaults);
-  const [view, setView] = useState('grid');
+  const [filters, setFilters] = useRefreshState('packages.filters', defaults);
+  const [view, setView] = useRefreshState('packages.view', 'grid');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState(null);
+  const [selection, setDialog] = useRefreshState('packages.dialog', null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState('');
   const [exporting, setExporting] = useState(false);
   const { plans, categories, billingTypes } = useMemo(() => packageCatalogue(packages), [packages]);
+  const entry = selection?.id ? plans.find(({ plan }) => plan._id === selection.id) : null;
+  const canOpen = selection?.mode === 'create' ? isAdmin || isEmployee
+    : entry && (selection.mode === 'view' || isAdmin);
+  const dialog = !loading && !loadError && canOpen ? selection : null;
   const populated = categories.filter((group) => group.plans.length);
   const results = useMemo(() => filterPackages(plans, filters), [plans, filters]);
   const filtered = Boolean(filters.category || filters.billing || filters.query);
   const changeFilter = (key, value) => setFilters((previous) => ({ ...previous, [key]: value }));
-  const edit = isAdmin ? (plan) => setDialog({ mode: 'edit', plan }) : null;
+  const edit = isAdmin ? (plan) => setDialog({ mode: 'edit', id: plan._id }) : null;
 
   const loadPackages = useCallback(async () => {
     setLoading(true);
@@ -182,7 +187,7 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false, on
   const savePackage = async (payload) => {
     if (saving) return;
     setSaving(true);
-    const id = dialog.plan?._id;
+    const id = dialog.id;
     try {
       const result = await apiRequest(id ? '/packages/' + id : '/packages', { method: id ? 'PATCH' : 'POST', body: payload });
       const saved = result.package;
@@ -287,14 +292,16 @@ export default function PackageCatalog({ isAdmin = false, isEmployee = false, on
         <p>{packages.length ? 'Try another search or clear the filters.' : 'Select Add package to create your first package.'}</p>
       </section>
       : <section className={view === 'grid' ? styles.grid : styles.list} aria-label="Package catalogue">
-        {results.map((entry) => <PackageCard key={entry.plan._id} entry={entry} onView={(selected) => setDialog({ mode: 'view', entry: selected })}
+        {results.map((entry) => <PackageCard key={entry.plan._id} entry={entry} onView={(selected) => setDialog({ mode: 'view', id: selected.plan._id })}
           onEdit={edit} onDelete={deletePackage} deletingId={deletingId} onQuote={onQuote} />)}
       </section>}
     <TermsAndOffers />
     {dialog && <PackageDialog key={dialog.mode} editing={dialog.mode !== 'view'} onClose={() => { if (!saving) setDialog(null); }}>
-      {dialog.mode === 'view' ? <PackageDetails entry={dialog.entry} onEdit={deletingId ? null : edit} onQuote={onQuote} />
-        : <PackageEditor plan={dialog.plan} categories={categories} category={filters.category} packages={packages}
-          onSave={savePackage} saving={saving} onCancel={() => setDialog(null)} />}
+      {dialog.mode === 'view' ? <PackageDetails entry={entry} onEdit={deletingId ? null : edit} onQuote={onQuote} />
+        : <RefreshScope name={'package:' + (dialog.id || 'new')}>
+          <PackageEditor plan={entry?.plan} categories={categories} category={filters.category} packages={packages}
+            onSave={savePackage} saving={saving} onCancel={() => setDialog(null)} />
+        </RefreshScope>}
     </PackageDialog>}
   </div>;
 }

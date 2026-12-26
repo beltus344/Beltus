@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { RefreshForm, useRefreshState } from './PortalRefresh';
 import { Check, Headphones, ListChecks, LoaderCircle, Package, Plus } from 'lucide-react';
 import { defaultTermsByCategory, optionKey } from '@/backend/src/config/package-categories.mjs';
 import { MAX_FEATURE_LENGTH, MAX_PACKAGE_FEATURES } from '@/backend/src/config/quote-limits.mjs';
@@ -17,13 +17,13 @@ const choices = {
 const customChoice = ' ';
 
 function Choice({ label, name, initial, packages }) {
-  const [custom, setCustom] = useState(false);
+  const [custom, setCustom] = useRefreshState('package.custom.' + name, false);
   const required = name === 'priceType';
   const options = new Set([...choices[name], ...packages.map((plan) => plan[name]).filter(Boolean)]);
   if (initial) options.add(initial);
   return <div className={styles.choice}>
     <label>{label}
-      <select name={custom ? undefined : name} defaultValue={initial || ''} required={required}
+      <select name={custom ? undefined : name} defaultValue={custom ? customChoice : initial || ''} required={required}
         onChange={(event) => setCustom(event.target.value === customChoice)}>
         {!required && <option value="">Not specified</option>}
         {[...options].map((value) => <option key={value} value={value}>{value}</option>)}
@@ -38,7 +38,7 @@ function Choice({ label, name, initial, packages }) {
 }
 
 function LineField({ name, label, initial = [], limit, required }) {
-  const [value, setValue] = useState(initial.join('\n'));
+  const [value, setValue] = useRefreshState('package.lines.' + name, initial.join('\n'));
   const lines = packageLines(value);
   const long = lines.findIndex((line) => line.length > MAX_FEATURE_LENGTH);
   const error = lines.length > limit ? 'Enter up to ' + limit + ' items.'
@@ -58,8 +58,8 @@ const defaultTerms = (category) => Object.hasOwn(defaultTermsByCategory, categor
 
 export default function PackageEditor({ plan, category, categories, packages, onSave, onCancel, saving }) {
   const original = categories.find((group) => group.key === (plan ? optionKey(plan.category) : category))?.value || 'websites';
-  const [selected, setSelected] = useState(original);
-  const [terms, setTerms] = useState(plan?.termsAndConditions ?? plan?.terms ?? defaultTerms(original));
+  const [selected, setSelected] = useRefreshState('package.selected', original);
+  const [terms, setTerms] = useRefreshState('package.terms', plan?.termsAndConditions ?? plan?.terms ?? defaultTerms(original));
   function selectCategory(event) {
     const next = event.target.value;
     if (!plan && terms === defaultTerms(selected)) setTerms(defaultTerms(next));
@@ -89,7 +89,7 @@ export default function PackageEditor({ plan, category, categories, packages, on
       <h2 id="package-dialog-title">{plan ? 'Edit ' + plan.name : 'Add a package'}</h2>
       <p>Saved packages appear in the team catalogue and on the public pricing page.</p>
     </header>
-    <form className={styles.editor} onSubmit={submit}>
+    <RefreshForm draftKey="package" className={styles.editor} onSubmit={submit}>
       <div className={styles.formBody}>
         <fieldset>
           <legend><Package size={18} aria-hidden="true" /> Package &amp; pricing</legend>
@@ -137,6 +137,6 @@ export default function PackageEditor({ plan, category, categories, packages, on
           {saving ? 'Saving…' : plan ? 'Save changes' : 'Save package'}
         </button>
       </footer>
-    </form>
+    </RefreshForm>
   </>;
 }

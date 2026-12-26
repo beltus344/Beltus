@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshForm, useRefreshState } from './PortalRefresh';
 import PortalAlert, { PortalLoadError } from './PortalAlert';
 
 import { useEffect, useRef, useState } from 'react';
@@ -265,7 +266,7 @@ function EmployeeLocation({ record, action, enabled }) {
 }
 
 export default function EmployeeAttendance() {
-  const [month, setMonth] = useState('');
+  const [month, setMonth] = useRefreshState('attendance.month', '');
   const [data, setData] = useState(null);
   const [version, setVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
@@ -441,12 +442,12 @@ export default function EmployeeAttendance() {
       </section>
       <section className="crm-panel attendance-panel">
         <h2>Attendance requests</h2>
-        {data.policy.exceptionsEnabled && <form className="attendance-form" onSubmit={requestException}>
+        {data.policy.exceptionsEnabled && <RefreshForm draftKey="attendance.request" className="attendance-form" onSubmit={requestException}>
           <label>Date<input required type="date" name="attendanceDate" defaultValue={data.businessDate} /></label>
           <label>Request<select name="kind"><option value="check-in">Missed check-in</option><option value="check-out">Missed check-out</option><option value="leave">Leave</option></select></label>
           <label className="attendance-wide">Reason<textarea name="reason" required minLength={3} maxLength={300} rows={2} /></label>
           <div className="attendance-wide"><button className="crm-primary-button" type="submit" disabled={requesting}>Request review</button></div>
-        </form>}
+        </RefreshForm>}
         {data.requests.length > 0 && <ul className="attendance-history">{data.requests.map((request) => <li key={request._id}>
           <strong>{request.attendanceDate} · {request.kind}</strong><span>{request.status}</span></li>)}</ul>}
       </section>

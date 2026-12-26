@@ -120,7 +120,7 @@ The existing Next.js App Router and public website remain at the project root. T
 
 1. In MongoDB Atlas, create a database user and allow the backend server's IP in Network Access. Use Atlas's Connect dialog to generate a connection URI that includes the `beltuz_crm` database name. Percent-encode reserved URI characters in the username or password (for example, `@` becomes `%40`).
 2. Put the URI in the existing ignored `backend/.env` as `MONGODB_URI=...`. Do not paste credentials into source files, `.env.example`, or chat. `backend/.env.example` contains placeholders only. The current Atlas URI still needs valid credentials before seeding or login can work.
-3. In Cloudinary, rotate any API secret shared in chat. Set the new API environment string as `CLOUDINARY_URL` in `backend/.env`, or set all three `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` values there. Profile images use public image delivery; private documents use authenticated assets and short-lived download links.
+3. In Cloudinary, rotate any API secret shared in chat. Set the new API environment string as `CLOUDINARY_URL` in `backend/.env`, or set all three `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` values there. Profile and directory images use public image delivery. Configure the same Cloudinary environment on the API and email workers. See the [private file rollout](#private-file-rollout).
 4. Set `BOOTSTRAP_ADMIN_EMPLOYEE_ID`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (at least 8 characters), `BOOTSTRAP_ADMIN_FIRST_NAME`, and `BOOTSTRAP_ADMIN_LAST_NAME` in the ignored `backend/.env`. Seed once to create the admin account and roles, then clear all `BOOTSTRAP_ADMIN_*` values from the file. Use a strong password; change any legacy password after first login. Run the seed command after configuring MongoDB:
 
 ```bash
@@ -141,6 +141,16 @@ npm --prefix backend test
 ```
 
 `POST /api/v1/auth/login` accepts employee or client IDs, or the admin email, with the selected account type and password. It sets HTTP-only access and refresh cookies. Passwords are bcrypt-hashed, refresh sessions are rotated and revocable, and admin-only `/api/v1/employees` and `/api/v1/clients` endpoints create and manage accounts in MongoDB. `GET /api/v1/health/live` checks API liveness. `GET /api/v1/health/ready` requires MongoDB and reports Redis as `ok`, `unavailable`, or `not-configured`; Redis failures do not make MongoDB-backed API operations unready. `GET /api/v1/ops/queues` reports queue counts and requires the `jobs.monitor` permission. Mongoose creates indexes automatically in development; in production, provision and review indexes as part of deployment. Contacts, leads, tasks, and profile preferences remain browser-local for now.
+
+### Private file rollout
+
+The API uploads attendance photos and thumbnails, offer letters, payslips, prior salary slips, receipts and qualification documents as authenticated raw Cloudinary files. It keeps references and metadata in MongoDB. The API checks the caller's permissions before returning file bytes. The worker fetches email attachments using the same private storage credentials. Profile photos and blog images retain their existing public delivery.
+
+1. From `backend/`, run `npm run db:stage:private-files` to count existing MongoDB binaries. For a database that still needs migration, run `npm run db:stage:private-files -- --stage` once. This uploads copies, downloads and verifies each against the original, and records a pending rollout for this database and Cloudinary environment. Reruns reuse matching references.
+2. Configure the same MongoDB, Redis and Cloudinary settings on the production API and worker. Both need `NODE_ENV=production`. Drain and replace old workers first, then switch the API. Avoid overlapping old API writers during the switch.
+3. The upgraded worker reports readiness after connecting to the queues and authenticating with Cloudinary. On startup and once per minute the API checks for a pending rollout and a recent worker signal. It verifies each file again, handles changed or newly added originals, and removes each binary only if the bytes and reference are still unchanged. A failed check leaves the affected original available for retry. The logs report completion and the count command should then show zero binaries. Keep both services on versions that support private file references after cutover.
+
+File removal is queued in MongoDB when a record is deleted or a file is replaced. Cleanup rechecks ownership after commit and retries provider failures after five minutes. Unclaimed qualification uploads expire after 24 hours. Existing unrelated assets are outside this process. Monitor `file_cleanup` for persistent retries and provision an index on `due` in production.
 
 ### Redux Toolkit usage (global state only)
 

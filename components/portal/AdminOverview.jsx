@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { useState } from 'react';
 import {
   ArrowRight, ArrowUpRight, BriefcaseBusiness, CalendarDays, Check, ChevronRight,
@@ -38,7 +39,7 @@ function Metric({ label, value, detail, icon: Icon, tone, onClick, fullValue }) 
 }
 
 function Pipeline({ summary, onNavigate, unavailable, onRetry, readOnly }) {
-  const [mode, setMode] = useState('count');
+  const [mode, setMode] = useRefreshState('overview.mode', 'count');
   const [highlight, setHighlight] = useState(null);
   const [retrying, setRetrying] = useState(false);
   const retry = async () => {

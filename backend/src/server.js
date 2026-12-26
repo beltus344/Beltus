@@ -1,3 +1,4 @@
+import { startFileMaintenance } from './services/private-file-migration.service.js';
 import { createServer } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { Server as SocketServer } from 'socket.io';
@@ -63,6 +64,7 @@ io.on('connection', (socket) => {
 
 let shuttingDown = false;
 let workerStartup;
+let stopFileMaintenance;
 let workerRetry;
 function startLocalWorkers() {
   workerStartup = import('./jobs/workers/index.js')
@@ -79,6 +81,7 @@ async function start() {
   if (shuttingDown) return;
 
   httpServer.listen(env.PORT, () => {
+    if (!shuttingDown) stopFileMaintenance = startFileMaintenance();
     logger.info('CRM API listening', { port: env.PORT, environment: env.NODE_ENV });
     if (!shuttingDown && process.argv.includes('--with-workers') && env.REDIS_URL) startLocalWorkers();
   });
@@ -90,6 +93,7 @@ async function shutdown(signal) {
   logger.info('Shutting down API', { signal });
   setTimeout(() => process.exit(1), 10_000).unref();
   clearTimeout(workerRetry);
+  await stopFileMaintenance?.();
   await io.close();
   await (await workerStartup)?.close();
   await Promise.allSettled([

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshSnapshot, useRefreshState } from './PortalRefresh';
 import { useEffect, useState } from 'react';
 import { Activity, ArrowLeft, BriefcaseBusiness, Building2, CalendarDays, Check, CircleDollarSign,
   ClipboardList, FileText, LayoutDashboard, LockKeyhole, Newspaper, RotateCcw, Save, Search,
@@ -38,13 +39,14 @@ export default function AccessPermission({ onBack, localLists, onShared }) {
   const [shared, setShared] = useState([]);
   const [name, setName] = useState('');
   const [draft, setDraft] = useState({});
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useRefreshState('access.search', '');
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const current = entries.find((item) => item.name === name);
+  const resumed = useRefreshSnapshot('access.edit', () => ({ name, draft, revision: current?.revision }));
   const matches = entries.filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()));
   const changed = current ? options.filter(([id]) => current.pages[id] !== draft[id]) : [];
   const dirty = changed.length > 0;
@@ -57,12 +59,14 @@ export default function AccessPermission({ onBack, localLists, onShared }) {
       if (signal.aborted) return;
       setEntries(result.designations);
       setShared(result.shared);
-      setName(result.designations[0].name);
-      setDraft(result.designations[0].pages);
+      const entry = (!version && result.designations.find((item) => item.name === resumed?.name)) || result.designations[0];
+      const unchanged = entry.name === resumed?.name && entry.revision === resumed.revision;
+      setName(entry.name);
+      setDraft(!version && unchanged ? resumed.draft : entry.pages);
     }).catch((problem) => { if (!signal.aborted) setError(problem.message); })
       .finally(() => { if (!signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [version]);
+  }, [version, resumed]);
 
   useEffect(() => {
     if (!dirty) return;

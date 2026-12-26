@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { PortalLoadError } from './PortalAlert';
 
 import { useEffect, useState } from 'react';
@@ -42,7 +43,7 @@ function Breakdown({ title, rows, label = (value) => value }) {
 }
 
 export default function VisitorSessionsReport({ query }) {
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRefreshState('analytics.page', 1);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState(null);
   const active = result?.page === page && result.attempt === attempt ? result : null;
@@ -76,7 +77,7 @@ export default function VisitorSessionsReport({ query }) {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', load);
     };
-  }, [query, page, attempt]);
+  }, [query, page, attempt, setPage]);
 
   if (!active) return <p className="crm-panel text-sm" role="status">Loading visitor sessions…</p>;
   if (active.error) return <PortalLoadError title="Visitor sessions unavailable"

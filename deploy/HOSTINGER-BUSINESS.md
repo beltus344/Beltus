@@ -17,6 +17,8 @@ If replacing Coolify Redis, create [Render Key Value](https://render.com/docs/ke
 
 Use **Connect** to find the external TLS URL for Hostinger and the internal URL for a Render worker in the same workspace and region. Both must refer to this one instance. Creating it does not transfer existing jobs.
 
+For databases with a [staged private file migration](../README.md#private-file-rollout), use an isolated database for preview. At the production switch, upgrade the worker first and then start the new API with the same Cloudinary environment. Keep both services on this version or newer after the database copies have been removed.
+
 ## 3. Deploy the Express API first
 
 In [Hostinger](https://www.hostinger.com/support/how-to-deploy-a-nodejs-website-in-hostinger/), open **Websites → Add website → Web app**. Choose a Node.js app, import the Beltus Git repository, and select the production revision. Use an unused API subdomain or a temporary domain. Keep live DNS in place during the preview.

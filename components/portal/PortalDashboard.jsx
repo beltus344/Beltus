@@ -1,5 +1,6 @@
 'use client';
 
+import { PortalRefresh, RefreshForm, RefreshScope, useRefreshRecord, useRefreshState } from './PortalRefresh';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Image from 'next/image';
@@ -17,6 +18,7 @@ import { apiRequest } from '@/lib/api/client';
 import { hasInvoice, openQuotePdf } from '@/lib/api/quote-pdf';
 import EmployeeDirectory, { employeeDirectoryPath, employeeProfilePath, matchesEmployee } from './EmployeeDirectory';
 import EmployeeProfilePage from './EmployeeProfilePage';
+import RefreshFile from './RefreshFile';
 import DirectoryPhoto from './DirectoryPhoto';
 import ClientDirectory, { clientDirectoryPath, clientProfilePath, matchesClient } from './ClientDirectory';
 import ClientProfilePage from './ClientProfilePage';
@@ -261,8 +263,8 @@ function PreviousSalarySlipLinks({ slipIds = [], employeeId = 'me' }) {
 function PreviousSalarySlipFields({ employee }) {
   const slipIds = employee?.previousSalarySlipIds ?? [];
   const availableSlots = 3 - slipIds.length;
-  const [rows, setRows] = useState(availableSlots > 0 ? [0] : []);
-  const nextRow = useRef(1);
+  const [rows, setRows] = useRefreshState('employee.rows', availableSlots > 0 ? [0] : []);
+  const nextRow = useRef(Math.max(0, ...rows) + 1);
   function addRow() {
     const id = nextRow.current++;
     setRows((current) => [...current, id]);
@@ -280,7 +282,7 @@ function PreviousSalarySlipFields({ employee }) {
       <div className="flex items-center gap-2" key={id}>
         <label className="min-w-0 flex-1">
           <span className="sr-only">Upload previous salary slip {slipIds.length + index + 1}</span>
-          <input name="previousSalarySlip" type="file" className="min-w-0 max-w-full" accept="application/pdf,image/jpeg,image/png" />
+          <RefreshFile fileKey={'employee.slip.' + id} name="previousSalarySlip" className="min-w-0 max-w-full" accept="application/pdf,image/jpeg,image/png" />
         </label>
         {rows.length > 1 && (
           <button type="button" className="crm-icon-button" aria-label={`Remove upload field ${index + 1}`}
@@ -297,17 +299,32 @@ function PreviousSalarySlipFields({ employee }) {
 
 export default function PortalDashboard() {
   const router = useRouter();
-  const [session, setSession] = useState(null);
+  const [user, setUser] = useState(null);
+  useEffect(() => {
+    let active = true;
+    getPortalSession().then((current) => {
+      if (active) setUser(current);
+    }).catch(() => { if (active) router.replace('/login'); });
+    return () => { active = false; };
+  }, [router]);
+
+  if (!user) return <BeltusLoading workspace />;
+  return <PortalRefresh user={user}><Workspace user={user} /></PortalRefresh>;
+}
+
+function Workspace({ user }) {
+  const router = useRouter();
+  const [session, setSession] = useState(user);
   const [employeeProfile, setEmployeeProfile] = useState(null);
   const [data, setData] = useState(initialData);
   const [clients, setClients] = useState([]);
   const [clientListLoading, setClientListLoading] = useState(true);
   const [clientListError, setClientListError] = useState('');
-  const [clientFilters, setClientFilters] = useState({});
+  const [clientFilters, setClientFilters] = useRefreshState('workspace.clientFilters', {});
   const clientRequest = useRef(null);
   const [projects, setProjects] = useState(null);
   const [overviewTarget, setOverviewTarget] = useState(null);
-  const [workspaceSection, setSection] = useState('overview');
+  const [workspaceSection, setSection] = useRefreshState('section', user.quoteClientAdmin ? 'quotes' : 'overview');
   const pathname = usePathname();
   const [attendanceAccess, setAttendanceAccess] = useState(null);
   const attendanceUser = session?.role !== 'client' ? session?.id : null;
@@ -323,8 +340,8 @@ export default function PortalDashboard() {
     window.addEventListener('focus', readAccess);
     return () => { controller.abort(); window.removeEventListener('focus', readAccess); };
   }, [attendanceUser]);
-  const [query, setQuery] = useState('');
-  const [showAdd, setShowAdd] = useState(false);
+  const [query, setQuery] = useRefreshState('workspace.query', '');
+  const [showAdd, setShowAdd] = useRefreshState('workspace.showAdd', false);
   const isWorkspaceAdmin = session?.role === 'admin' && !session.quoteClientAdmin;
   const pages = useMemo(() => session?.role === 'employee' ? session.pageAccess || {} : {}, [session]);
   const adminOverviewAccess = pages['admin-overview'];
@@ -350,15 +367,15 @@ export default function PortalDashboard() {
   });
   const { contacts, tasks } = sharedLists;
   const [adminSummary, setAdminSummary] = useState(null);
-  const [showTaskForm, setShowTaskForm] = useState(false);
-  const [showEmployeeForm, setShowEmployeeForm] = useState(false);
-  const [offerEmployee, setOfferEmployee] = useState(null);
-  const [showClientForm, setShowClientForm] = useState(false);
+  const [showTaskForm, setShowTaskForm] = useRefreshState('workspace.showTaskForm', false);
+  const [showEmployeeForm, setShowEmployeeForm] = useRefreshState('workspace.showEmployeeForm', false);
+  const [offerEmployee, setOfferEmployee] = useRefreshRecord('workspace.offerEmployee', data.employees);
+  const [showClientForm, setShowClientForm] = useRefreshState('workspace.showClientForm', false);
   const [confirmAction, confirmation] = usePortalConfirm();
-  const [editingClient, setEditingClient] = useState(null);
+  const [editingClient, setEditingClient, editingClientId] = useRefreshRecord('workspace.editingClient', clients);
   const selectedEmployee = inEmployees && profileId ? data.employees.find((item) => item.id === profileId) : null;
-  const [editingEmployee, setEditingEmployee] = useState(null);
-  const [employeeFilters, setEmployeeFilters] = useState({});
+  const [editingEmployee, setEditingEmployee, editingEmployeeId] = useRefreshRecord('workspace.editingEmployee', data.employees);
+  const [employeeFilters, setEmployeeFilters] = useRefreshState('workspace.employeeFilters', {});
   const [feedback, setFeedback] = useState(null);
   const notify = (message, tone = 'success', title) => setFeedback({ message, tone, title });
   const [ready, setReady] = useState(false);
@@ -436,8 +453,6 @@ export default function PortalDashboard() {
     let onStorage;
     (async () => {
       try {
-        const user = await getPortalSession();
-        if (!active) return;
         const admin = user.role === 'admin' && !user.quoteClientAdmin;
         const path = window.location.pathname;
         if ((!admin && path.startsWith(employeeDirectoryPath) && (path === accessPath || !user.pageAccess?.employees))
@@ -446,12 +461,10 @@ export default function PortalDashboard() {
           setSection('overview');
           window.history.replaceState(null, '', '/portal');
         }
-        setSession(user);
         if (user.role === 'client') {
           setReady(true);
           return;
         }
-        if (user.quoteClientAdmin) setSection('quotes');
         if (user.role === 'employee') setEmployeeProfile(user.employeeProfile || {});
         const projectLoad = apiRequest('/projects', { cache: 'no-store', signal: controller.signal })
           .then((result) => { if (active) setProjects(result.projects || []); })
@@ -513,7 +526,7 @@ export default function PortalDashboard() {
       controller.abort();
       if (onStorage) window.removeEventListener('storage', onStorage);
     };
-  }, [router, applySavedWorkspace]);
+  }, [router, user, applySavedWorkspace, setSection]);
 
   useEffect(() => {
     if (!ready || session.role === 'client') return;
@@ -567,7 +580,7 @@ export default function PortalDashboard() {
     }
     window.addEventListener('popstate', closeAccountDialogs);
     return () => window.removeEventListener('popstate', closeAccountDialogs);
-  }, [showEmployeeForm, offerEmployee, showClientForm]);
+  }, [showEmployeeForm, offerEmployee, showClientForm, setEditingClient, setEditingEmployee, setOfferEmployee, setShowClientForm, setShowEmployeeForm]);
 
   const refreshClients = useCallback(async () => {
     clientRequest.current?.abort();
@@ -670,7 +683,8 @@ export default function PortalDashboard() {
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [ready, session, section, inEmployees, router]);
+  }, [ready, session, section, inEmployees, router, setEditingClient, setEditingEmployee, setOfferEmployee,
+    setSection, setShowAdd, setShowClientForm, setShowEmployeeForm, setShowTaskForm]);
 
   useEffect(() => {
     if (section !== 'admin-overview' || !adminOverviewAccess) return;
@@ -964,7 +978,7 @@ export default function PortalDashboard() {
     }
   };
   if (!ready) return <BeltusLoading workspace />;
-  if (session?.role === 'client') return <ClientPortal session={session} onLogout={logout} />;
+  if (session?.role === 'client') return <ClientPortal session={session} onLogout={logout} section={workspaceSection} setSection={setSection} />;
 
   const navigation = sections.filter(({ id }) => {
     if (id === 'admin-overview') return Boolean(pages[id]);
@@ -1101,12 +1115,12 @@ export default function PortalDashboard() {
               ownId={pages.quotes === 'view' ? session.id : null} canManageClients={canManageClients} onClientCreated={rememberClient} initialCreate={overviewTarget?.create} initialPackage={overviewTarget?.plan} initialClientId={overviewTarget?.clientId} />
           )}
 
-          {section === 'blog' && canView('blog') && <BlogManagement key={pages.blog} readOnly={pages.blog === 'view'} />}
+          {section === 'blog' && canView('blog') && <BlogManagement user={session} key={pages.blog} readOnly={pages.blog === 'view'} />}
 
-          {section === 'settings' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the name, photo, and contact details shown in your workspace.</p></div></div><section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2><p>These details appear in your CRM sidebar and dashboard greeting.</p></div></div><div className="crm-photo-editor"><ProfileAvatar settings={data.settings} fallback={session?.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your account.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={updateAvatar} /></label>{data.settings.avatar && <button className="crm-remove-photo" type="button" onClick={removeAvatar}>Remove photo</button>}</div></div><form className="crm-settings-form" onSubmit={updateSettings}><label>Profile name<input name="displayName" required defaultValue={data.settings.displayName} key={`${section}-${data.settings.displayName}`} placeholder="Your name" /></label><label>Job title<input name="jobTitle" defaultValue={data.settings.jobTitle} key={`title-${data.settings.jobTitle}`} placeholder="e.g. Workspace Admin" /></label><label>Account email<input value={session?.email || ''} readOnly /><small>This is the email on your employee account.</small></label><label>Phone number<input name="phone" type="tel" defaultValue={data.settings.phone} key={`phone-${data.settings.phone}`} placeholder="+91 …" /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit">Save profile</button></div></form></section><section className="crm-panel crm-settings-panel crm-preferences"><h2>Workspace preferences</h2><p>{session?.role === 'admin' ? 'Project records, assignments, and activity history are stored in MongoDB. Contacts and follow-ups are saved in this browser until shared. Preferences stay on this device.' : 'Your profile photo is saved to your account. Display preferences are saved on this device.'}</p>{isWorkspaceAdmin && !Object.keys(sharedLists.shared).length && <button className="crm-secondary-button" type="button" onClick={() => { setData(initialData); notify('CRM sample data and profile settings have been restored.'); }}>Restore sample data</button>}</section></>}
+          {section === 'settings' && <><div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the name, photo, and contact details shown in your workspace.</p></div></div><section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2><p>These details appear in your CRM sidebar and dashboard greeting.</p></div></div><div className="crm-photo-editor"><ProfileAvatar settings={data.settings} fallback={session?.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your account.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={updateAvatar} /></label>{data.settings.avatar && <button className="crm-remove-photo" type="button" onClick={removeAvatar}>Remove photo</button>}</div></div><RefreshForm draftKey="settings" className="crm-settings-form" onSubmit={updateSettings}><label>Profile name<input name="displayName" required defaultValue={data.settings.displayName} key={`${section}-${data.settings.displayName}`} placeholder="Your name" /></label><label>Job title<input name="jobTitle" defaultValue={data.settings.jobTitle} key={`title-${data.settings.jobTitle}`} placeholder="e.g. Workspace Admin" /></label><label>Account email<input value={session?.email || ''} readOnly /><small>This is the email on your employee account.</small></label><label>Phone number<input name="phone" type="tel" defaultValue={data.settings.phone} key={`phone-${data.settings.phone}`} placeholder="+91 …" /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit">Save profile</button></div></RefreshForm></section><section className="crm-panel crm-settings-panel crm-preferences"><h2>Workspace preferences</h2><p>{session?.role === 'admin' ? 'Project records, assignments, and activity history are stored in MongoDB. Contacts and follow-ups are saved in this browser until shared. Preferences stay on this device.' : 'Your profile photo is saved to your account. Display preferences are saved on this device.'}</p>{isWorkspaceAdmin && !Object.keys(sharedLists.shared).length && <button className="crm-secondary-button" type="button" onClick={() => { setData(initialData); notify('CRM sample data and profile settings have been restored.'); }}>Restore sample data</button>}</section></>}
         </div>
       </WorkspaceShell>
-      {showAdd && canManage('contacts') && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><form className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></form></section></div>}
+      {showAdd && canManage('contacts') && <div className="crm-modal-backdrop" role="presentation"><section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-contact-title"><div className="crm-modal-heading"><div><div className="crm-eyebrow">GROW YOUR RELATIONSHIPS</div><h2 id="add-contact-title">Add a contact</h2><p>Save a customer or prospect to your directory.</p></div><button className="crm-icon-button" type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X size={18} /></button></div><RefreshForm draftKey="contact" className="crm-contact-form" onSubmit={addContact}><label>Full name<input name="name" required placeholder="e.g. Aditi Roy" autoFocus /></label><label>Company<input name="company" required placeholder="e.g. Acme Studio" /></label><label>Email address<input name="email" type="email" required placeholder="name@company.com" /></label><label>Phone <span>(optional)</span><input name="phone" type="tel" placeholder="+91 …" /></label><div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={() => setShowAdd(false)}>Cancel</button><button className="crm-primary-button" type="submit"><Plus size={16} /> Save contact</button></div></RefreshForm></section></div>}
       {showTaskForm && canManage('tasks') && <div className="crm-modal-backdrop" role="presentation">
         <section className="crm-modal" role="dialog" aria-modal="true" aria-labelledby="add-task-title"
           onKeyDown={(event) => { if (event.key === 'Escape') setShowTaskForm(false); }}>
@@ -1114,7 +1128,7 @@ export default function PortalDashboard() {
             <h2 id="add-task-title">Add task</h2>
             <button className="crm-icon-button" type="button" onClick={() => setShowTaskForm(false)} aria-label="Close"><X size={18} /></button>
           </div>
-          <form className="crm-contact-form" onSubmit={addTask}>
+          <RefreshForm draftKey="task" className="crm-contact-form" onSubmit={addTask}>
             <label>Task title<input name="title" required pattern=".*\S.*" maxLength={160} autoFocus /></label>
             <label>Contact or project (optional)<input name="related" maxLength={160} /></label>
             <label>Due date (optional)<input name="date" type="date" /></label>
@@ -1123,17 +1137,23 @@ export default function PortalDashboard() {
               <button className="crm-secondary-button" type="button" onClick={() => setShowTaskForm(false)}>Cancel</button>
               <button className="crm-primary-button" type="submit">Save task</button>
             </div>
-          </form>
+          </RefreshForm>
         </section>
       </div>}
-      {offerEmployee && canManage('employees') && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
+      {offerEmployee && !offerEmployee.protectedAccount && canManage('employees') && <OfferLetterModal key={offerEmployee.id} employee={offerEmployee} onClose={() => setOfferEmployee(null)} onSaved={(employee) => {
         updateEmployeeRows((rows) => rows.map((item) => item.id === employee.id
           ? { ...item, offerLetter: employee.offerLetter, offerLetterUpdates: employee.offerLetterUpdates, offerLetterEmail: employee.offerLetterEmail } : item));
       }} />}
-      {showEmployeeForm && canManage('employees') && <EmployeeForm key={editingEmployee?.id || 'new-employee'} employee={editingEmployee}
-        employees={data.employees} savedDesignations={savedDesignations}
-        onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />}
-      {showClientForm && <ClientForm canManage={canManageClients} key={editingClient?.id || 'new-client'} client={editingClient} invitation={!editingClient} onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />}
+      {showEmployeeForm && canManage('employees') && (!editingEmployeeId || (editingEmployee && !editingEmployee.protectedAccount)) &&
+        <RefreshScope key={editingEmployeeId} name={'employee:' + (editingEmployeeId || 'new')}>
+          <EmployeeForm employee={editingEmployee} employees={data.employees} savedDesignations={savedDesignations}
+            onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />
+        </RefreshScope>}
+      {showClientForm && (!editingClientId || (editingClient && canManageClients)) &&
+        <RefreshScope key={editingClientId} name={'client:' + (editingClientId || 'new')}>
+          <ClientForm canManage={canManageClients} client={editingClient} invitation={!editingClient}
+            onClose={() => { setShowClientForm(false); setEditingClient(null); }} onSubmit={saveClient} />
+        </RefreshScope>}
       {confirmation}
       {workspaceError ? (
         <PortalAlert title="Workspace update" message={workspaceError} onDismiss={() => { setWorkspaceError(''); setFeedback(null); }} />
@@ -1218,9 +1238,9 @@ function ProfileAvatar({ settings, fallback, large = false }) {
 }
 
 function EmployeeAddressFields({ employee, onAddressChange }) {
-  const [currentAddress, setCurrentAddress] = useState(employee?.address || '');
-  const [permanentAddress, setPermanentAddress] = useState(employee?.permanentAddress || '');
-  const [sameAddress, setSameAddress] = useState(false);
+  const [currentAddress, setCurrentAddress] = useRefreshState('employee.currentAddress', employee?.address || '');
+  const [permanentAddress, setPermanentAddress] = useRefreshState('employee.permanentAddress', employee?.permanentAddress || '');
+  const [sameAddress, setSameAddress] = useRefreshState('employee.sameAddress', false);
 
   return (
     <div className="crm-form-wide crm-form-grid">
@@ -1261,13 +1281,13 @@ function EmployeeAddressFields({ employee, onAddressChange }) {
 
 function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], savedDesignations = [] }) {
   const [submitting, setSubmitting] = useState(false);
-  const [workEmail, setWorkEmail] = useState(employee?.email || '');
+  const [workEmail, setWorkEmail] = useRefreshState('employee.workEmail', employee?.email || '');
   const suggestedEmail = employeeEmailSuggestion(workEmail);
   const [submitError, setSubmitError] = useState('');
-  const [joiningDate, setJoiningDate] = useState(employee?.joiningDate || '');
-  const [experienceYears, setExperienceYears] = useState(String(employee?.experience?.years ?? ''));
+  const [joiningDate, setJoiningDate] = useRefreshState('employee.joiningDate', employee?.joiningDate || '');
+  const [experienceYears, setExperienceYears] = useRefreshState('employee.experienceYears', String(employee?.experience?.years ?? ''));
   const [idPreview, setIdPreview] = useState(null);
-  const [customId, setCustomId] = useState(null);
+  const [customId, setCustomId] = useRefreshState('employee.customId', null);
   useEffect(() => {
     if (employee || !joiningDate) return;
     const controller = new AbortController();
@@ -1304,11 +1324,11 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], save
   </label>;
   const initialDepartment = employee?.department?.trim() || '';
   const initialDesignation = cleanTitle(employee?.designation);
-  const [selectedDepartment, setSelectedDepartment] = useState(initialDepartment ? `department:${initialDepartment}` : '');
-  const [customDepartment, setCustomDepartment] = useState('');
-  const [selectedDesignation, setSelectedDesignation] = useState(initialDesignation);
-  const [customDesignation, setCustomDesignation] = useState('');
-  const [offerFields, setOfferFields] = useState({ monthlySalary: '0', annualCtc: '0' });
+  const [selectedDepartment, setSelectedDepartment] = useRefreshState('employee.selectedDepartment', initialDepartment ? `department:${initialDepartment}` : '');
+  const [customDepartment, setCustomDepartment] = useRefreshState('employee.customDepartment', '');
+  const [selectedDesignation, setSelectedDesignation] = useRefreshState('employee.selectedDesignation', initialDesignation);
+  const [customDesignation, setCustomDesignation] = useRefreshState('employee.customDesignation', '');
+  const [offerFields, setOfferFields] = useRefreshState('employee.offerFields', { monthlySalary: '0', annualCtc: '0' });
   function updateOfferField(name, value) {
     if (employee) return;
     setOfferFields((current) => updateOfferLetterField(current, name, value));
@@ -1319,11 +1339,13 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], save
   ], initialDesignation);
   const departmentValue = (selection) => selection === 'other' ? customDepartment.trim() : selection.slice('department:'.length);
   const savedUan = /^[0-9]{12}$/.test(employee?.uan || '') ? employee.uan : '';
-  const [allowances, setAllowances] = useState(() => (employee?.allowances || []).map((item) => ({ ...item })));
-  const [deductions, setDeductions] = useState(() => (employee?.deductions || []).map((item) => ({ ...item })));
-  const [qualifications, setQualifications] = useState(() => employee?.qualifications?.length
+  const [allowances, setAllowances] = useRefreshState('employee.allowances', () => (employee?.allowances || []).map((item) => ({ ...item })));
+  const [deductions, setDeductions] = useRefreshState('employee.deductions', () => (employee?.deductions || []).map((item) => ({ ...item })));
+  const [qualifications, setQualifications] = useRefreshState('employee.qualifications', () => employee?.qualifications?.length
     ? employee.qualifications.map((item, index) => ({ ...item, id: index + 1 }))
-    : [{ id: 1 }]);
+    : [{ id: 1 }], (items) => items.map((item) => item.uploading ? {
+      ...item, uploading: false, uploadError: 'Upload interrupted. Choose the document again.',
+    } : item));
   const addComponent = (setter) => setter((items) => [...items, { label: '', amount: '' }]);
   const sectionHeading = (Icon, title) => <div className="crm-employee-section-heading"><span><Icon size={19} /></span><h3>{title}</h3></div>;
   const uploadQualification = async (id, file) => {
@@ -1391,7 +1413,7 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], save
   return <div className="crm-modal-backdrop" role="presentation">
     <section className={`crm-modal crm-employee-modal ${directory.editor}`} role="dialog" aria-modal="true" aria-labelledby="add-employee-title">
       <div className="crm-modal-heading"><div><div className="crm-eyebrow">TEAM & ACCESS</div><h2 id="add-employee-title">{employee ? 'Edit employee details' : 'Create employee profile'}</h2><p>{employee ? `Update ${employee.employeeId}'s profile and pay details.` : 'The employee ID is generated from the joining date.'}</p></div><button className="crm-icon-button" type="button" disabled={submitting} onClick={onClose} aria-label="Close"><X size={18} /></button></div>
-      <form className="crm-contact-form crm-employee-form" onSubmit={handleSubmit} data-open-picker-on-tab={employee ? undefined : true}>
+      <RefreshForm draftKey="employee" className="crm-contact-form crm-employee-form" onSubmit={handleSubmit} data-open-picker-on-tab={employee ? undefined : true}>
         <PortalAlert message={submitError} title="Check employee details" onDismiss={() => setSubmitError('')} />
         <DirectoryPhoto kind="Employee" account={employee} disabled={submitting} />
         <div className="crm-form-section-label">PERSONAL DETAILS</div>
@@ -1558,16 +1580,17 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], save
           <OfferLetterFields values={offerFields} onFieldChange={updateOfferField} />
         </>}
         <div className="crm-form-actions"><button type="button" className="crm-secondary-button" onClick={onClose} disabled={submitting}>Cancel</button><button className="crm-primary-button" type="submit" disabled={submitting}><UserRoundPlus size={15} /> {submitting ? 'Saving…' : employee ? 'Save details' : 'Create employee'}</button></div>
-      </form>
+      </RefreshForm>
     </section>
   </div>;
 }
 
-function ClientPortal({ session, onLogout }) {
-  const [section, setSection] = useState('overview');
+function ClientPortal({ session, onLogout, section, setSection }) {
   const contentRef = useRef(null);
   useEffect(() => { contentRef.current?.scrollTo(0, 0); }, [section]);
-  const [account, setAccount] = useState(() => ({ ...(session.clientProfile || {}), name: session.name, email: session.email, clientId: session.clientId, profileImage: session.profileImage }));
+  const [account, setAccount] = useState(() => ({
+    ...session.clientProfile, name: session.name, email: session.email, clientId: session.clientId, profileImage: session.profileImage,
+  }));
   const [notice, setNotice] = useState('');
   const [noticeType, setNoticeType] = useState('success');
   const [saving, setSaving] = useState(false);
@@ -1637,7 +1660,7 @@ function ClientPortal({ session, onLogout }) {
           <div className="crm-page-heading"><div><div className="crm-eyebrow">MAKE YOUR WORKSPACE YOURS</div><h1>Profile settings</h1><p>Update the contact details linked to your client account.</p></div></div>
           <section className="crm-panel crm-settings-panel"><div className="crm-settings-title"><div><h2>Your profile</h2></div></div>
             <div className="crm-photo-editor"><ProfileAvatar settings={{ displayName: account.name, avatar: account.profileImage }} fallback={account.email} large /><div><strong>Profile photo</strong><p>Choose a photo to personalize your workspace.</p><label className="crm-secondary-button crm-upload-button">Upload photo<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" onChange={uploadPhoto} /></label>{account.profileImage && <button className="crm-remove-photo" type="button" onClick={removePhoto}>Remove photo</button>}</div></div>
-            <form className="crm-settings-form" onSubmit={saveSettings}><label>Contact name<input name="name" required minLength="2" maxLength="160" value={account.name} onChange={(event) => setAccount((current) => ({ ...current, name: event.target.value }))} /></label><label>Company (optional)<input name="company" maxLength="160" value={account.company || ''} onChange={(event) => setAccount((current) => ({ ...current, company: event.target.value }))} /></label><label>Account email<input value={account.email} readOnly /><small>Contact your account manager if your sign-in email needs to change.</small></label><label>Phone number<input name="phone" type="tel" maxLength="40" value={account.phone || ''} onChange={(event) => setAccount((current) => ({ ...current, phone: event.target.value }))} /></label><label className="crm-form-wide">Billing address<textarea name="billingAddress" rows="2" maxLength="360" defaultValue={account.billingAddress ?? account.address ?? ''} /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button></div></form>
+            <RefreshForm draftKey="client-settings" className="crm-settings-form" onSubmit={saveSettings}><label>Contact name<input name="name" required minLength="2" maxLength="160" defaultValue={account.name} /></label><label>Company (optional)<input name="company" maxLength="160" defaultValue={account.company || ''} /></label><label>Account email<input value={account.email} readOnly /><small>Contact your account manager if your sign-in email needs to change.</small></label><label>Phone number<input name="phone" type="tel" maxLength="40" defaultValue={account.phone || ''} /></label><label className="crm-form-wide">Billing address<textarea name="billingAddress" rows="2" maxLength="360" defaultValue={account.billingAddress ?? account.address ?? ''} /></label><div className="crm-form-actions"><button className="crm-primary-button" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button></div></RefreshForm>
           </section>
         </>}
       </div>
@@ -1651,7 +1674,7 @@ function ClientServices() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [openQuote, setOpenQuote] = useState(null);
+  const [openQuote, setOpenQuote] = useRefreshState('client.openQuote', null);
   const [busyQuote, setBusyQuote] = useState('');
   useEffect(() => {
     if (busyQuote) return;
@@ -1766,7 +1789,7 @@ function ClientServices() {
 }
 
 function EmployeeOverview({ employee, session, settings, canMark, onNavigate }) {
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useRefreshState('employee.overviewTab', 0);
   const profileName = settings.displayName || session.name;
   const qualifications = employee.qualifications || [];
   const joined = employeeDate(employee.joiningDate);

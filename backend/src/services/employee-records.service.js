@@ -7,8 +7,7 @@ import { Project } from '../models/project.model.js';
 import { Quote } from '../models/quote.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
-import { deleteCloudinaryAsset } from './cloudinary.service.js';
-import { removeDirectoryPhotos } from './directory-photo.service.js';
+import { abandonedUploads, cleanFiles, documentIds, queueFileCleanup } from './private-file.service.js';
 import { payrollId } from './payroll.service.js';
 
 const formerEmployee = { name: 'Former employee', role: 'Employee' };
@@ -69,12 +68,15 @@ export async function linkLegacySender(user, session) {
   }
 }
 
-async function removePayroll(employee, session) {
+async function removePayroll(employee, session, documents) {
   const recordIds = [String(employee)];
   const locks = new Set();
   for (const model of [PayrollItem, PayrollEntry, PayrollSalary, PayrollAdvance]) {
-    const records = await model.find({ employee }).select('_id period schedule.period').session(session).lean();
+    const fields = model === PayrollItem ? ' +pdfFile' : model === PayrollEntry ? ' +receiptFile' : '';
+    const records = await model.find({ employee }).select('_id period schedule.period' + fields).session(session).lean();
     for (const record of records) {
+      const file = record.pdfFile || record.receiptFile;
+      if (file) documents.push(file.publicId);
       recordIds.push(String(record._id));
       if (record.period) locks.add(payrollId(employee, record.period));
       for (const entry of record.schedule || []) locks.add(payrollId(employee, entry.period));
@@ -123,7 +125,17 @@ export async function removeOrphanEmployeeRecords(userId, session) {
 
 async function removeEmployeeData(user, session) {
   const userId = user._id;
-  const profiles = await EmployeeDetails.find({ userId }).select('details.qualifications directoryPhoto').session(session).lean();
+  const profiles = await EmployeeDetails.find({ userId }).select('details.qualifications directoryPhoto +offerLetterPdfFile +previousSalarySlipFile').session(session).lean();
+  const images = [user.profileImage?.publicId, ...profiles.map((profile) => profile.directoryPhoto?.publicId)].filter(Boolean);
+  const documents = documentIds([...profiles.flatMap((p) => p.details?.qualifications || []), ...(user.employeeProfile?.qualifications || [])]);
+  documents.push(...await abandonedUploads(userId, session));
+  for (const profile of profiles) {
+    documents.push(profile.offerLetterPdfFile?.publicId, profile.previousSalarySlipFile?.publicId);
+  }
+  const slips = await EmployeePreviousSalarySlip.find({ userId }).select('_id +contentFile').session(session).lean();
+  const attendance = await AttendanceRecord.find({ userId }).select('_id +checkInPhotoFile +checkInThumbnailFile').session(session).lean();
+  for (const slip of slips) documents.push(slip.contentFile?.publicId);
+  for (const row of attendance) documents.push(row.checkInPhotoFile?.publicId, row.checkInThumbnailFile?.publicId);
   await EmployeeDetails.deleteMany({ userId }, { session });
   await removeAccountAccess(userId, 'employee', session);
   for (const model of [EmployeePreviousSalarySlip, AttendanceRecord, AttendanceLocation, AttendanceException]) {
@@ -131,7 +143,7 @@ async function removeEmployeeData(user, session) {
   }
   await AttendanceAudit.deleteMany({ $or: [{ userId }, { actorId: userId }] }, { session });
   await AttendanceException.updateMany({ reviewerId: userId }, { $unset: { reviewerId: '' } }, { session, timestamps: false });
-  await removePayroll(userId, session);
+  await removePayroll(userId, session, documents);
   await updateProjects(user, session, true);
   const options = { session, timestamps: false };
   await Quote.updateMany({ createdById: userId },
@@ -142,11 +154,8 @@ async function removeEmployeeData(user, session) {
     await model.updateMany({ $or: sender },
       { $set: { sentById: null, sentByName: formerEmployee.name, sentByEmail: '' } }, options);
   }
-  return {
-    images: [user.profileImage?.publicId, ...profiles.map((profile) => profile.directoryPhoto?.publicId)].filter(Boolean),
-    documents: [...profiles.flatMap((profile) => profile.details?.qualifications || []), ...(user.employeeProfile?.qualifications || [])]
-      .map((qualification) => qualification.documentPublicId).filter(Boolean),
-  };
+  await queueFileCleanup([...images, ...documents], session);
+  return { images, documents: documents.filter(Boolean) };
 }
 
 // Finish a legacy deletion only on actual reuse of the unique email or full sign-in ID.
@@ -164,13 +173,5 @@ export async function removeDeletedEmployeeConflicts({ roleId, employeeId, email
 
 // Storage requests must happen after commit so a transaction retry cannot delete a live file.
 export async function removeEmployeeFiles(assets) {
-  const files = [...new Set(assets.flatMap(({ documents = [] }) => documents))].map(async (publicId) => {
-    if (!/^beltuz-crm\/private-documents\/[\w.-]+$/.test(publicId)) return false;
-    if (await EmployeeDetails.exists({ 'details.qualifications.documentPublicId': publicId })
-      || await User.exists({ 'employeeProfile.qualifications.documentPublicId': publicId })) return true;
-    return deleteCloudinaryAsset(publicId, { resourceType: 'raw', visibility: 'authenticated' });
-  });
-  files.push(removeDirectoryPhotos(assets.flatMap(({ images = [] }) => images)));
-  const results = await Promise.allSettled(files);
-  return results.every((result) => result.status === 'fulfilled' && result.value);
+  return cleanFiles(assets.flatMap(({ documents = [], images = [] }) => [...documents, ...images]));
 }

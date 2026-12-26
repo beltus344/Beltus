@@ -1,3 +1,4 @@
+import { privateStorage, storageEnv } from './private-storage.fixture.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -29,7 +30,7 @@ const redisUrl = process.env.ATTENDANCE_TEST_REDIS_URL;
 if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) throw Error('Use disposable loopback MongoDB.');
 if (redisUrl && !/^redis:\/\/127\.0\.0\.1:\d+\/?$/.test(redisUrl)) throw Error('Use disposable loopback Redis.');
 
-test('authenticated attendance, reports, exceptions, and corrections on isolated MongoDB', { skip: !mongoUri }, async () => {
+test('authenticated attendance, reports, exceptions, and corrections on isolated MongoDB', { skip: !mongoUri }, async (t) => {
   const jwtKey = 'attendance-test-access-secret-longer-than-32-characters';
   let lookupAvailable = true;
   let lookups = 0;
@@ -45,7 +46,7 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
   geocoder.listen(0, '127.0.0.1');
   await once(geocoder, 'listening');
   Object.assign(process.env, {
-    NODE_ENV: 'test', MONGODB_URI: mongoUri, JWT_ACCESS_SECRET: jwtKey,
+    ...storageEnv, NODE_ENV: 'test', MONGODB_URI: mongoUri, JWT_ACCESS_SECRET: jwtKey,
     JWT_REFRESH_SECRET: 'attendance-test-refresh-secret-longer-than-32-characters',
     FRONTEND_ORIGIN: 'http://localhost:3000', REDIS_URL: redisUrl || '',
     ATTENDANCE_REVERSE_GEOCODER_URL: `http://127.0.0.1:${geocoder.address().port}/reverse`,
@@ -58,6 +59,7 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
   const { Role } = await import('../src/models/role.model.js');
   const { EmployeeDetails } = await import('../src/models/employee-details.model.js');
   const { AttendanceRecord, AttendanceLocation } = await import('../src/models/attendance.model.js');
+  const files = await privateStorage(t);
   await mongoose.connect(mongoUri, { dbName: `attendance_test_${randomUUID().replaceAll('-', '')}` });
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -130,6 +132,12 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal(record.checkInLocation.address, address);
     assert.equal(record.checkInPhotoAt, record.checkInAt);
     assert.equal(record.checkInPhoto, undefined);
+    assert.equal(record.checkInPhotoFile, undefined);
+    const stored = await AttendanceRecord.findById(record.id).select('+checkInPhoto +checkInThumbnail +checkInPhotoFile +checkInThumbnailFile');
+    assert.equal(stored.checkInPhoto, undefined);
+    assert.equal(stored.checkInThumbnail, undefined);
+    assert.ok(files.has(stored.checkInPhotoFile.publicId));
+    assert.ok(files.has(stored.checkInThumbnailFile.publicId));
     assert.equal((await AttendanceRecord.findById(record.id).lean()).checkInThumbnail, undefined);
     const photoPath = `/me/records/${record.id}/photo`;
     const adminPhotoPath = `/admin/records/${record.id}/photo`;
@@ -209,6 +217,8 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal((await request(admin, recordPath, {}, 'DELETE')).status, 403);
     assert.equal((await request(administrator, recordPath, undefined, 'DELETE')).status, 415);
     await payload(await request(administrator, recordPath, {}, 'DELETE'));
+    assert.ok(!files.has(stored.checkInPhotoFile.publicId));
+    assert.ok(!files.has(stored.checkInThumbnailFile.publicId));
     await payload(await request(administrator, recordPath, {}, 'DELETE'));
     assert.equal(await AttendanceLocation.countDocuments({ recordId: record.id }), 0);
     assert.equal((await request(administrator, adminPhotoPath)).status, 404);
@@ -227,7 +237,9 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.ok(deletionAudit.every((entry) => entry.action === 'deleted' && entry.actorId === administrator.id && entry.before && entry.after === null));
     const marketingPhoto = `/admin/records/${marketingRecord.id}/photo`;
     assert.equal((await request(administrator, marketingPhoto)).status, 200);
+    const beforeDelete = files.size;
     await payload(await request(administrator, `/${marketing.id}`, undefined, 'DELETE', 'employees'));
+    assert.equal(files.size, beforeDelete - 2);
     assert.equal((await request(administrator, marketingPhoto)).status, 404);
     assert.equal((await request(administrator, marketingPhoto + '?size=thumbnail')).status, 404);
   } finally {

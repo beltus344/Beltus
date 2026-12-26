@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BadgeCheck, Check, Copy, IdCard, LoaderCircle, Mail, Pencil, Phone, RefreshCw, UserRound } from 'lucide-react';
 import { DirectoryAvatar } from './DirectoryPhoto';
@@ -66,7 +67,7 @@ export default function AccountProfile({
   account, kind, identifier, subtitle, showPhone = true, sections, action, onEdit, onBack, loading, error, onRefresh, children,
 }) {
   const plural = kind.toLowerCase() + 's';
-  const [section, setSection] = useState('overview');
+  const [section, setSection] = useRefreshState('profile.section', 'overview');
   const back = useRef(null);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, []);
 

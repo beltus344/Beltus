@@ -69,7 +69,11 @@ async function removeUnusedAssets(previousIds, nextIds) {
 }
 
 function withPublishedDate(input, current = null) {
-  if (input.status === 'published') return input.publishedAt || current?.publishedAt || new Date();
+  if (input.status === 'published') {
+    // Clearing a future date explicitly publishes now. Preserve the original date on live articles.
+    if (input.publishedAt === null && current?.publishedAt > new Date()) return new Date();
+    return input.publishedAt || current?.publishedAt || new Date();
+  }
   return input.publishedAt === undefined ? current?.publishedAt || null : input.publishedAt;
 }
 
@@ -85,6 +89,18 @@ router.get('/admin', ...adminOnly, async (request, response) => {
       { tags: { $regex: escapeRegex(query), $options: 'i' } },
     ] } : {}),
   };
+  if (request.query.view === 'library') {
+    // Mobile browsing and calendar filters only need metadata. Fetch the body when a post opens.
+    const after = z.string().regex(/^[a-f0-9]{24}$/i).optional().parse(request.query.after);
+    if (after) filter._id = { $lt: after };
+    const blogs = await Blog.find(filter).select('title slug excerpt featuredImage.url category tags author status publishedAt updatedAt')
+      .sort({ _id: -1 }).limit(201).lean();
+    const more = blogs.length > 200;
+    if (more) blogs.pop();
+    return response.set('Cache-Control', 'private, no-store').json({
+      ok: true, data: { blogs, next: more ? String(blogs.at(-1)._id) : null },
+    });
+  }
   const blogs = await Blog.find(filter).sort({ updatedAt: -1 }).limit(500).lean();
   response.json({ ok: true, data: { blogs } });
 });

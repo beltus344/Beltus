@@ -1,10 +1,8 @@
 import sharp from 'sharp';
 import { logger } from '../config/logger.js';
-import { ClientDetails } from '../models/client-details.model.js';
-import { EmployeeDetails } from '../models/employee-details.model.js';
-import { User } from '../models/user.model.js';
+import { cleanFiles, queueFileCleanup } from './private-file.service.js';
 import { HttpError } from '../utils/http-error.js';
-import { deleteCloudinaryAsset, uploadProfileImage } from './cloudinary.service.js';
+import { uploadProfileImage } from './cloudinary.service.js';
 
 export function directoryFormBody(request) {
   if (!request.is('multipart/form-data')) return request.body;
@@ -17,14 +15,12 @@ export function directoryFormBody(request) {
 
 // Check for references after the write commits, including when a transaction is retried.
 export async function removeDirectoryPhotos(ids) {
-  const results = await Promise.allSettled([...new Set(ids.filter(Boolean))].map(async (id) => {
-    if (!/^beltuz-crm\/(?:profile-images|employee-photos|client-photos)\/[\w.-]+$/.test(id)) return false;
-    if (await User.exists({ 'profileImage.publicId': id })
-      || await EmployeeDetails.exists({ 'directoryPhoto.publicId': id })
-      || await ClientDetails.exists({ 'directoryPhoto.publicId': id })) return true;
-    return deleteCloudinaryAsset(id);
-  }));
-  return results.every((result) => result.status === 'fulfilled' && result.value);
+  try {
+    await queueFileCleanup(ids);
+    return cleanFiles(ids);
+  } catch {
+    return false;
+  }
 }
 
 // Upload once outside retryable transactions. Roll back unused uploads on validation or write errors.

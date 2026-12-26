@@ -1,3 +1,4 @@
+import { readFileBytes } from '../services/private-file.service.js';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -182,9 +183,10 @@ for (const scope of ['me', 'admin']) {
     const record = await AttendanceRecord.findOne({
       _id: objectId.parse(request.params.id),
       ...(scope === 'me' && { userId: request.user.id }),
-    }).select(`_id +${field}`);
-    if (!record?.[field]) throw new HttpError(404, 'ATTENDANCE_PHOTO_NOT_FOUND', 'Login photo unavailable.');
-    response.type('image/jpeg').send(record[field]);
+    }).select('_id +' + field + ' +' + field + 'File');
+    const bytes = await readFileBytes(record, field);
+    if (!bytes) throw new HttpError(404, 'ATTENDANCE_PHOTO_NOT_FOUND', 'Login photo unavailable.');
+    response.set('Cache-Control', 'private, no-store').type('image/jpeg').send(bytes);
   });
 
   router.post(`/${scope}/records/:id/location`, writes, async (request, response) => {

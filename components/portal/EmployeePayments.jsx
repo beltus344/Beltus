@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshForm, useRefreshState } from './PortalRefresh';
 import PortalAlert from './PortalAlert';
 
 import { useEffect, useRef, useState } from 'react';
@@ -180,10 +181,10 @@ function SectionTitle({ icon: Icon, children }) {
 }
 
 function SalaryForm({ people, loading, action, onIssue }) {
-  const [employeeId, setEmployeeId] = useState('');
-  const [period, setPeriod] = useState(() => utcDate().slice(0, 7));
-  const [paid, setPaid] = useState(false);
-  const [values, setValues] = useState({});
+  const [employeeId, setEmployeeId] = useRefreshState('payroll.employeeId', '');
+  const [period, setPeriod] = useRefreshState('payroll.period', () => utcDate().slice(0, 7));
+  const [paid, setPaid] = useRefreshState('payroll.paid', false);
+  const [values, setValues] = useRefreshState('payroll.values', {});
   const person = people.find(({ id }) => id === employeeId);
   const daysInMonth = monthDays(period);
   const totals = payPreview(period, values);
@@ -227,7 +228,7 @@ function SalaryForm({ people, loading, action, onIssue }) {
   const employeePrompt = loading ? 'Loading employees…' : available ? 'Select by name or employee ID' : 'No eligible employees';
   const totalLabel = (key) => !error ? rupees.format(totals[key] / 100) : '—';
 
-  return <form onSubmit={submit} autoComplete="off">
+  return <RefreshForm draftKey="payroll" onSubmit={submit} autoComplete="off">
     <fieldset className={styles.builder} disabled={action.busy}>
       <div className={styles.stack}>
         <section className={styles.panel}>
@@ -341,7 +342,7 @@ function SalaryForm({ people, loading, action, onIssue }) {
         </div>
       </aside>
     </fieldset>
-  </form>;
+  </RefreshForm>;
 }
 
 const emailMessages = {
@@ -403,8 +404,8 @@ function SalaryHistory({ resource, page, setPage }) {
 
 export function PayrollWorkspace({ canIssue, excludeUser }) {
   const [issued, setIssued] = useState(null);
-  const [showHistory, setShowHistory] = useState(false);
-  const [page, setPage] = useState(1);
+  const [showHistory, setShowHistory] = useRefreshState('payroll.showHistory', false);
+  const [page, setPage] = useRefreshState('salary.page', 1);
   const [version, setVersion] = useState(0);
   const people = usePayrollData(canIssue ? '/employees' : null);
   const history = usePayrollData('/payslips?page=' + page + '&limit=20', version);
@@ -440,9 +441,9 @@ export function PayrollWorkspace({ canIssue, excludeUser }) {
 }
 
 export function MySalary() {
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useRefreshState('salary.page', 1);
   const [version, setVersion] = useState(0);
-  const [showCode, setShowCode] = useState(false);
+  const [showCode, setShowCode] = useRefreshState('payroll.showCode', false);
   const resource = usePayrollData(`/me?page=${page}`, version);
   const action = useAction();
   const data = resource.data;

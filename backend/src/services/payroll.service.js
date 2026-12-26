@@ -1,3 +1,5 @@
+import { lockAccountForWrite } from './account-access.service.js';
+import { withPrivateFiles } from './private-file.service.js';
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { calculatePayslip } from '../config/payslip-calculation.mjs';
@@ -75,7 +77,7 @@ export function ownEmployee(request) {
 }
 
 export function transaction(work) {
-  return mongoose.connection.transaction(work);
+  return withPrivateFiles((store) => mongoose.connection.transaction((session) => work(session, store)));
 }
 
 export async function actorFor(request) {
@@ -100,7 +102,7 @@ export async function salaryAt(employee, date, session) {
     .sort({ effective: -1, revision: -1 }).session(session || null).lean();
 }
 
-export async function issuePayslip(input, actor, session) {
+export async function issuePayslip(input, actor, session, store) {
   const { employee, period, structure, bonus, payment, payslip } = input;
   const id = payrollId(employee, period);
   await lockPayrollPeriod(employee, period, session);
@@ -152,10 +154,12 @@ export async function issuePayslip(input, actor, session) {
     ...(payment && { payment: { ...payment, method: structure.method, recordedBy: actor.id } }),
     delivery: { status: 'Pending', attempt: 1, updatedAt: new Date() },
   });
-  item.pdf = template ? await renderPayslipTemplate(item, {
+  const pdf = template ? await renderPayslipTemplate(item, {
     ...template, daysInMonth: adjusted.attendance.daysInMonth,
     daysPaid: template.leave?.lossOfPay?.availed != null ? adjusted.attendance.paid : template.daysPaid,
   }) : await payslipPdf(item, snapshot.companyDetails);
+  item.pdfFile = await store('pdf', pdf);
+  await lockAccountForWrite(employee, session);
   await item.save({ session });
   await audit(actor, 'payslip.issued', id, null, { period, status, snapshot, payment }, session);
   return item;
@@ -191,7 +195,7 @@ export async function buildDraft(person, period, dueDate, session, existing) {
   return snapshot;
 }
 
-export async function transitionPayroll({ id, action, detail, actor, session }) {
+export async function transitionPayroll({ id, action, detail, actor, session, store }) {
   const item = await PayrollItem.findById(id).session(session);
   if (!item) throw payrollError(404, 'Payroll record not found.');
   const previous = { status: item.status, payment: item.payment };
@@ -227,7 +231,7 @@ export async function transitionPayroll({ id, action, detail, actor, session }) 
       item.status = action === 'approve' ? 'Approved' : 'Draft';
       if (action === 'approve') {
         item.approvedBy = actor.id;
-        item.pdf = await payslipPdf(item, item.snapshot.companyDetails);
+        item.pdfFile = await store('pdf', await payslipPdf(item, item.snapshot.companyDetails));
         item.delivery = { status: 'Pending', attempt: 1, updatedAt: new Date() };
         await audit(actor, 'payslip.generated', id, null, { period: item.period }, session);
       }

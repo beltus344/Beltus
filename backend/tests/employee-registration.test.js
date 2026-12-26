@@ -1,3 +1,4 @@
+import { privateStorage, storageEnv } from './private-storage.fixture.js';
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import sharp from 'sharp';
@@ -50,8 +51,7 @@ test('employee registration generates unique joining-date IDs for the profile an
     REDIS_URL: redisUrl || '',
     BREVO_API_KEY: redisUrl ? '' : 'test-only',
     BREVO_SENDER_EMAIL: redisUrl ? '' : 'sender@example.invalid',
-    CLOUDINARY_URL: 'cloudinary://test-key:test-secret@test-cloud',
-    CLOUDINARY_CLOUD_NAME: '', CLOUDINARY_API_KEY: '', CLOUDINARY_API_SECRET: '',
+    ...storageEnv,
   });
   const { default: mongoose } = await import('mongoose');
   const { default: jwt } = await import('jsonwebtoken');
@@ -97,6 +97,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.ok(url.startsWith(root));
       return localFetch(url, options);
     });
+    const files = await privateStorage(t);
     const request = (path, method, body, authenticated = true) => fetch(root + path, {
       method,
       headers: {
@@ -202,6 +203,10 @@ test('employee registration generates unique joining-date IDs for the profile an
     const fromProfile = (await (await request(`/employees/${employee.id}`, 'GET')).json()).data.employee;
     assert.deepEqual(fromProfile.offerLetter, offerLetter);
     assert.equal(fromProfile.email, input.email);
+    const storedLetter = await EmployeeDetails.findOne({ userId: employee.id }).select('+offerLetterPdf +offerLetterPdfFile');
+    assert.equal(storedLetter.offerLetterPdf, undefined);
+    assert.ok(files.has(storedLetter.offerLetterPdfFile.publicId));
+    assert.equal(employee.offerLetterPdfFile, undefined);
     assert.equal(fromProfile.offerLetterPdf, undefined);
     assert.equal(employee.offerLetterPdf, undefined);
     assert.deepEqual(employee.experience, experience);
@@ -365,8 +370,11 @@ test('employee registration generates unique joining-date IDs for the profile an
     assert.deepEqual(allSlips.slice(0, 2), employee.previousSalarySlipIds);
     assert.deepEqual(Buffer.from(await (await request(`${adminSlipPath}?slip=${allSlips[2]}`, 'GET')).arrayBuffer()), extraSlip);
     assert.equal((await request(path, 'PATCH', withSlip({}, extraSlip))).status, 422);
+    const privateSlips = await EmployeePreviousSalarySlip.find({ userId: employee.id }).select('+content +contentFile');
+    assert.ok(privateSlips.every((slip) => !slip.content && files.has(slip.contentFile.publicId)));
     const clearedExperience = await request(path, 'PATCH', { experience: { years: 0 } });
     assert.equal(clearedExperience.status, 200);
+    assert.ok(privateSlips.every((slip) => !files.has(slip.contentFile.publicId)));
     assert.equal((await clearedExperience.json()).data.employee.hasPreviousSalarySlip, false);
     assert.equal((await employeeApi(employee.id, slipPath)).status, 404);
     assert.equal((await EmployeeDetails.findOne({ userId: employee.id }).select('+previousSalarySlip')).previousSalarySlip, undefined);
@@ -712,6 +720,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       const read = async () => (await (await request(employeePath, 'GET')).json()).data.employee;
       const portalPdf = async () => Buffer.from(await (await employeeApi(created.id, ownPdfPath)).arrayBuffer());
       const original = await portalPdf();
+      const before = await EmployeeDetails.findOne({ userId: created.id }).select('+offerLetterPdfFile');
       assert.deepEqual((await read()).offerLetterUpdates, {});
 
       const changes = {
@@ -758,6 +767,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.ok(message.subject.includes(changes.name));
       const attachment = redisUrl ? message.attachments[0].content : Buffer.from(message.attachment[0].content, 'base64');
       assert.ok(!attachment.equals(original));
+      assert.ok(!files.has(before.offerLetterPdfFile.publicId));
       assert.deepEqual(await portalPdf(), attachment);
       assert.deepEqual(Buffer.from(await (await request(`${letterPath}/pdf`, 'GET')).arrayBuffer()), attachment);
       assert.equal((await employeeApi(otherEmployee.id, `${letterPath}/pdf`)).status, 403);
@@ -800,6 +810,22 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(preserved.events[1].actor.userId, null);
       assert.ok(!JSON.stringify(preserved).includes(input.email));
     });
+
+    const uploadQualification = async () => {
+      const form = new FormData();
+      form.append('file', new Blob([slipBytes], { type: 'application/pdf' }), 'qualification.pdf');
+      const upload = await request('/uploads/employee-document', 'POST', form);
+      assert.equal(upload.status, 201);
+      const { asset } = (await upload.json()).data;
+      assert.ok(files.has(asset.publicId));
+      return { documentName: asset.originalName, documentPublicId: asset.publicId };
+    };
+    const originalQualification = await uploadQualification();
+    assert.equal((await request(path, 'PATCH', { qualifications: [originalQualification] })).status, 200);
+    const qualification = await uploadQualification();
+    assert.equal((await request(path, 'PATCH', { qualifications: [qualification] })).status, 200);
+    assert.ok(!files.has(originalQualification.documentPublicId));
+    assert.ok(files.has(qualification.documentPublicId));
 
     await t.test('permanent employee deletion releases the email and sequence', async () => {
       const { PasswordResetToken } = await import('../src/models/password-reset-token.model.js');
@@ -861,6 +887,8 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal((await request(path, 'PATCH', { email: 'updated-before-delete@example.invalid' })).status, 200);
       assert.equal(String((await Quote.findById(quoteId)).sentById), employee.id);
       assert.equal((await request(path, 'DELETE')).status, 200);
+      assert.ok(!files.has(qualification.documentPublicId));
+      assert.ok(!files.has(storedLetter.offerLetterPdfFile.publicId));
       assert.equal(await User.exists({ _id: employee.id }), null);
       assert.equal(await EmployeeDetails.exists(account), null);
       assert.equal(await PasswordResetToken.exists(account), null);
@@ -900,16 +928,19 @@ test('employee registration generates unique joining-date IDs for the profile an
 
     await t.test('admin directory photos and employee avatars are independently uploaded, replaced and removed', async (t) => {
       const { cloudinary } = await import('../src/config/cloudinary.js');
+      const privateUpload = cloudinary.uploader.upload_stream;
+      const privateDestroy = cloudinary.uploader.destroy;
       const uploads = [];
       const removed = [];
-      t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) => new Writable({
+      t.mock.method(cloudinary.uploader, 'upload_stream', (options, callback) => options.type === 'authenticated' ? privateUpload(options, callback) : new Writable({
         write(chunk, _encoding, done) {
           const id = options.folder + '/photo-' + uploads.push(chunk);
           callback(null, { public_id: id, secure_url: 'https://example.invalid/' + id, format: 'webp', bytes: chunk.length });
           done();
         },
       }));
-      t.mock.method(cloudinary.uploader, 'destroy', async (id) => {
+      t.mock.method(cloudinary.uploader, 'destroy', async (id, options) => {
+        if (options.type === 'authenticated') return privateDestroy(id, options);
         removed.push(id);
         return { result: 'ok' };
       });

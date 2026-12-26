@@ -1,3 +1,4 @@
+import { privateFile } from './private-file.schema.js';
 import mongoose from 'mongoose';
 import { directoryPhotoSchema } from './directory-photo.schema.js';
 
@@ -9,12 +10,14 @@ const employeeDetailsSchema = new mongoose.Schema({
   // Managed by administrators. The personal portal avatar belongs to User.profileImage.
   directoryPhoto: { type: directoryPhotoSchema, default: null },
   details: { type: mongoose.Schema.Types.Mixed, default: {} },
+  previousSalarySlipFile: privateFile,
   previousSalarySlip: { type: Buffer, select: false },
   previousSalarySlipMime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
   previousSalarySlipIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'EmployeePreviousSalarySlip' }],
   offerLetter: mongoose.Schema.Types.Mixed,
   offerLetterProfile: mongoose.Schema.Types.Mixed,
   offerLetterLayoutVersion: Number,
+  offerLetterPdfFile: privateFile,
   offerLetterPdf: { type: Buffer, select: false },
   offerLetterEmail: {
     status: { type: String, enum: ['pending', 'sending', 'sent', 'failed', 'not-sent'], default: 'not-sent' },
@@ -44,7 +47,8 @@ export function rememberDesignation(name, session) {
 const previousSalarySlipSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   mime: { type: String, enum: ['application/pdf', 'image/jpeg', 'image/png'], required: true },
-  content: { type: Buffer, required: true, select: false },
+  contentFile: privateFile,
+  content: { type: Buffer, select: false, required() { return !this.contentFile; } },
 }, { timestamps: true });
 
 export const EmployeePreviousSalarySlip = mongoose.models.EmployeePreviousSalarySlip

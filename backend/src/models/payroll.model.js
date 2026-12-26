@@ -1,3 +1,4 @@
+import { privateFile } from './private-file.schema.js';
 import mongoose from 'mongoose';
 
 const { ObjectId, Mixed } = mongoose.Schema.Types;
@@ -20,6 +21,7 @@ export const PayrollItem = model('PayrollItem', {
   submittedBy: ObjectId,
   approvedBy: ObjectId,
   payment: Mixed,
+  pdfFile: privateFile,
   pdf: { type: Buffer, select: false },
   delivery: Mixed,
 }, [
@@ -32,7 +34,9 @@ export const PayrollEntry = model('PayrollEntry', {
   employee, period: String, kind: String, type: String, currency: String,
   amount: Number, description: String, category: String, expenseDate: String, method: String, status: String,
   createdBy: ObjectId, decidedBy: ObjectId, payrollId: String, advanceId: ObjectId,
-  payment: Mixed, sourcePayrollId: String, receiptType: String, receipt: { type: Buffer, select: false },
+  payment: Mixed, sourcePayrollId: String, receiptType: String,
+  receiptFile: privateFile,
+  receipt: { type: Buffer, select: false },
 }, [[{ employee: 1, period: 1, status: 1 }, {}], [{ advanceId: 1, period: 1 }, {}]]);
 
 export const PayrollAdvance = model('PayrollAdvance', {

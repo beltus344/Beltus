@@ -1,6 +1,11 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { useEffect, useImperativeHandle, useState } from 'react';
+import {
+  ArrowDown, ArrowUp, Bold, Code, Ellipsis, Italic, Link2, List, ListOrdered,
+  Minus, Quote, Redo2, Strikethrough, Table, Underline, Undo2,
+} from 'lucide-react';
 import { EditorContent, Node, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
@@ -8,6 +13,12 @@ import { TableKit } from '@tiptap/extension-table';
 import TextAlign from '@tiptap/extension-text-align';
 import { Selection } from '@tiptap/pm/state';
 import { sanitizeBlogHtml, youtubeVideoId } from '@/backend/src/config/blog-content.mjs';
+
+const icons = {
+  Bold, Italic, Underline, Strike: Strikethrough, Bullets: List, 'Numbered list': ListOrdered,
+  Quote, Code, Divider: Minus, Link: Link2, Table, 'Move block up': ArrowUp, 'Move block down': ArrowDown,
+  Undo: Undo2, Redo: Redo2, 'More tools': Ellipsis,
+};
 
 const extensions = [
   StarterKit.configure({
@@ -71,11 +82,12 @@ function afterCurrentBlock(editor) {
 
 export default function VisualBlogEditor({ html, onChange, editorControls, disabled }) {
   const [initialHtml] = useState(() => sanitizeBlogHtml(html));
-  const [linkMode, setLinkMode] = useState('');
-  const [linkUrl, setLinkUrl] = useState('');
-  const [linkLabel, setLinkLabel] = useState('');
+  const [linkMode, setLinkMode] = useRefreshState('blog.linkMode', '');
+  const [linkUrl, setLinkUrl] = useRefreshState('blog.linkUrl', '');
+  const [linkLabel, setLinkLabel] = useRefreshState('blog.linkLabel', '');
   const [linkError, setLinkError] = useState('');
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [more, setMore] = useRefreshState('blog.more', false);
+  const [outlineOpen, setOutlineOpen] = useRefreshState('blog.outlineOpen', false);
   const editor = useEditor({
     extensions,
     immediatelyRender: false,
@@ -119,10 +131,13 @@ export default function VisualBlogEditor({ html, onChange, editorControls, disab
   });
   const words = editor.getText().trim().split(/\s+/).filter(Boolean).length;
   const inTable = editor.isActive('table');
-  const toolbarButton = (label, action, pressed, disabled) => (
-    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={action}
-      aria-pressed={pressed} disabled={disabled}>{label}</button>
-  );
+  const toolbarButton = (label, action, pressed, inactive) => {
+    const Icon = icons[label];
+    return <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={action}
+      aria-label={label} title={label} aria-pressed={pressed} disabled={inactive}>
+      {Icon ? <Icon size={17} aria-hidden="true" /> : label}
+    </button>;
+  };
   const beginLink = (mode) => {
     setLinkMode(mode);
     setLinkUrl(editor.getAttributes('link').href || '');
@@ -160,14 +175,19 @@ export default function VisualBlogEditor({ html, onChange, editorControls, disab
       </select>
       {toolbarButton('Bold', () => chain().toggleBold().run(), editor.isActive('bold'))}
       {toolbarButton('Italic', () => chain().toggleItalic().run(), editor.isActive('italic'))}
+      {toolbarButton('Bullets', () => chain().toggleBulletList().run(), editor.isActive('bulletList'))}
+      {toolbarButton('Link', () => beginLink('link'), editor.isActive('link'))}
+      {toolbarButton('Undo', () => chain().undo().run(), undefined, !editor.can().undo())}
+      {toolbarButton('Redo', () => chain().redo().run(), undefined, !editor.can().redo())}
+      {toolbarButton('More tools', () => setMore(!more), more)}
+    </div>
+    {more && <div className="crm-visual-toolbar" role="group" aria-label="More formatting tools">
       {toolbarButton('Underline', () => chain().toggleUnderline().run(), editor.isActive('underline'))}
       {toolbarButton('Strike', () => chain().toggleStrike().run(), editor.isActive('strike'))}
-      {toolbarButton('Bullets', () => chain().toggleBulletList().run(), editor.isActive('bulletList'))}
       {toolbarButton('Numbered list', () => chain().toggleOrderedList().run(), editor.isActive('orderedList'))}
       {toolbarButton('Quote', () => chain().toggleBlockquote().run(), editor.isActive('blockquote'))}
       {toolbarButton('Code', () => chain().toggleCodeBlock().run(), editor.isActive('codeBlock'))}
       {toolbarButton('Divider', () => chain().setHorizontalRule().run())}
-      {toolbarButton('Link', () => beginLink('link'), editor.isActive('link'))}
       {toolbarButton('Button', () => beginLink('button'))}
       {toolbarButton('YouTube video', () => beginLink('video'))}
       {toolbarButton('Table', () => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run())}
@@ -180,8 +200,6 @@ export default function VisualBlogEditor({ html, onChange, editorControls, disab
       </select>
       {toolbarButton('Move block up', () => moveBlock(editor, -1), undefined, editor.state.selection.$from.index(0) === 0)}
       {toolbarButton('Move block down', () => moveBlock(editor, 1), undefined, editor.state.selection.$from.index(0) >= editor.state.doc.childCount - 1)}
-      {toolbarButton('Undo', () => chain().undo().run(), undefined, !editor.can().undo())}
-      {toolbarButton('Redo', () => chain().redo().run(), undefined, !editor.can().redo())}
       {toolbarButton('Outline', () => setOutlineOpen(!outlineOpen), outlineOpen)}
       <select aria-label="Insert a writing pattern" value="" onChange={(event) => {
         const pattern = event.target.value;
@@ -192,7 +210,7 @@ export default function VisualBlogEditor({ html, onChange, editorControls, disab
         <option value="faq">FAQ section</option>
         <option value="callout">Callout</option>
       </select>
-    </div>
+    </div>}
     {inTable && <div className="crm-visual-toolbar" role="group" aria-label="Table controls">
       {toolbarButton('Add row', () => chain().addRowAfter().run())}
       {toolbarButton('Add column', () => chain().addColumnAfter().run())}
@@ -200,7 +218,12 @@ export default function VisualBlogEditor({ html, onChange, editorControls, disab
       {toolbarButton('Delete column', () => chain().deleteColumn().run())}
       {toolbarButton('Delete table', () => chain().deleteTable().run())}
     </div>}
-    {linkMode && <div className="crm-editor-detail">
+    {linkMode && <div className="crm-editor-detail" onKeyDown={(event) => {
+      if (event.target.tagName === 'INPUT' && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        applyLink();
+      }
+    }}>
       <label>{linkMode === 'video' ? 'YouTube URL' : 'Link URL'}<input value={linkUrl} onChange={(event) => setLinkUrl(event.target.value)} /></label>
       {linkMode !== 'video' && editor.state.selection.empty && !editor.isActive('link') && <label>Link text<input value={linkLabel} onChange={(event) => setLinkLabel(event.target.value)} /></label>}
       <button type="button" className="crm-secondary-button" onClick={applyLink}>Apply {linkMode}</button>

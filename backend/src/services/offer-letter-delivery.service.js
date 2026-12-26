@@ -1,3 +1,4 @@
+import { hasFile, readFileBytes } from './private-file.service.js';
 import { EmployeeDetails } from '../models/employee-details.model.js';
 import { User } from '../models/user.model.js';
 import { unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
@@ -12,7 +13,7 @@ async function claimOfferLetter(userId, attempt) {
     userId, 'offerLetterEmail.attempt': attempt, 'offerLetterEmail.status': 'pending',
   }, {
     $set: { 'offerLetterEmail.status': 'sending', 'offerLetterEmail.startedAt': new Date() },
-  }, { returnDocument: 'after' }).select('offerLetter offerLetterEmail +offerLetterPdf');
+  }, { returnDocument: 'after' }).select('offerLetter offerLetterEmail +offerLetterPdf +offerLetterPdfFile');
   if (!profile) return null;
   const user = await User.findOne({ _id: userId, isActive: true, deletedAt: null }).select('employeeId email employeeEmailTypoConfirmed').lean();
   return { user, profile };
@@ -48,7 +49,7 @@ export async function deliverOfferLetter({ userId, attempt }, sendEmail, {
     await finish({ status: 'failed', lastError: 'Check the work email in Edit employee before resending.' });
     return { delivered: false };
   }
-  if (!user?.email || !profile.offerLetter || !profile.offerLetterPdf?.length) {
+  if (!user?.email || !profile.offerLetter || !hasFile(profile, 'offerLetterPdf')) {
     await finish({
       status: 'failed', lastError: !user?.email ? 'The employee account is unavailable for delivery.'
         : 'The saved offer letter is incomplete. Use Generate and send to create a new PDF.',
@@ -61,7 +62,7 @@ export async function deliverOfferLetter({ userId, attempt }, sendEmail, {
       to: user.email,
       subject: `Official Offer Letter – ${fullName}`,
       text: `Dear ${fullName},\n\nPlease find your offer of employment from BELTUS INDIA PRIVATE LIMITED attached. You can also view and download the letter from your Employee Portal.\n\nPlease review and sign the letter to confirm your acceptance. We look forward to welcoming you.\n\nBest regards,\nHuman Resources\nBELTUS INDIA PRIVATE LIMITED`,
-      attachments: [{ filename: offerLetterFilename(user.employeeId), content: Buffer.from(profile.offerLetterPdf), contentType: 'application/pdf' }],
+      attachments: [{ filename: offerLetterFilename(user.employeeId), content: await readFileBytes(profile, 'offerLetterPdf'), contentType: 'application/pdf' }],
     });
   } catch (error) {
     const reason = failureReason(error);

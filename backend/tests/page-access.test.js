@@ -1,3 +1,4 @@
+import { privateStorage, storageEnv } from './private-storage.fixture.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -26,7 +27,7 @@ test('a grant, level change, designation edit and revocation take effect on exis
 }, async (t) => {
   Object.assign(process.env, {
     MONGODB_URI: uri, REDIS_URL: '', FRONTEND_ORIGIN: 'http://127.0.0.1:39874',
-    CLOUDINARY_URL: 'cloudinary://test-key:test-secret@test-cloud',
+    ...storageEnv,
     JWT_ACCESS_SECRET: 'test-only-access-secret-for-page-permission-tests',
     JWT_REFRESH_SECRET: 'test-only-refresh-secret-for-page-permission-tests',
     BREVO_API_KEY: 'fixture-only', BREVO_SENDER_EMAIL: 'sender@example.invalid',
@@ -36,6 +37,7 @@ test('a grant, level change, designation edit and revocation take effect on exis
   const { User } = await import('../src/models/user.model.js');
   const { EmployeeDetails, EmployeeDesignation } = await import('../src/models/employee-details.model.js');
   const { ActivityLog } = await import('../src/models/activity-log.model.js');
+  await privateStorage(t);
   await mongoose.connect(uri, { dbName: 'test_page_access_' + process.pid + '_' + Date.now() });
   const server = app.listen(0, '127.0.0.1');
   t.after(async () => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import { PortalLoadError } from './PortalAlert';
 
 import { useEffect, useState } from 'react';
@@ -43,15 +44,15 @@ function groupTraffic(rows, kind, start, end, interval) {
 }
 
 export default function VisitorAnalytics() {
-  const [period, setPeriod] = useState('30');
+  const [period, setPeriod] = useRefreshState('analytics.period', '30');
   const utcToday = new Date().toISOString().slice(0, 10);
-  const [from, setFrom] = useState(utcToday);
-  const [to, setTo] = useState(utcToday);
-  const [kind, setKind] = useState('consented_view');
-  const [interval, setInterval] = useState('day');
+  const [from, setFrom] = useRefreshState('analytics.from', utcToday);
+  const [to, setTo] = useRefreshState('analytics.to', utcToday);
+  const [kind, setKind] = useRefreshState('analytics.kind', 'consented_view');
+  const [interval, setInterval] = useRefreshState('analytics.interval', 'day');
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
-  const [reportType, setReportType] = useState('aggregate');
+  const [reportType, setReportType] = useRefreshState('analytics.reportType', 'aggregate');
   const custom = period === 'custom';
   const invalidRange = custom && (!from || !to || from > to || to > utcToday || Date.parse(to) - Date.parse(from) >= 90 * dayLength);
   const query = invalidRange ? '' : new URLSearchParams(custom ? { from, to } : { days: period }).toString();

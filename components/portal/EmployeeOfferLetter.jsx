@@ -1,5 +1,6 @@
 'use client';
 
+import { useRefreshState } from './PortalRefresh';
 import PortalAlert, { PortalLoadError } from './PortalAlert';
 
 import { useEffect, useRef, useState } from 'react';
@@ -116,7 +117,7 @@ function deliveryMessage({ employee, emailWorkerOnline }) {
 
 export function OfferLetterModal({ employee, onClose, onSaved }) {
   const [result, setResult] = useState(null);
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useRefreshState('offer.draft.' + employee.id, null);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [showDelivery, setShowDelivery] = useState(false);
@@ -130,7 +131,7 @@ export function OfferLetterModal({ employee, onClose, onSaved }) {
   const initial = record && offerLetterValues(record);
   const values = draft ?? initial;
   const profileChanged = Object.keys(record?.offerLetterUpdates ?? {}).length > 0;
-  const changed = profileChanged || Boolean(draft && Object.keys(initial).some((key) => draft[key] !== initial[key]));
+  const changed = profileChanged || Boolean(draft && initial && Object.keys(initial).some((key) => draft[key] !== initial[key]));
 
   useEffect(() => {
     if (busy || (record && status !== 'pending' && status !== 'sending')) return;
