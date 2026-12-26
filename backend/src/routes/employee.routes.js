@@ -23,6 +23,8 @@ import { emailWorkerOnline, enqueueEmail } from '../jobs/queues/email.queue.js';
 import { mailer } from '../config/email.js';
 import { logger } from '../config/logger.js';
 import { latestEmployeeBirthDate } from '../config/employee-birth-date.mjs';
+import { aadhaarError, aadhaarPattern } from '../config/employee-aadhaar.mjs';
+import { decryptAadhaar, encryptAadhaar } from '../services/employee-aadhaar.service.js';
 import { employeeEmailSuggestion, unconfirmedEmployeeEmail } from '../config/employee-email.mjs';
 import { dispatchEmployeeInvitation } from '../services/client-quote-delivery.service.js';
 import {
@@ -72,6 +74,9 @@ const detailsSchema = z.object({
     .refine((date) => date <= latestEmployeeBirthDate(), 'The employee must be at least 18 years old.')
     .optional(),
   gender: z.string().max(40).optional().default(''),
+  parentOrHusbandName: z.string().trim().max(160).optional(),
+  familyRelationship: z.enum(['Father', 'Mother', 'Husband']).optional(),
+  aadhaarNumber: z.string().trim().regex(aadhaarPattern, aadhaarError).transform((value) => value.replace(/[ -]/g, '')).optional(),
   department: z.string().trim().max(100).optional(),
   designation: z.string().trim().min(1, 'Select or enter a designation.').max(100).transform((name) => name.replace(/\s+/g, ' ')),
   joiningDate: z.string().max(20).optional().default(''),
@@ -156,8 +161,20 @@ async function appendPreviousSalarySlips(profile, files, session) {
   profile.previousSalarySlipIds.push(...slips.map((slip) => slip._id));
 }
 
-function profileFields(input) {
-  return Object.fromEntries(Object.entries(input).filter(([key]) => !['name', 'email', 'confirmWorkEmail', 'password', 'status', 'employeeId'].includes(key)));
+function profileFields(input, current = {}) {
+  const fields = Object.fromEntries(Object.entries(input).filter(([key]) =>
+    !['name', 'email', 'confirmWorkEmail', 'password', 'status', 'employeeId', 'aadhaarNumber'].includes(key)));
+  // Keep names recorded before the relationship selector until an admin identifies them.
+  if (input.parentOrHusbandName === '') {
+    fields.familyRelationship = '';
+  } else if (input.familyRelationship && !(input.parentOrHusbandName || current.parentOrHusbandName)) {
+    throw new HttpError(422, 'FAMILY_NAME_REQUIRED', 'Enter the name for the selected relationship.');
+  } else if (input.parentOrHusbandName && input.parentOrHusbandName !== current.parentOrHusbandName
+    && !input.familyRelationship && !current.familyRelationship) {
+    throw new HttpError(422, 'RELATIONSHIP_REQUIRED', 'Select Father, Mother or Husband for the name entered.');
+  }
+  if (input.aadhaarNumber !== undefined) fields.aadhaarLast4 = input.aadhaarNumber.slice(-4);
+  return fields;
 }
 
 function checkWorkEmail({ email, confirmWorkEmail }) {
@@ -360,6 +377,16 @@ router.get('/next-id', async (request, response) => {
   response.set('Cache-Control', 'private, no-store').json({ ok: true, data: { employeeId } });
 });
 
+// Directory, employee self-service and delegated page access only receive the masked identifier.
+router.get('/:id/aadhaar', requirePermission('employees.manage', { roleName: 'Super Admin' }), async (request, response) => {
+  const user = await findEmployee(request.params.id, { activeOnly: false });
+  const profile = await EmployeeDetails.findOne({ userId: user._id }).select('aadhaarEncrypted').lean();
+  if (!profile?.aadhaarEncrypted) throw new HttpError(404, 'AADHAAR_NOT_FOUND', 'No Aadhaar number is saved for this employee.');
+  response.set('Cache-Control', 'private, no-store').json({
+    ok: true, data: { aadhaarNumber: decryptAadhaar(user._id, profile.aadhaarEncrypted) },
+  });
+});
+
 router.get('/:id', async (request, response, next) => {
   try {
     const user = await findEmployee(request.params.id, { activeOnly: false });
@@ -411,6 +438,7 @@ router.post('/', uploadEmployeeFiles, verifyFileSignatures, async (request, resp
       }], { session });
       const [profile] = await EmployeeDetails.create([{
         userId: user._id, employeeId, email: user.email, name: input.name, details, directoryPhoto,
+        aadhaarEncrypted: encryptAadhaar(user._id, input.aadhaarNumber),
         ...(offerLetter && {
           ...letter, offerLetterProfile: offerProfile(input.name, details),
           offerLetterEmail: { status: 'pending', attempt: 1 },
@@ -604,7 +632,8 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
       const user = employeeRole && await User.findOne({ _id: request.params.id, deletedAt: null, roles: employeeRole._id })
         .select('+passwordHash +employeeInvite').session(session);
       if (!user) throw new HttpError(404, 'EMPLOYEE_NOT_FOUND', 'Employee account was not found.');
-      const existing = await EmployeeDetails.findOne({ userId: user._id }).select('+previousSalarySlipFile').session(session);
+      const existing = await EmployeeDetails.findOne({ userId: user._id })
+        .select(input.aadhaarNumber === undefined ? '+previousSalarySlipFile' : '+previousSalarySlipFile +aadhaarEncrypted').session(session);
       const previousDate = existing?.details?.joiningDate ?? user.employeeProfile?.joiningDate;
       const joiningDate = input.joiningDate ?? previousDate;
       const sequence = employeeSequence(user.employeeId);
@@ -637,6 +666,7 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
       }
       if (input.status) user.isActive = input.status === 'Active';
       const details = existing || new EmployeeDetails({ userId: user._id, details: user.employeeProfile || {} });
+      if (input.aadhaarNumber !== undefined) details.aadhaarEncrypted = encryptAadhaar(user._id, input.aadhaarNumber);
       const removed = [];
       if (directoryPhoto || removeProfileImage) {
         if (details.directoryPhoto?.publicId) removed.push(details.directoryPhoto.publicId);
@@ -645,7 +675,7 @@ router.patch('/:id', uploadEmployeeFiles, verifyFileSignatures, async (request, 
       details.employeeId = user.employeeId;
       details.email = user.email;
       details.name = input.name || details.name || `${user.firstName} ${user.lastName}`.trim();
-      const profile = { ...(details.details || {}), ...profileFields(input) };
+      const profile = { ...(details.details || {}), ...profileFields(input, details.details) };
       if (changingId) {
         // Keep the ID only on the account and profile root. Legacy nested copies can outlive an edit.
         if (user.employeeProfile?.employeeId !== undefined) {

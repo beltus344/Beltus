@@ -9,6 +9,8 @@ const employeeDetailsSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 160 },
   // Managed by administrators. The personal portal avatar belongs to User.profileImage.
   directoryPhoto: { type: directoryPhotoSchema, default: null },
+  // The general employee profile contains only the last four digits.
+  aadhaarEncrypted: { type: String, select: false },
   details: { type: mongoose.Schema.Types.Mixed, default: {} },
   previousSalarySlipFile: privateFile,
   previousSalarySlip: { type: Buffer, select: false },

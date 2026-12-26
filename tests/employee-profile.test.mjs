@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { employeeDate, experienceRows, experienceSummary, maskIdentifier } from '../lib/employee-profile.mjs';
+import { employeeDate, experienceRows, experienceSummary, maskedAadhaar, maskIdentifier } from '../lib/employee-profile.mjs';
+
+test('Aadhaar profiles only display a four-digit suffix, including leading zeroes', () => {
+  assert.equal(maskedAadhaar('0012'), 'XXXX XXXX 0012');
+  assert.equal(maskedAadhaar('999988880012'), 'Not provided');
+  assert.equal(maskedAadhaar(undefined), 'Not provided');
+});
 
 test('profile dates display the same calendar day in every time zone', () => {
   assert.equal(employeeDate('2026-12-23'), '23 Dec 2026');

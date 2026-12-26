@@ -17,6 +17,7 @@ COPY --chown=node:node backend/src/config/sentry-privacy.mjs ./backend/src/confi
 COPY --chown=node:node backend/src/config/website-privacy.mjs ./backend/src/config/website-privacy.mjs
 COPY --chown=node:node backend/src/config/blog-content.mjs ./backend/src/config/blog-content.mjs
 COPY --chown=node:node backend/src/config/employee-birth-date.mjs ./backend/src/config/employee-birth-date.mjs
+COPY --chown=node:node backend/src/config/employee-aadhaar.mjs ./backend/src/config/employee-aadhaar.mjs
 COPY --chown=node:node backend/src/config/employee-id.mjs ./backend/src/config/employee-id.mjs
 COPY --chown=node:node backend/src/config/employee-email.mjs ./backend/src/config/employee-email.mjs
 COPY --chown=node:node backend/src/config/package-categories.mjs ./backend/src/config/package-categories.mjs

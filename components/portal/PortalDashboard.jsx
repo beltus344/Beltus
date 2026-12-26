@@ -24,6 +24,7 @@ import ClientDirectory, { clientDirectoryPath, clientProfilePath, matchesClient 
 import ClientProfilePage from './ClientProfilePage';
 import directory from './AccountDirectory.module.css';
 import EmployeeBirthDateField from '@/components/portal/EmployeeBirthDateField';
+import EmployeeAadhaarField from '@/components/portal/EmployeeAadhaarField';
 import PasswordInput from '@/components/ui/PasswordInput';
 import BlogManagement from '@/components/portal/BlogManagement';
 import PackageCatalog from '@/components/portal/PackageCatalog';
@@ -34,7 +35,7 @@ import ProjectManagement from '@/components/portal/ProjectManagement';
 import { PayrollWorkspace, MySalary } from '@/components/portal/EmployeePayments';
 import { MyOfferLetter, OfferLetterFields, OfferLetterModal, readOfferLetter } from '@/components/portal/EmployeeOfferLetter';
 import { updateOfferLetterField } from '@/lib/employee-offer.mjs';
-import { employeeDate, experienceRows } from '@/lib/employee-profile.mjs';
+import { employeeDate, experienceRows, familyNameLabel, familyRelationships, maskedAadhaar } from '@/lib/employee-profile.mjs';
 import { cleanTitle, employeeDesignations } from '@/backend/src/config/page-access.mjs';
 import { employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
 import { employeeEmailSuggestion } from '@/backend/src/config/employee-email.mjs';
@@ -188,6 +189,8 @@ function readEmployeeForm(form) {
   })).filter((item) => item.qualification || item.institution || item.passingYear || item.documentName);
   const basicSalary = Number(form.get('basicSalary') || 0);
   const years = form.get('experienceYears');
+  const aadhaarNumber = String(form.get('aadhaarNumber') || '').trim();
+  const parentOrHusbandName = String(form.get('parentOrHusbandName') || '').trim();
   return {
     name: String(form.get('name')).trim(),
     email: String(form.get('email')).trim().toLowerCase(),
@@ -195,6 +198,9 @@ function readEmployeeForm(form) {
     phone: String(form.get('phone')).trim(),
     dob: String(form.get('dob')),
     gender: String(form.get('gender')),
+    parentOrHusbandName,
+    ...(parentOrHusbandName && form.has('familyRelationship') && { familyRelationship: form.get('familyRelationship') }),
+    ...(form.has('removeAadhaar') ? { aadhaarNumber: '' } : aadhaarNumber && { aadhaarNumber }),
     department: String(form.get('department')).trim(),
     designation: cleanTitle(form.get('customDesignation') ?? form.get('designation')),
     joiningDate: String(form.get('joiningDate')),
@@ -855,6 +861,8 @@ function Workspace({ user }) {
     if (updates.employeeId === editingEmployee.employeeId) delete updates.employeeId;
     if (updates.dob === event.currentTarget.elements.namedItem('dob').dataset.initialDate) delete updates.dob;
     if (updates.uan === event.currentTarget.elements.namedItem('uan').defaultValue) delete updates.uan;
+    if (updates.parentOrHusbandName === (editingEmployee.parentOrHusbandName || '')) delete updates.parentOrHusbandName;
+    if (updates.familyRelationship === editingEmployee.familyRelationship) delete updates.familyRelationship;
     const password = String(form.get('password') || '');
     if (password) updates.password = password;
     let result;
@@ -1152,7 +1160,7 @@ function Workspace({ user }) {
       }} />}
       {showEmployeeForm && canManage('employees') && (!editingEmployeeId || (editingEmployee && !editingEmployee.protectedAccount)) &&
         <RefreshScope key={editingEmployeeId} name={'employee:' + (editingEmployeeId || 'new')}>
-          <EmployeeForm employee={editingEmployee} employees={data.employees} savedDesignations={savedDesignations}
+          <EmployeeForm employee={editingEmployee} employees={data.employees} savedDesignations={savedDesignations} canRevealAadhaar={isWorkspaceAdmin}
             onClose={() => { setShowEmployeeForm(false); setEditingEmployee(null); }} onSubmit={editingEmployee ? updateEmployee : addEmployee} />
         </RefreshScope>}
       {showClientForm && (!editingClientId || (editingClient && canManageClients)) &&
@@ -1285,7 +1293,32 @@ function EmployeeAddressFields({ employee, onAddressChange }) {
   );
 }
 
-function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], savedDesignations = [] }) {
+function EmployeeFamilyFields({ employee }) {
+  const savedName = employee?.parentOrHusbandName || '';
+  const [name, setName] = useRefreshState('employee.familyName', savedName);
+  const [relationship, setRelationship] = useRefreshState('employee.familyRelationship', employee?.familyRelationship || '');
+  const needsRelationship = Boolean(name.trim() && name.trim() !== savedName);
+  return <>
+    <fieldset className={directory.relationship}>
+      <legend>Relationship to employee</legend>
+      <div>
+        {familyRelationships.map((option) => (
+          <label key={option}>
+            <input type="radio" name="familyRelationship" value={option} checked={relationship === option}
+              required={needsRelationship} onChange={() => setRelationship(option)} />
+            {option}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+    <label className={directory.familyName}>{familyNameLabel(relationship)}
+      <input name="parentOrHusbandName" maxLength={160} autoComplete="off" value={name}
+        onChange={(event) => setName(event.target.value)} placeholder="Full name" />
+    </label>
+  </>;
+}
+
+function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], savedDesignations = [], canRevealAadhaar }) {
   const [submitting, setSubmitting] = useState(false);
   const [workEmail, setWorkEmail] = useRefreshState('employee.workEmail', employee?.email || '');
   const suggestedEmail = employeeEmailSuggestion(workEmail);
@@ -1441,6 +1474,8 @@ function EmployeeForm({ onClose, onSubmit, employee = null, employees = [], save
           <label>Phone number<input name="phone" required type="tel" defaultValue={employee?.phone || ''} placeholder="+91 …" /></label>
           <EmployeeBirthDateField savedDate={employee?.dob} />
           <label>Gender <select name="gender" defaultValue={employee?.gender || 'Prefer not to say'}><option>Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
+          <EmployeeFamilyFields employee={employee} />
+          <EmployeeAadhaarField employee={employee} canReveal={canRevealAadhaar} />
           <EmployeeAddressFields employee={employee} onAddressChange={(value) => updateOfferField('address', value)} />
         </div>
         <div className="crm-form-section-label">EMPLOYMENT DETAILS</div>
@@ -1806,7 +1841,9 @@ function EmployeeOverview({ employee, session, settings, canMark, onNavigate }) 
       ['Full legal name', session.name],
       ...(profileName !== session.name ? [['Profile name', profileName]] : []),
       ['Work email', session.email], ['Phone number', settings.phone || employee.phone],
-      ['Date of birth', employeeDate(employee.dob)], ['Gender', employee.gender], ['Current address', employee.address],
+      ['Date of birth', employeeDate(employee.dob)], ['Gender', employee.gender],
+      [familyNameLabel(employee.familyRelationship), employee.parentOrHusbandName], ['Aadhaar Card No.', maskedAadhaar(employee.aadhaarLast4)],
+      ['Current address', employee.address],
       ['Permanent address', employee.permanentAddress],
       ['Nationality', employee.nationality], ['Religion', employee.religion], ['Category', employee.category], ['Marital status', employee.maritalStatus],
     ]],

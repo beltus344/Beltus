@@ -90,7 +90,7 @@ function fields(form, visit) {
     const { name, type } = field;
     if (!name || field.readOnly || !['INPUT', 'SELECT', 'TEXTAREA'].includes(field.tagName)
       || ['password', 'hidden', 'file', 'submit', 'button', 'reset'].includes(type)
-      || /password|token|secret|otp|verificationCode/i.test(name)
+      || /password|token|secret|otp|verificationCode|aadhaar/i.test(name)
       || /password|one-time-code/i.test(field.autocomplete)) continue;
     const index = counts.get(name) || 0;
     counts.set(name, index + 1);

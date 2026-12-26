@@ -2,7 +2,7 @@
 
 import { BriefcaseBusiness, FileText, GraduationCap, IdCard, Landmark, LockKeyhole, MapPin, UserRound, WalletCards } from 'lucide-react';
 import AccountProfile, { Panel } from './AccountProfile';
-import { employeeDate, experienceRows, experienceSummary, maskIdentifier } from '@/lib/employee-profile.mjs';
+import { employeeDate, experienceRows, experienceSummary, familyNameLabel, maskedAadhaar, maskIdentifier } from '@/lib/employee-profile.mjs';
 import styles from './AccountProfile.module.css';
 
 const sections = [
@@ -21,6 +21,7 @@ function Overview({ employee }) {
     ]} />
     <Panel title="Personal details" icon={UserRound} tone="violet" fields={[
       ['Date of birth', employeeDate(employee.dob)], ['Gender', employee.gender], ['Marital status', employee.maritalStatus],
+      [familyNameLabel(employee.familyRelationship), employee.parentOrHusbandName], ['Aadhaar Card No.', maskedAadhaar(employee.aadhaarLast4)],
       ['Nationality', employee.nationality], ['Religion', employee.religion], ['Category', employee.category],
     ]} />
     <Panel title="Addresses & emergency contact" icon={MapPin} tone="teal" fields={[

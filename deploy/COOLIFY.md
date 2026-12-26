@@ -11,6 +11,7 @@ Confirm these keys in the Coolify application's production environment. Reuse th
 | `BELTUS_FRONTEND_ORIGIN` | Compose, API and worker runtime | Public HTTPS frontend origin without a trailing slash. Used for CORS, Socket.IO, and password-reset links. |
 | `MONGODB_URI`, `MONGODB_DB_NAME` | API and worker runtime | Existing Atlas connection and exact production database name. |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | API and worker runtime | Existing separate JWT signing secrets. Each must be at least 32 characters. |
+| `EMPLOYEE_IDENTITY_SECRET` | Backend runtime | Use a dedicated random secret of at least 32 characters before saving Aadhaar numbers. Preserve it with database backups in a separate secret store. When unset, encryption uses a key derived from `JWT_REFRESH_SECRET`. Existing records keep their original key source, so re-encrypt them before rotating that secret. |
 | `BREVO_API_KEY`, `BREVO_SENDER_EMAIL` | Frontend, API and worker runtime | Brevo API key and verified sender. Required for website and CRM email delivery. |
 | `CLOUDINARY_URL` **or** `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | API runtime | Existing Cloudinary account for uploads. Choose one credential format. |
 | `NEXT_PUBLIC_SENTRY_DSN` | Frontend build | Browser DSN for `beltus-frontend`. |

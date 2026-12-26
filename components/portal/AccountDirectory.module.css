@@ -393,7 +393,7 @@
   color: #636970;
 }
 .editor :global(.crm-employee-form) :global(.crm-form-grid) label { font-size: 12px; color: #414a55; font-weight: 600; }
-.editor :global(.crm-employee-form) :global(.crm-form-grid) :is(input:not([type="file"], [type="checkbox"]), select, textarea) {
+.editor :global(.crm-employee-form) :global(.crm-form-grid) :is(input:not([type="file"], [type="checkbox"], [type="radio"]), select, textarea) {
   min-height: 42px;
   border: 1px solid #dcdfe2;
   border-radius: 10px;
@@ -403,10 +403,46 @@
 }
 .editor :global(.crm-employee-form) :global(.crm-form-grid) :is(input, textarea)::placeholder { color: #898f95; }
 .personal small { font-size: 11px; color: #676d72; }
+.relationship { grid-column: 1 / -1; min-width: 0; }
+.relationship legend { margin-bottom: 6px; color: #414a55; font-size: 12px; font-weight: 600; }
+.relationship > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid #dcdfe2;
+  border-radius: 10px;
+  background: #f6f7f9;
+}
+.editor .relationship label {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 5px;
+  gap: 6px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.editor .relationship input[type="radio"] { width: 15px; height: 15px; padding: 0; accent-color: #17604e; cursor: pointer; }
+.editor .relationship label:hover { background: #ebefef; }
+.editor .relationship label:has(:checked) { background: #def2ea; color: #115440; box-shadow: inset 0 0 0 1px #a4d9c6; }
+.editor .relationship label:has(:focus-visible) { outline: 2px solid #17604e; outline-offset: 1px; }
+.aadhaar { display: grid; align-content: start; gap: 7px; min-width: 0; }
+.aadhaarHelp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.aadhaarHelp small { margin-right: auto; }
+.aadhaarHelp button { font-size: 12px; font-weight: 600; color: #205b87; min-height: 28px; }
+.aadhaarHelp button:hover { text-decoration: underline; }
+.aadhaarHelp button:last-child, .aadhaar small[role="alert"] { color: #ab382e; }
 @media (min-width: 760px) {
   .editor :global(.crm-employee-form) .personal { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
   .personal > :nth-child(-n+2) { grid-column: span 3; }
   .personal > :nth-child(n+3):nth-child(-n+5) { grid-column: span 2; }
+  .personal > .familyName, .personal > .aadhaar { grid-column: span 3; }
+}
+@media (min-width: 1000px) {
+  .personal > :is(.relationship, .familyName, .aadhaar) { grid-column: span 2; }
 }
 .photoField {
   display: flex;

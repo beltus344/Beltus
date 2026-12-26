@@ -113,6 +113,9 @@ async function run() {
     await button(page, 'Add employee').click();
     await field('name').fill('Test Employee');
     await field('email').fill('employee@example.invalid');
+    await field('parentOrHusbandName').fill('Test Parent');
+    await page.getByRole('radio', { name: 'Mother' }).check();
+    await field('aadhaarNumber').fill('9999 8888 0000');
     await field('address').fill('123 Example Street');
     await field('qualificationName').fill('Specialist');
     await field('profileImage').setInputFiles({
@@ -136,6 +139,10 @@ async function run() {
     await reload();
     await value('name', 'Test Employee');
     await value('email', 'employee@example.invalid');
+    await value('parentOrHusbandName', 'Test Parent');
+    assert.ok(await page.getByRole('radio', { name: 'Mother' }).isChecked());
+    assert.equal(await page.getByLabel('Mother’s name').inputValue(), 'Test Parent');
+    await value('aadhaarNumber', '');
     await value('address', '123 Example Street');
     await value('qualificationName', 'Specialist');
     await page.locator('input[data-restoring]').first().waitFor({ state: 'detached' });

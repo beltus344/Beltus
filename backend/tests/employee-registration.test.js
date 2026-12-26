@@ -157,7 +157,14 @@ test('employee registration generates unique joining-date IDs for the profile an
     const profile = {
       ...input, joiningDate: '2026-11-20', offerLetter, experience,
       address: 'Current address fixture', permanentAddress: 'Permanent address fixture',
+      parentOrHusbandName: 'Test Parent', familyRelationship: 'Father', aadhaarNumber: '9999 8888 0000',
     };
+    const unspecified = await request('/employees', 'POST', { ...profile, familyRelationship: undefined });
+    assert.equal(unspecified.status, 422);
+    assert.equal((await unspecified.json()).error.code, 'RELATIONSHIP_REQUIRED');
+    const invalidAadhaar = await request('/employees', 'POST', { ...profile, aadhaarNumber: '12345678901' });
+    assert.equal(invalidAadhaar.status, 422);
+    assert.equal((await invalidAadhaar.json()).error.fields[0].field, 'aadhaarNumber');
     const invalidUan = await request('/employees', 'POST', { ...profile, uan: '12345678901' });
     assert.equal(invalidUan.status, 422);
     assert.equal((await invalidUan.json()).error.fields[0].field, 'uan');
@@ -252,6 +259,59 @@ test('employee registration generates unique joining-date IDs for the profile an
     const slipPath = '/employees/me/previous-salary-slip';
     const adminSlipPath = `/employees/${employee.id}/previous-salary-slip`;
     const employeeMe = (await (await employeeApi(employee.id, '/auth/me')).json()).data.user.employeeProfile;
+    await t.test('personal details persist, stay masked, and can be replaced or cleared without affecting other fields', async () => {
+      const path = `/employees/${employee.id}`;
+      const reveal = path + '/aadhaar';
+      const number = profile.aadhaarNumber.replaceAll(' ', '');
+      const directory = (await (await request('/employees', 'GET')).json()).data.employees;
+      for (const record of [employee, fromProfile, directory.find(({ id }) => id === employee.id), employeeMe]) {
+        assert.equal(record.parentOrHusbandName, profile.parentOrHusbandName);
+        assert.equal(record.familyRelationship, 'Father');
+        assert.equal(record.aadhaarLast4, '0000');
+        assert.equal(record.aadhaarNumber, undefined);
+        assert.equal(record.aadhaarEncrypted, undefined);
+        assert.ok(!JSON.stringify(record).includes(number));
+      }
+      const stored = await EmployeeDetails.findOne({ userId: employee.id }).select('+aadhaarEncrypted').lean();
+      assert.ok(stored.aadhaarEncrypted);
+      assert.ok(!JSON.stringify(stored).includes(number));
+      assert.equal(stored.details.aadhaarNumber, undefined);
+      assert.equal((await request(reveal, 'GET', undefined, false)).status, 401);
+      assert.equal((await employeeApi(employee.id, reveal)).status, 403);
+      assert.equal((await employeeApi(otherEmployee.id, reveal)).status, 403);
+      const revealed = await request(reveal, 'GET');
+      assert.equal(revealed.headers.get('cache-control'), 'private, no-store');
+      assert.equal((await revealed.json()).data.aadhaarNumber, number);
+      for (const invalid of [{ aadhaarNumber: '1234 5678 90ab' }, { aadhaarNumber: '1234567890123' }, { parentOrHusbandName: 'a'.repeat(161) }]) {
+        assert.equal((await request(path, 'PATCH', invalid)).status, 422);
+      }
+      assert.equal((await request(path, 'PATCH', { familyRelationship: 'Invalid' })).status, 422);
+      const replacement = await request(path, 'PATCH', { aadhaarNumber: '9999-7777-0012', parentOrHusbandName: '  New Parent  ', familyRelationship: 'Mother' });
+      const changed = (await replacement.json()).data.employee;
+      assert.equal(changed.aadhaarLast4, '0012');
+      assert.equal(changed.parentOrHusbandName, 'New Parent');
+      assert.equal(changed.familyRelationship, 'Mother');
+      const preserved = await request(path, 'PATCH', { parentOrHusbandName: 'Another Parent' });
+      assert.equal((await preserved.json()).data.employee.aadhaarLast4, '0012');
+      assert.equal((await (await request(reveal, 'GET')).json()).data.aadhaarNumber, '999977770012');
+      const updatedSelf = (await (await employeeApi(employee.id, '/auth/me')).json()).data.user.employeeProfile;
+      assert.equal(updatedSelf.parentOrHusbandName, 'Another Parent');
+      assert.equal(updatedSelf.familyRelationship, 'Mother');
+      assert.equal(updatedSelf.aadhaarLast4, '0012');
+      await EmployeeDetails.updateOne({ userId: employee.id }, { $unset: { 'details.familyRelationship': '' } });
+      const legacy = (await (await request(path, 'PATCH', { parentOrHusbandName: 'Another Parent' })).json()).data.employee;
+      assert.equal(legacy.familyRelationship, undefined);
+      assert.equal(legacy.parentOrHusbandName, 'Another Parent');
+      const identified = (await (await request(path, 'PATCH', { familyRelationship: 'Husband' })).json()).data.employee;
+      assert.equal(identified.familyRelationship, 'Husband');
+      assert.equal(identified.parentOrHusbandName, 'Another Parent');
+      const cleared = (await (await request(path, 'PATCH', { aadhaarNumber: '', parentOrHusbandName: '' })).json()).data.employee;
+      assert.equal(cleared.parentOrHusbandName, '');
+      assert.equal(cleared.familyRelationship, '');
+      assert.equal(cleared.aadhaarLast4, '');
+      assert.equal((await request(reveal, 'GET')).status, 404);
+      assert.equal(await EmployeeDetails.exists({ userId: employee.id, aadhaarEncrypted: { $exists: true } }), null);
+    });
     assert.deepEqual(employeeMe.experience, experience);
     assert.equal(employeeMe.hasPreviousSalarySlip, true);
     assert.equal(employeeMe.previousSalarySlip, undefined);

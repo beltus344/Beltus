@@ -103,6 +103,10 @@ services:
           target: /app/backend/src/config/employee-birth-date.mjs
         - action: sync
           initial_sync: true
+          path: backend/src/config/employee-aadhaar.mjs
+          target: /app/backend/src/config/employee-aadhaar.mjs
+        - action: sync
+          initial_sync: true
           path: backend/src/config/employee-id.mjs
           target: /app/backend/src/config/employee-id.mjs
         - action: sync
