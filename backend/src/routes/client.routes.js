@@ -43,7 +43,9 @@ function formatClient(user, clientDetails, directory = false) {
       profileImage: { secureUrl: clientDetails.directoryPhoto.secureUrl },
     }),
     status: user.isActive ? 'Active' : 'Inactive',
-    ...(user.clientInvite?.status && { invitationStatus: user.clientInvite.status }),
+    ...(user.clientInvite?.status && {
+      invitationStatus: user.clientInvite.status, invitationAttempt: user.clientInvite.attempt ?? 0,
+    }),
     ...(user.clientInvite && user.clientInvite.passwordMode !== 'direct' && { legacyInvitation: true }),
   };
 }
@@ -196,29 +198,42 @@ router.post('/:id/retry-invitation', async (request, response) => {
   const filter = { _id: id, roles: role._id, isActive: true, deletedAt: null };
   const client = await User.findOne(filter).select('+clientInvite').lean();
   if (!client) throw new HttpError(404, 'CLIENT_NOT_FOUND', 'Active client account was not found.');
-  const { status, attempt, passwordMode } = client.clientInvite || {};
+  const { status, attempt = 0, passwordMode } = client.clientInvite || {};
   const legacy = Boolean(status) && passwordMode !== 'direct';
-  const reissue = legacy && request.body?.replaceLegacyPassword === true && ['Sent', 'Failed'].includes(status);
+  const confirmed = request.body?.replacePassword === true;
+  const legacyReissue = legacy && request.body?.replaceLegacyPassword === true && ['Sent', 'Failed'].includes(status);
+  // A stale confirmation must not rotate a newer password or send to a changed address.
+  if ((confirmed || request.body?.expectedAttempt !== undefined) &&
+      (request.body.expectedEmail !== client.email || request.body.expectedAttempt !== attempt)) {
+    throw new HttpError(409, 'INVITATION_CHANGED', 'The client email or sign-in request changed. Refresh the client list.');
+  }
   if (status === 'Pending') {
     const invitationStatus = await dispatchClientInvitation(id, attempt);
-    return response.json({ ok: true, data: { invitationStatus, legacyInvitation: legacy } });
+    return response.json({ ok: true, data: { invitationStatus, invitationAttempt: attempt, legacyInvitation: legacy } });
   }
-  if (!reissue && (legacy || status !== 'Failed')) {
-    throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'This sign-in email cannot be retried. Older invitations require confirmation to send a replacement password.');
+  if (status === 'Sending') {
+    throw new HttpError(409, 'INVITATION_IN_PROGRESS', 'A sign-in email is already being sent.');
   }
+  if (!confirmed && !legacyReissue && (legacy || status !== 'Failed')) {
+    throw new HttpError(409, 'INVITATION_NOT_RETRYABLE', 'Confirm the registered email before sending a replacement password.');
+  }
+  const invitationAttempt = attempt + 1;
   const updated = await User.updateOne(
-    { ...filter, 'clientInvite.status': status, 'clientInvite.attempt': attempt, 'clientInvite.passwordMode': passwordMode || { $exists: false } },
+    {
+      ...filter, email: client.email, 'clientInvite.status': status ?? null,
+      'clientInvite.attempt': client.clientInvite?.attempt ?? null,
+      ...(!confirmed && !legacyReissue && { clientInvitePasswordPending: true }),
+    },
     {
       $set: {
-        'clientInvite.status': 'Pending', 'clientInvite.attempt': attempt + 1, 'clientInvite.updatedAt': new Date(),
-        ...(reissue && { 'clientInvite.passwordMode': 'direct', clientInvitePasswordPending: true }),
+        clientInvite: { status: 'Pending', attempt: invitationAttempt, updatedAt: new Date(), passwordMode: 'direct', recipient: client.email },
+        clientInvitePasswordPending: true,
       },
-      $unset: { 'clientInvite.reason': '' },
     },
   );
   if (!updated.matchedCount) throw new HttpError(409, 'INVITATION_CHANGED', 'The email status changed. Refresh the client list.');
-  const invitationStatus = await dispatchClientInvitation(id, attempt + 1);
-  response.json({ ok: true, data: { invitationStatus, legacyInvitation: false } });
+  const invitationStatus = await dispatchClientInvitation(id, invitationAttempt);
+  response.json({ ok: true, data: { invitationStatus, invitationAttempt, legacyInvitation: false } });
 });
 
 router.patch('/:id', ...clientUpload, async (request, response, next) => {

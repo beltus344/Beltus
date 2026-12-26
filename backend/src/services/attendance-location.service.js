@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { AttendanceLocation } from '../models/attendance.model.js';
-import { lookupKolkataRoad } from './attendance-local-address.js';
+import { lookupKolkataRoad, nearestAttendancePlace } from './attendance-local-address.js';
 
 export const addressLookupEnabled = true;
 
@@ -29,21 +29,23 @@ async function lookupPrivateAddress({ latitude, longitude, accuracy }) {
   return null;
 }
 
-export async function lookupAttendanceAddress(point) {
+export async function lookupAttendancePlace(point) {
   const privateAddress = env.ATTENDANCE_REVERSE_GEOCODER_URL ? await lookupPrivateAddress(point) : null;
-  return privateAddress || lookupKolkataRoad(point);
+  const address = privateAddress || lookupKolkataRoad(point);
+  return address ? { address } : nearestAttendancePlace(point);
 }
 
 export async function resolveAttendanceLocation(filter) {
   const location = await AttendanceLocation.findOne({ ...filter, expiresAt: { $gt: new Date() } }).lean();
   if (!location || location.point.address) return location?.point ?? null;
-  const address = await lookupAttendanceAddress(location.point);
-  if (!address) return location.point;
+  const place = await lookupAttendancePlace(location.point);
+  if (!place) return location.point;
+  const point = { ...location.point, ...place };
   const saved = await AttendanceLocation.updateOne(
     { _id: location._id, expiresAt: { $gt: new Date() } },
-    { $set: { 'point.address': address } },
+    { $set: { point } },
   );
-  return saved.matchedCount ? { ...location.point, address } : null;
+  return saved.matchedCount ? point : null;
 }
 
 export async function attachAttendanceLocations(records, now) {

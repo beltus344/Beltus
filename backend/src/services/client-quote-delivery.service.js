@@ -163,12 +163,15 @@ export async function deliverClientEmail(job, sendEmail) {
         ...(isQuote && status === 'Sent' && { emailSentAt: now }),
         ...(credential && { passwordHash: credential.passwordHash }),
       },
-      ...(!isQuote && status === 'Sent' && { $unset: { [passwordPendingField(field)]: '' } }),
+      ...(!isQuote && { $unset: {
+        ...(status === 'Sent' && { [passwordPendingField(field)]: '' }),
+        ...(delivery === inviteDelivery && { 'clientInvite.recipient': '' }),
+      } }),
     });
     return { delivered: status === 'Sent' && Boolean(updated.matchedCount) };
   };
   let message;
-  let employeeCredential;
+  let credential;
   try {
     if (isQuote && record.status !== 'Sent') {
       return finish('Cancelled', 'The quote is no longer awaiting a decision.');
@@ -176,6 +179,9 @@ export async function deliverClientEmail(job, sendEmail) {
     const client = await findActiveAccount(isQuote ? record.clientId : id, delivery.role || 'Client');
     if (!client || (isQuote && record.clientEmail !== client.email)) {
       return finish('Failed', 'The active client or registered email does not match this delivery.');
+    }
+    if (delivery === inviteDelivery && record.clientInvite.recipient && record.clientInvite.recipient !== client.email) {
+      return finish('Cancelled', 'The registered email changed after the sign-in request.');
     }
     if (delivery === employeeInviteDelivery && unconfirmedEmployeeEmail(client)) {
       return finish('Failed', 'Check the work email in Edit employee before resending.');
@@ -189,14 +195,9 @@ export async function deliverClientEmail(job, sendEmail) {
         ...filter, email: client.email, isActive: true, deletedAt: null,
         [`${field}.status`]: 'Sending', [passwordPendingField(field)]: true,
       };
-      if (delivery === employeeInviteDelivery) {
-        if (!(await User.exists(passwordFilter))) return finish('Failed', 'The employee account changed before the email could be sent.');
-        employeeCredential = { email: client.email, passwordHash };
-      } else {
-        const provisioned = await User.updateOne(passwordFilter, { $set: { passwordHash } });
-        if (!provisioned.matchedCount) return finish('Failed', 'A password was already set or the client account changed.');
-        await revokePreviousAccess(client._id);
-      }
+      if (!(await User.exists(passwordFilter))) return finish('Failed', 'The account changed before the email could be sent.');
+      // Keep the current sign-in working until the provider accepts the replacement.
+      credential = { email: client.email, passwordHash };
       message = directInvitationMessage(client, delivery.role, password);
     }
   } catch {
@@ -209,7 +210,8 @@ export async function deliverClientEmail(job, sendEmail) {
     const rejected = /^Brevo rejected the email \(HTTP 4\d\d\)/.test(error.message) || /requires Brevo configuration/.test(error.message);
     return finish(rejected ? 'Failed' : 'Needs review', rejected ? 'Email provider rejected the request or is unavailable.' : 'Provider outcome is unknown.');
   }
-  const result = await finish('Sent', undefined, employeeCredential);
-  if (employeeCredential && result.delivered) await revokePreviousAccess(id);
+  const result = await finish('Sent', undefined, credential);
+  if (credential && !result.delivered) return finish('Cancelled', 'The account changed during email delivery.');
+  if (credential) await revokePreviousAccess(id);
   return result;
 }

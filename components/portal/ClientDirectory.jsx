@@ -26,15 +26,13 @@ const config = {
   profilePath: clientProfilePath,
   menu(client, actions) {
     const active = client.status === 'Active';
-    const retry = ['Failed', 'Pending'].includes(client.invitationStatus) ||
-      (client.legacyInvitation && client.invitationStatus === 'Sent');
     return [
       ['View Profile', UserRound, actions.view],
       actions.edit && ['Edit Details', Pencil, actions.edit],
       active && ['Create quote', FilePlus2, actions.quote],
-      active && actions.resend && retry && [
-        client.legacyInvitation && client.invitationStatus !== 'Pending' ? 'Send new sign-in details' : 'Retry sign-in email',
-        Mail, actions.resend,
+      active && actions.resend && [
+        client.invitationStatus === 'Pending' ? 'Retry queued sign-in email' : 'Resend Client ID & password',
+        Mail, actions.resend, undefined, client.invitationStatus === 'Sending',
       ],
       actions.status && [active ? 'Deactivate Client' : 'Activate Client', active ? UserX : UserRoundCheck, actions.status, 'statusAction'],
       actions.remove && ['Delete Client', Trash2, actions.remove, 'remove'],

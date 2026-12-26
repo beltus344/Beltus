@@ -666,6 +666,66 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.deepEqual(await processEmail({ data: { template: 'client-quote', quoteId: quote._id, attempt: 1, idempotencyKey: 'late-quote' } }), { delivered: false });
     });
 
+    await t.test('resending sign-in details rotates a sent password only after provider acceptance', async () => {
+      const { RefreshSession } = await import('../src/models/refresh-session.model.js');
+      const { client } = primary[0];
+      const original = messages.find(({ to, subject }) => to === client.email && subject.includes('sign-in details'));
+      const login = { identifier: client.clientId, password: original.html.match(/<code>(\w+)<\/code>/)[1], loginType: 'client' };
+      const current = (await expect('/clients', 'GET', admin)).clients.find(({ id }) => id === client.id);
+      assert.equal(current.invitationStatus, 'Sent');
+      const confirmation = { replacePassword: true, expectedEmail: current.email, expectedAttempt: current.invitationAttempt };
+      await expect(retryPath, 'POST', employee, confirmation, 403);
+      await expect(retryPath, 'POST', client, confirmation, 403);
+      await expect(retryPath, 'POST', admin, { ...confirmation, expectedEmail: 'other@example.invalid' }, 409);
+      const queued = await expect(retryPath, 'POST', admin, confirmation);
+      assert.equal(queued.invitationStatus, 'Pending');
+      assert.equal(queued.invitationAttempt, current.invitationAttempt + 1);
+      await expect(retryPath, 'POST', admin, confirmation, 409);
+      const job = (await queue.getJobs(['waiting'])).find(({ data }) =>
+        data.template === 'client-invitation' && data.userId === client.id && data.attempt === queued.invitationAttempt);
+      assert.ok(job);
+      assert.equal(job.data.password, undefined);
+      assert.deepEqual(await rejectInvitation(job), { delivered: false });
+      await expect('/auth/login', 'POST', null, login);
+      assert.ok(await RefreshSession.exists({ userId: client.id, revokedAt: null }));
+
+      let outgoing;
+      queue.getWorkersCount.mock.mockImplementationOnce(async () => 0);
+      mailer.sendMail.mock.mockImplementationOnce(async (message) => { outgoing = message; });
+      const sent = await expect(retryPath, 'POST', admin, { ...confirmation, expectedAttempt: queued.invitationAttempt });
+      assert.equal(sent.invitationStatus, 'Sent');
+      assert.equal(outgoing.to, current.email);
+      assert.ok(outgoing.html.includes(client.clientId));
+      assert.ok(outgoing.html.includes('https://beltus.in/login?type=client'));
+      const password = outgoing.html.match(/<code>([A-Za-z0-9]{16})<\/code>/)[1];
+      assert.notEqual(password, login.password);
+      assert.ok(!JSON.stringify(sent).includes(password));
+      assert.equal(await RefreshSession.exists({ userId: client.id, revokedAt: null }), null);
+      await expect('/auth/login', 'POST', null, login, 401);
+      await expect('/auth/login', 'POST', null, { ...login, password });
+    });
+
+    await t.test('a first resend for a manual account cannot follow a later address change', async () => {
+      const password = 'manual-test-password';
+      const { client } = await expect('/clients', 'POST', admin, {
+        name: 'Manual client', email: 'manual@example.invalid', password,
+      }, 201);
+      const path = `/clients/${client.id}`;
+      const resend = { replacePassword: true, expectedEmail: client.email, expectedAttempt: 0 };
+      await expect(path, 'PATCH', admin, { status: 'Inactive' });
+      await expect(path + '/retry-invitation', 'POST', admin, resend, 404);
+      await expect(path, 'PATCH', admin, { status: 'Active' });
+      const queued = await expect(path + '/retry-invitation', 'POST', admin, resend);
+      assert.equal(queued.invitationAttempt, 1);
+      await expect(path, 'PATCH', admin, { email: 'manual-changed@example.invalid' });
+      const count = messages.length;
+      assert.deepEqual(await processEmail({ data: {
+        template: 'client-invitation', userId: client.id, attempt: 1, idempotencyKey: 'manual-resend',
+      } }), { delivered: false });
+      assert.equal(messages.length, count);
+      await expect('/auth/login', 'POST', null, { identifier: client.clientId, password, loginType: 'client' });
+    });
+
     await t.test('only active clients appear in quote selection and password resets follow the saved address', async () => {
       const { client } = await expect('/clients', 'POST', admin, {
         name: 'Riya', company: 'Example', email: 'original@example.invalid', password: 'original-test-password',

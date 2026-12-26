@@ -805,19 +805,25 @@ function Workspace({ user }) {
     setEditingClient(null);
   };
 
-  const retryClientInvitation = async (client) => {
-    if (client.legacyInvitation && client.invitationStatus !== 'Pending' && !(await confirmAction({
-      tone: 'send', title: 'Send new sign-in details?', actionLabel: 'Send details',
-      message: `The new sign-in details will be sent to ${client.email} and replace the current password.`,
+  const resendClientSignIn = async (client) => {
+    const pending = client.invitationStatus === 'Pending';
+    if (!(await confirmAction({
+      tone: 'send', title: pending ? 'Retry queued sign-in email?' : 'Resend Client ID & password?',
+      actionLabel: pending ? 'Retry email' : 'Send details',
+      message: `Send client ID ${client.clientId} and a new password to ${client.email}? The current password will be replaced once the email provider accepts the message.`,
     }))) return;
     try {
-      const { invitationStatus, legacyInvitation } = await apiRequest(`/clients/${client.id}/retry-invitation`, {
-        method: 'POST', body: { replaceLegacyPassword: Boolean(client.legacyInvitation) },
+      const { invitationStatus, invitationAttempt, legacyInvitation } = await apiRequest(`/clients/${client.id}/retry-invitation`, {
+        method: 'POST', body: {
+          replacePassword: !pending, expectedEmail: client.email, expectedAttempt: client.invitationAttempt ?? 0,
+        },
       });
-      updateClientRows((current) => current.map((item) => item.id === client.id ? { ...item, invitationStatus, legacyInvitation } : item));
-      notify(`${client.clientId} · ${clientInvitationNotice(invitationStatus)}`, ['Failed', 'Needs review'].includes(invitationStatus) ? 'warning' : 'success');
+      updateClientRows((current) => current.map((item) => item.id === client.id
+        ? { ...item, invitationStatus, invitationAttempt, legacyInvitation } : item));
+      notify(`${client.clientId} · ${clientInvitationNotice(invitationStatus)}`, ['Failed', 'Needs review', 'Cancelled'].includes(invitationStatus) ? 'warning' : 'success');
     } catch (error) {
-      notify(error.message || 'Could not retry the client sign-in email.', 'error');
+      notify(error.message || 'Could not resend the client sign-in email.', 'error');
+      void refreshClients();
     }
   };
 
@@ -1090,7 +1096,7 @@ function Workspace({ user }) {
                   onAdd={() => editClient(null)} actions={{
                     view: openProfile, quote: quoteClient,
                     ...(canManageClients && {
-                      edit: editClient, resend: retryClientInvitation, status: setClientStatus, remove: deleteClient,
+                      edit: editClient, resend: resendClientSignIn, status: setClientStatus, remove: deleteClient,
                     }),
                   }} />}
           </>}

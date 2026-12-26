@@ -1,6 +1,40 @@
+import { readFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { gunzip } from 'node:zlib';
 import map from '../data/kolkata-attendance-roads.json' with { type: 'json' };
 
 const metresPerDegree = 111195;
+const radians = Math.PI / 180;
+const inflate = promisify(gunzip);
+let bands;
+
+// GeoNames CC BY 4.0. Keep the index on the server and decode three nearby
+// latitude bands. Do not identify an employee with a distant town or offshore fix.
+export async function nearestAttendancePlace({ latitude, longitude }) {
+  bands ??= readFile(new URL('../data/attendance-places.jsonl.gz', import.meta.url))
+    .then(inflate).then((bytes) => bytes.toString().split('\n')).catch((error) => {
+      bands = undefined;
+      throw error;
+    });
+  const index = await bands;
+  const band = Math.floor((latitude + 90) * 4);
+  let nearest = null;
+  let best = 25000;
+  const cosine = Math.cos(latitude * radians);
+  for (let i = Math.max(0, band - 1); i <= Math.min(720, band + 1); i++) {
+    for (const [lat, lon, address] of JSON.parse(index[i])) {
+      if (Math.abs(lat - latitude) * metresPerDegree > best) continue;
+      const a = Math.sin((lat - latitude) * radians / 2) ** 2
+        + cosine * Math.cos(lat * radians) * Math.sin((lon - longitude) * radians / 2) ** 2;
+      const distance = 12742000 * Math.asin(Math.sqrt(a));
+      if (distance < best) {
+        best = distance;
+        nearest = { address, placeDistanceMetres: Math.round(distance) };
+      }
+    }
+  }
+  return nearest;
+}
 
 export function lookupKolkataRoad({ latitude, longitude, accuracy }) {
   const [south, west, north, east] = map.bounds;

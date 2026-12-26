@@ -17,7 +17,7 @@ import {
   attendanceAccess, attendanceDayRange, attendanceResetVersion, correctAttendance, deleteAttendance, eligibleEmployees, ensureAttendanceIndexes, markAttendance,
   monthBounds, publicRecord, readAttendancePolicy, readAttendanceReport, summarizeAttendance,
 } from '../services/attendance.service.js';
-import { addressLookupEnabled, attachAttendanceLocations, lookupAttendanceAddress, resolveAttendanceLocation } from '../services/attendance-location.service.js';
+import { addressLookupEnabled, attachAttendanceLocations, lookupAttendancePlace, resolveAttendanceLocation } from '../services/attendance-location.service.js';
 
 const router = Router();
 const actionType = z.enum(['check-in', 'check-out']);
@@ -128,7 +128,7 @@ router.post('/me/capture', writes, async (request, response) => {
 });
 
 const captureSchema = z.strictObject({
-  token: z.string().max(2000),
+  token: z.string().max(4096),
   noticeVersion: z.literal(noticeVersion),
   faceDetected: z.literal(true),
   location: pointSchema,
@@ -158,7 +158,16 @@ router.post('/me/location-preview', writes, async (request, response) => {
   if ((challenge.resetVersion ?? 0) !== await attendanceResetVersion(employee.userId)) {
     throw conflict('An administrator reset your attendance. Start a fresh capture.');
   }
-  send(response, { address: await lookupAttendanceAddress(location) });
+  const place = await lookupAttendancePlace(location);
+  if (input.action === 'check-out') return send(response, place || { address: null });
+  if (!place?.address) {
+    throw new HttpError(422, 'ATTENDANCE_LOCATION_UNAVAILABLE',
+      'We couldn’t match your position to a place. Check precise location access and retry GPS, or request attendance review.');
+  }
+  // Re-sign the original challenge with the exact point shown to the employee.
+  // Keep its original expiry, request ID and reset version. No preview is stored.
+  const reviewToken = jwt.sign({ ...challenge, preview: { ...input.location, ...place } }, env.JWT_ACCESS_SECRET);
+  send(response, { ...place, reviewToken });
 });
 
 for (const action of actionType.options) {
@@ -170,8 +179,19 @@ for (const action of actionType.options) {
     const { employee } = request.attendance;
     const now = new Date();
     const { challenge, location } = verifyCapture(input, employee, action, now);
+    if (action === 'check-in') {
+      const preview = challenge.preview;
+      if (!preview?.address || preview.latitude !== location.latitude || preview.longitude !== location.longitude
+        || preview.accuracy !== location.accuracy || preview.capturedAt !== input.location.capturedAt) {
+        throw new HttpError(422, 'ATTENDANCE_PREVIEW_REQUIRED', 'Refresh GPS and review your current location before logging in.');
+      }
+      location.address = preview.address;
+      location.placeDistanceMetres = preview.placeDistanceMetres;
+    }
     const record = await markAttendance({ employee, action, challenge, now, location, photo: input.photo });
-    await resolveAttendanceLocation({ recordId: record.id, userId: employee.userId, action }).catch(() => null);
+    if (action === 'check-out') {
+      await resolveAttendanceLocation({ recordId: record.id, userId: employee.userId, action }).catch(() => null);
+    }
     const [saved] = await attachAttendanceLocations([record], new Date()).catch(() => [record]);
     send(response, { record: saved });
   });

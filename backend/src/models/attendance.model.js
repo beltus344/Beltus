@@ -43,6 +43,7 @@ const locationPoint = new Schema({
   accuracy: Number,
   capturedAt: Date,
   address: { type: String, maxlength: 320 },
+  placeDistanceMetres: Number,
 }, { _id: false });
 
 const locationSchema = new Schema({

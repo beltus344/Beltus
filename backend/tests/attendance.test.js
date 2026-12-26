@@ -25,6 +25,14 @@ test('combined department is matched exactly and work can cross midnight', () =>
   assert.equal(calendarDay('2026-12-17', policy, '2026-12-18'), 'Absent');
 });
 
+test('offline lookup covers places beyond the street map and rejects remote ocean positions', async () => {
+  const { nearestAttendancePlace } = await import('../src/services/attendance-local-address.js');
+  const suburb = await nearestAttendancePlace({ latitude: 22.62, longitude: 88.47 });
+  assert.match(suburb.address, /Ghosh Para, West Bengal/);
+  assert.ok(suburb.placeDistanceMetres > 1000 && suburb.placeDistanceMetres < 1500);
+  assert.equal(await nearestAttendancePlace({ latitude: 0, longitude: 0 }), null);
+});
+
 const mongoUri = process.env.ATTENDANCE_TEST_MONGO_URI;
 const redisUrl = process.env.ATTENDANCE_TEST_REDIS_URL;
 if (mongoUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/?$/.test(mongoUri)) throw Error('Use disposable loopback MongoDB.');
@@ -94,7 +102,12 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     const photo = await jpeg(720);
     const capture = (token, coordinates = { latitude: 23.75, longitude: 91.28 }) => ({ token, faceDetected: true, noticeVersion,
       location: { ...coordinates, accuracy: 18, capturedAt: new Date().toISOString() } });
-    const login = (token) => ({ ...capture(token), photo });
+    async function reviewedLogin(user, token, coordinates) {
+      const input = capture(token, coordinates);
+      const result = await payload(await request(user, '/me/location-preview', { ...input, action: 'check-in' }));
+      assert.ok(result.address && result.reviewToken);
+      return { ...input, token: result.reviewToken, photo };
+    }
 
     assert.equal((await request(null, '/access')).status, 401);
     assert.equal((await request(engineer, '/me')).status, 403);
@@ -106,26 +119,37 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     const second = await token(sales, 'check-in');
     const preview = { ...capture(first), action: 'check-in' };
     assert.equal((await request(marketing, '/me/location-preview', preview)).status, 422);
-    assert.equal((await payload(await request(sales, '/me/location-preview', preview))).address, address);
+    const approved = await payload(await request(sales, '/me/location-preview', preview));
+    assert.equal(approved.address, address);
+    const firstLogin = { ...capture(approved.reviewToken), location: preview.location, photo };
+    const secondLogin = await reviewedLogin(sales, second);
     lookupAvailable = false;
     const kolkata = { latitude: 22.568, longitude: 88.357 };
     const localPreview = { ...capture(first, kolkata), action: 'check-in' };
     const localAddress = 'Near Chittaranjan Avenue, Kolkata area, West Bengal';
     assert.equal((await payload(await request(sales, '/me/location-preview', localPreview))).address, localAddress);
-    lookupAvailable = true;
+    const offshore = capture(first, { latitude: 0, longitude: 0 });
+    assert.equal((await request(sales, '/me/location-preview', { ...offshore, action: 'check-in' })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...offshore, photo })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...firstLogin, token: first })).status, 422);
+    for (const change of [{ latitude: 24 }, { longitude: 92 }, { accuracy: 20 },
+      { capturedAt: new Date(Date.now() - 3000).toISOString() }]) {
+      const changed = { ...firstLogin, location: { ...preview.location, ...change } };
+      assert.equal((await request(sales, '/me/check-in', changed)).status, 422);
+    }
+    assert.equal((await request(sales, '/me/check-in', capture(first))).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...firstLogin, photo: await jpeg(640) })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...firstLogin, photo: '/9j/AA==' })).status, 422);
+    assert.equal((await request(sales, '/me/check-in', { ...firstLogin, faceDetected: false })).status, 422);
+    assert.equal((await request(marketing, '/me/check-in', firstLogin)).status, 422);
     assert.equal(await AttendanceRecord.countDocuments(), 0);
     assert.equal(await AttendanceLocation.countDocuments(), 0);
-    assert.equal((await request(sales, '/me/check-in', capture(first))).status, 422);
-    assert.equal((await request(sales, '/me/check-in', { ...login(first), photo: await jpeg(640) })).status, 422);
-    assert.equal((await request(sales, '/me/check-in', { ...login(first), photo: '/9j/AA==' })).status, 422);
-    assert.equal((await request(sales, '/me/check-in', { ...login(first), faceDetected: false })).status, 422);
-    assert.equal((await request(marketing, '/me/check-in', login(first))).status, 422);
-    const invalid = login(first);
-    invalid.location.latitude = 110;
-    assert.equal((await request(sales, '/me/check-in', invalid)).status, 422);
-    const starts = await Promise.all([first, second].map((value) => request(sales, '/me/check-in', login(value))));
+    assert.equal(files.size, 0);
+    // The geocoder is down and no manager has visited the records page.
+    const previewLookups = lookups;
+    const starts = await Promise.all([firstLogin, secondLogin].map((input) => request(sales, '/me/check-in', input)));
     assert.deepEqual(starts.map(({ status }) => status).sort(), [200, 409]);
-    const successfulToken = starts[0].ok ? first : second;
+    const successfulLogin = starts[0].ok ? firstLogin : secondLogin;
     const { record } = await payload(starts.find(({ ok }) => ok));
     assert.equal(record.open, true);
     assert.ok(record.checkInAt);
@@ -154,20 +178,26 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal((await request(marketing, photoPath)).status, 404);
     assert.equal((await request(sales, adminPhotoPath)).status, 403);
     assert.equal((await request(customer, adminPhotoPath)).status, 403);
-    assert.equal((await payload(await request(sales, '/me/check-in', login(successfulToken)))).record.id, record.id);
+    assert.equal((await payload(await request(sales, '/me/check-in', successfulLogin))).record.id, record.id);
     assert.equal((await payload(await request(sales, '/me'))).active.checkInLocation.address, address);
-    assert.equal(lookups, 3);
+    assert.equal(lookups, previewLookups);
     assert.equal((await request(marketing, `/me/records/${record.id}/location`, { action: 'check-in' })).status, 404);
     assert.equal((await payload(await request(marketing, '/me'))).active, null);
     lookupAvailable = false;
-    const { record: marketingRecord } = await payload(await request(marketing, '/me/check-in', login(await token(marketing, 'check-in'))));
-    assert.equal((await payload(await request(marketing, '/me'))).active.checkInLocation.address, undefined);
+    const { record: marketingRecord } = await payload(await request(marketing, '/me/check-in', await reviewedLogin(marketing, await token(marketing, 'check-in'))));
+    const location = (await payload(await request(marketing, '/me'))).active.checkInLocation;
+    assert.match(location.address, /Madhuban, Tripura/);
+    assert.ok(location.placeDistanceMetres > 0);
+    assert.deepEqual(marketingRecord.checkInLocation, location);
+    // Simulate an older GPS-only record for the manual address lookup.
+    await AttendanceLocation.updateOne({ recordId: marketingRecord.id },
+      { $unset: { 'point.address': 1, 'point.placeDistanceMetres': 1 } });
     lookupAvailable = true;
     const resolved = await payload(await request(admin, `/admin/records/${marketingRecord.id}/location`, { action: 'check-in' }));
     assert.equal(resolved.location.address, address);
     const checkoutOne = await token(sales, 'check-out');
     const checkoutTwo = await token(sales, 'check-out');
-    assert.equal((await request(sales, '/me/check-out', login(checkoutOne))).status, 422);
+    assert.equal((await request(sales, '/me/check-out', { ...capture(checkoutOne), photo })).status, 422);
     lookupAvailable = false;
     const ends = await Promise.all([checkoutOne, checkoutTwo].map((value) => request(sales, '/me/check-out', capture(value, kolkata))));
     assert.deepEqual(ends.map(({ status }) => status).sort(), [200, 409]);
@@ -223,15 +253,15 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal(await AttendanceLocation.countDocuments({ recordId: record.id }), 0);
     assert.equal((await request(administrator, adminPhotoPath)).status, 404);
     assert.equal((await payload(await request(sales, '/me'))).today, null);
-    assert.equal((await request(sales, '/me/check-in', login(successfulToken))).status, 409);
-    const { record: replacement } = await payload(await request(sales, '/me/check-in', login(await token(sales, 'check-in'))));
+    assert.equal((await request(sales, '/me/check-in', successfulLogin)).status, 409);
+    const { record: replacement } = await payload(await request(sales, '/me/check-in', await reviewedLogin(sales, await token(sales, 'check-in'), kolkata)));
     assert.equal(replacement.attendanceDate, date);
     assert.notEqual(replacement.id, record.id);
     const openCheckoutToken = await token(sales, 'check-out');
     await payload(await request(administrator, `/admin/records/${replacement.id}`, {}, 'DELETE'));
     assert.equal((await payload(await request(sales, '/me'))).active, null);
     assert.equal((await request(sales, '/me/check-out', capture(openCheckoutToken))).status, 409);
-    await payload(await request(sales, '/me/check-in', login(await token(sales, 'check-in'))));
+    await payload(await request(sales, '/me/check-in', await reviewedLogin(sales, await token(sales, 'check-in'), kolkata)));
     const { audit: deletionAudit } = await payload(await request(administrator, `/admin/audit?employee=${sales.id}`));
     assert.equal(deletionAudit.length, 2);
     assert.ok(deletionAudit.every((entry) => entry.action === 'deleted' && entry.actorId === administrator.id && entry.before && entry.after === null));

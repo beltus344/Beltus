@@ -1,92 +1,19 @@
 'use client';
 
-import { RefreshForm, useRefreshState } from './PortalRefresh';
-import PortalAlert, { PortalLoadError } from './PortalAlert';
-
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { Camera, Clock3, ImageOff, LogIn, LogOut, MapPin, Maximize2, X } from 'lucide-react';
+import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Clock3, Download, History, Inbox,
+  LoaderCircle, LocateFixed, LockKeyhole, LogIn, LogOut, MapPin, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
+import { RefreshForm, useRefreshState } from './PortalRefresh';
+import PortalAlert, { PortalLoadError } from './PortalAlert';
+import { AttendanceCalendar, AttendanceDialog, AttendanceLocationAddress, AttendancePhoto, EmployeeLocation, Status,
+  attendanceError, currentMonth, dayLabel, formatMinutes, submitJson, timeLabel } from './AttendanceShared';
 import { apiRequest } from '@/lib/api/client';
-import { attendancePhotoSize, checkFace, drawAttendanceFrame, getAttendancePosition } from '@/lib/attendance-browser.mjs';
+import { attendancePhotoSize, canConfirmAttendance, checkFace, drawAttendanceFrame, getAttendancePosition } from '@/lib/attendance-browser.mjs';
 
-const submitJson = (path, body) => apiRequest(path, { method: 'POST', body: JSON.stringify(body) });
 const apiBase = (process.env.NEXT_PUBLIC_CRM_API_URL || '/api/v1').replace(/\/$/, '');
-const currentMonth = (zone) => new Intl.DateTimeFormat('sv-SE', { timeZone: zone, year: 'numeric', month: '2-digit' }).format(new Date());
 
-export function attendanceError(error) {
-  return error.fields?.[0]?.message || error.message;
-}
-
-export function formatTime(value, timezone) {
-  return value ? new Intl.DateTimeFormat('en-IN', { timeZone: timezone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : '—';
-}
-
-export function formatMinutes(minutes) {
-  return minutes == null ? '—' : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-export function AttendancePhoto({ record, scope = 'me', name, large = false }) {
-  const dialog = useRef(null);
-  const [open, setOpen] = useState(false);
-  const [thumbnailFailed, setThumbnailFailed] = useState(false);
-  const [photoFailed, setPhotoFailed] = useState(false);
-  if (!record?.checkInPhotoAt) return null;
-  const src = `${apiBase}/attendance/${scope}/records/${record.id}/photo`;
-  const time = formatTime(record.checkInPhotoAt, record.timezone);
-  const label = `Login photo${name ? ' for ' + name : ''} · ${time}`;
-  return <>
-    <button type="button" className={`attendance-photo${large ? ' attendance-photo-large' : ''}`}
-      aria-label={`View ${label}`} title="View login photo" aria-haspopup="dialog"
-      onClick={() => { setPhotoFailed(false); setOpen(true); dialog.current.showModal(); }}>
-      {thumbnailFailed ? <ImageOff size={20} aria-hidden="true" />
-        : <Image unoptimized crossOrigin="use-credentials" src={src + '?size=thumbnail'} width={160} height={160}
-          alt="" onError={() => setThumbnailFailed(true)} />}
-      <Maximize2 className="attendance-enlarge" size={18} aria-hidden="true" />
-    </button>
-    <dialog ref={dialog} className="attendance-photo-dialog" aria-label={label} onClose={() => setOpen(false)}>
-      <div className="attendance-toolbar">
-        <div><strong>{name || 'Login photo'}</strong><p>{time}</p></div>
-        <button type="button" aria-label="Close photo" className="crm-secondary-button" onClick={() => dialog.current.close()}>
-          <X size={18} aria-hidden="true" />
-        </button>
-      </div>
-      {open && (photoFailed ? <PortalAlert title="Photo unavailable" message="Refresh attendance and try again." onDismiss={() => dialog.current.close()} />
-        : <Image unoptimized crossOrigin="use-credentials" src={src} width={720} height={720}
-          alt={label} onError={() => setPhotoFailed(true)} />)}
-    </dialog>
-  </>;
-}
-
-export function AttendanceStats({ summary, admin }) {
-  const entries = admin ? [
-    ['Eligible employees', summary.total], ['Present today', summary.present], ['Absent today', summary.absent],
-    ['Checked in', summary.active], ['Completed today', summary.complete], ['Late arrivals', summary.late],
-    ['Early departures', summary.early], ['Missing check-out', summary.missing], ['Average hours', formatMinutes(summary.average)],
-  ] : [
-    ['Present days', summary.present], ['Absent days', summary.absent], ['Leave days', summary.leave],
-    ['Working hours', formatMinutes(summary.minutes)], ['Average hours', formatMinutes(summary.average)],
-    ['Late arrivals', summary.late], ['Early departures', summary.early],
-    ['Attendance rate', summary.percentage == null ? '—' : `${summary.percentage}%`],
-  ];
-  return <dl className="attendance-stats" data-admin={admin}>{entries.map(([label, value]) =>
-    <div key={label} className="crm-panel"><dt>{label}</dt><dd>{value}</dd></div>
-  )}</dl>;
-}
-
-export function AttendanceCalendar({ rows, month }) {
-  const offset = new Date(`${month}-01T00:00:00Z`).getUTCDay();
-  return <div className="attendance-calendar" aria-label="Monthly calendar">
-    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <strong key={day}>{day}</strong>)}
-    {Array.from({ length: offset }, (_, i) => <span key={i} aria-hidden="true" />)}
-    {rows.slice().reverse().map(({ date, status, record }) => <div key={date} className="attendance-day"
-      data-status={record?.late ? 'Late' : status} title={`${date} · ${status}`}>
-      <time dateTime={date}>{Number(date.slice(-2))}</time>
-      <small>{record?.late && status === 'Pending Checkout' ? 'Late · Open' : status}</small>
-    </div>)}
-  </div>;
-}
-
-function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
+function useAttendanceCapture(noticeVersion, onSaved) {
   const video = useRef(null);
   const stream = useRef(null);
   const detector = useRef(null);
@@ -94,6 +21,8 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
   const [state, setState] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const preview = useRef(null);
 
   function stop() {
     stream.current?.getTracks().forEach((track) => track.stop());
@@ -102,6 +31,7 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
 
   useEffect(() => () => {
     generation.current += 1;
+    preview.current?.abort();
     stream.current?.getTracks().forEach((track) => track.stop());
     detector.current?.close();
     detector.current = null;
@@ -109,12 +39,14 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
 
   async function begin(action) {
     const run = ++generation.current;
+    preview.current?.abort();
     stop();
     setBusy(true);
-    setState(null);
+    setState({ action, stage: 'starting' });
     setError('');
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera access requires a supported browser on HTTPS or localhost.');
+      const started = Date.now();
       const { token } = await submitJson('/attendance/me/capture', { action });
       if (generation.current !== run) return;
       const camera = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
@@ -125,7 +57,7 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
         return;
       }
       stream.current = camera;
-      setState({ action, token, stage: 'camera' });
+      setState({ action, token, stage: 'camera', expires: started + 300000 });
     } catch (error) {
       if (generation.current === run) setError(error.name === 'NotAllowedError'
         ? 'Camera permission was denied. Enable the camera and try again, or request an attendance exception.'
@@ -139,26 +71,42 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
     if (state?.stage === 'camera' && video.current && stream.current) video.current.srcObject = stream.current;
   }, [state?.stage]);
 
-  async function locate(capture, run) {
+  async function locate({ action, token, photo, expires }, run) {
+    // Never carry the previous position or approval into a new attempt.
+    const capture = { action, token, photo, expires };
+    setState({ ...capture, stage: 'gps' });
+    let location;
     try {
-      const location = await getAttendancePosition(navigator.geolocation);
+      location = await getAttendancePosition(navigator.geolocation);
       if (generation.current !== run) return;
-      const { action, token, photo } = capture;
-      setState({ action, token, photo, location, stage: 'review', lookingUpAddress: addressLookupEnabled });
-      if (addressLookupEnabled) {
-        const updateAddress = (address) => {
-          if (generation.current === run) setState((current) => current?.location === location
-            ? { ...current, address, lookingUpAddress: false } : current);
-        };
-        void submitJson('/attendance/me/location-preview', { action, token, noticeVersion, faceDetected: true, location })
-          .then(({ address }) => updateAddress(address))
-          .catch(() => updateAddress(null));
+      setState({ ...capture, location, stage: 'lookup' });
+      const controller = new AbortController();
+      preview.current = controller;
+      const timer = setTimeout(() => controller.abort(), 12000);
+      let result;
+      try {
+        result = await apiRequest('/attendance/me/location-preview', {
+          method: 'POST', signal: controller.signal, body: { action, token, noticeVersion, faceDetected: true, location },
+        });
+      } finally {
+        clearTimeout(timer);
       }
+      if (generation.current !== run) return;
+      const { address, reviewToken, placeDistanceMetres } = result;
+      if (action === 'check-in' && (!address?.trim() || !reviewToken)) {
+        throw new Error('A place name is required. Enable precise location and retry GPS.');
+      }
+      setState({ ...capture, location, address, reviewToken, placeDistanceMetres, stage: 'review' });
     } catch (error) {
-      if (generation.current === run) {
-        setState({ ...capture, stage: 'gps' });
-        setError(error.message);
+      if (generation.current !== run) return;
+      // Logout can still use a valid GPS fix if address lookup alone failed.
+      if (action === 'check-out' && location && !error.status) {
+        setState({ ...capture, location, stage: 'review' });
+        return;
       }
+      setState({ ...capture, location, stage: 'retry' });
+      setError(location && !error.status && error.code === 'API_UNREACHABLE'
+        ? 'Couldn’t load your location. Check your connection and retry GPS.' : attendanceError(error));
     }
   }
 
@@ -185,7 +133,6 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
       const photo = state.action === 'check-in' ? frame.toDataURL('image/jpeg', 0.88) : undefined;
       const capture = { ...state, photo, stage: 'gps' };
       stop();
-      setState(capture);
       await locate(capture, run);
     } catch (error) {
       if (generation.current === run) setError(error.message || 'The face detector could not load. Try again or request an attendance exception.');
@@ -196,26 +143,27 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
   }
 
   async function submit() {
-    const { action, token, location, photo } = state;
-    setBusy(true);
+    if (busy || saving || !canConfirmAttendance(state) || Date.now() >= state.expires) return;
+    const { action, token, location, photo, reviewToken } = state;
+    setSaving(true);
     setError('');
     try {
       const { record } = await submitJson(`/attendance/me/${action}`, {
-        token, faceDetected: true, noticeVersion, location,
+        token: reviewToken || token, faceDetected: true, noticeVersion, location,
         ...(action === 'check-in' && { photo: photo.split(',')[1] }),
       });
       setState(null);
       onSaved(record);
     } catch (error) {
+      if (error.status === 422) setState({ ...state, reviewToken: undefined, stage: 'retry' });
       setError(attendanceError(error));
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   }
 
   return {
-    video, state, error, busy, begin, capturePhoto, submit,
-    dismissError: () => setError(''),
+    video, state, error, busy, saving, begin, capturePhoto, submit,
     async retryLocation() {
       setBusy(true);
       setError('');
@@ -223,51 +171,15 @@ function useAttendanceCapture(noticeVersion, addressLookupEnabled, onSaved) {
       await locate(state, run);
       if (generation.current === run) setBusy(false);
     },
-    cancel() { generation.current += 1; stop(); setState(null); setBusy(false); setError(''); },
+    cancel() { generation.current += 1; preview.current?.abort(); stop(); setState(null); setBusy(false); setError(''); },
   };
-}
-
-export function AttendanceLocationAddress({ point, recordId, action, scope = 'me', enabled }) {
-  const [resolved, setResolved] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  const address = point.address || resolved;
-
-  async function lookUp() {
-    setLoading(true);
-    setError('');
-    try {
-      const { location } = await submitJson(`/attendance/${scope}/records/${recordId}/location`, { action });
-      if (location.address) setResolved(location.address);
-      else setError('Address unavailable. The saved GPS position is shown below.');
-    } catch (error) {
-      setError(attendanceError(error));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return <div className="attendance-address">
-    {address ? <><strong>{address}</strong><small>Approximate address · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></small></>
-      : enabled && recordId ? <button type="button" className="attendance-location" onClick={lookUp} disabled={loading}>
-        {loading ? 'Looking up address…' : 'Look up address'}</button> : <small>Address unavailable</small>}
-    {error && <small role="status">{error}</small>}
-  </div>;
-}
-
-function EmployeeLocation({ record, action, enabled }) {
-  const point = action === 'check-in' ? record?.checkInLocation : record?.checkOutLocation;
-  if (!point) return null;
-  return <div className="attendance-point">
-    <strong><MapPin size={15} aria-hidden="true" />{action === 'check-in' ? 'Login location' : 'Logout location'}</strong>
-    <AttendanceLocationAddress key={`${record.id}:${point.capturedAt}`} point={point} recordId={record.id} action={action} enabled={enabled} />
-    <small>{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)} · ±{Math.ceil(point.accuracy)} m</small>
-  </div>;
 }
 
 export default function EmployeeAttendance() {
   const [month, setMonth] = useRefreshState('attendance.month', '');
+  const [tab, setTab] = useRefreshState('attendance.personalTab', 'Calendar');
   const [data, setData] = useState(null);
+  const [loadingMonth, setLoadingMonth] = useState(false);
   const [version, setVersion] = useState(0);
   const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
@@ -276,7 +188,7 @@ export default function EmployeeAttendance() {
   const [acknowledge, setAcknowledge] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const reportRequest = useRef(null);
-  const capture = useAttendanceCapture(data?.noticeVersion, data?.addressLookupEnabled, (record) => {
+  const capture = useAttendanceCapture(data?.noticeVersion, (record) => {
     reportRequest.current?.abort();
     setAcknowledge(false);
     setMessage('');
@@ -306,15 +218,18 @@ export default function EmployeeAttendance() {
         if (!background && !controller.signal.aborted) setError(attendanceError(error));
       } finally {
         pending = false;
+        if (!controller.signal.aborted && !background) setLoadingMonth(false);
       }
     }
     const refreshVisible = () => { if (!document.hidden) void refresh(true); };
     void refresh();
     window.addEventListener('focus', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
     const timer = setInterval(refreshVisible, 30000);
     return () => {
       controller.abort();
       window.removeEventListener('focus', refreshVisible);
+      document.removeEventListener('visibilitychange', refreshVisible);
       clearInterval(timer);
     };
   }, [month, version]);
@@ -338,119 +253,213 @@ export default function EmployeeAttendance() {
   const record = data?.active || data?.today;
   const confirmed = !capture.state && lastSaved && record?.id === lastSaved.id && record.open === lastSaved.open;
   const elapsed = record?.open ? Math.max(0, Math.floor((now - new Date(record.checkInAt)) / 60000)) : null;
+
+  function chooseMonth(value) {
+    if (value === reportMonth || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value)) return;
+    setLoadingMonth(true);
+    setMonth(value === currentMonth(zone) ? '' : value);
+  }
+  function moveMonth(delta) {
+    const date = new Date(reportMonth + '-01T00:00:00Z');
+    date.setUTCMonth(date.getUTCMonth() + delta);
+    chooseMonth(date.toISOString().slice(0, 7));
+  }
+  const history = data?.rows.filter(({ record }) => record);
+  const done = Boolean(record && !record.open);
+  const logout = Boolean(data?.active);
+  const displayedMonth = data?.rows.at(-1)?.date.slice(0, 7) || reportMonth;
+  const exportPath = apiBase + '/attendance/me/export?month=' + displayedMonth;
   return <div className="attendance-workspace">
-    <div className="crm-page-heading"><div><h1>My Attendance</h1><p>{formatTime(now, zone)} · {zone}</p></div></div>
+    <header className="att-heading">
+      <div><h1>My Attendance</h1>
+        <p>{now.toLocaleDateString('en-GB', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: zone })}</p></div>
+      {data && <div className="att-schedule"><Clock3 size={16} />{data.policy.start} – {data.policy.end} <span>{zone}</span></div>}
+    </header>
     {data ? <PortalAlert message={error} title="Attendance error" onDismiss={() => setError('')} />
       : error && <PortalLoadError title="Attendance unavailable" message={error}
           onRetry={() => { setError(''); setVersion((current) => current + 1); }} />}
     <PortalAlert message={message} tone="success" title="Request submitted" onDismiss={() => setMessage('')} />
     {confirmed && <PortalAlert tone="success" title="Attendance updated"
       message={record.open ? 'Login recorded.' : 'Logout recorded.'} onDismiss={() => setLastSaved(null)} />}
-    {!data && !error && <p role="status">Loading attendance…</p>}
+    {!data && !error && <p className="att-empty" role="status">Loading attendance…</p>}
     {data && <>
-      <section className="crm-panel attendance-panel">
-        <div className="attendance-toolbar">
-          <h2>Attendance · {record?.attendanceDate || data.businessDate}</h2>
-          <span className="attendance-status" data-status={data.active ? 'Active' : data.today ? 'Complete' : 'Ready'}>
-            {data.active ? 'Logged in' : data.today ? 'Logged out' : 'Ready to log in'}
-          </span>
+      <section className="att-shift att-panel">
+        <div className="att-clock">
+          <ShiftScene />
+          <span className="att-live"><i />{logout ? 'On shift' : done ? 'Shift complete' : 'Ready to log in'}</span>
+          <time>{now.toLocaleTimeString('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true }).split(' ')[0]}
+            <small>{timeLabel(now, zone).slice(-2)}</small></time>
+          <span>{record ? dayLabel(record.attendanceDate) + ' · ' + (logout ? formatMinutes(elapsed) + ' elapsed' : formatMinutes(record.workingDurationMinutes) + ' worked') : 'Local shift time'}</span>
         </div>
-        {record && <div className="attendance-session-summary">
-          <AttendancePhoto key={record.id} record={record} large />
-          <dl className="attendance-session">
-            <div><dt><LogIn size={15} aria-hidden="true" />Login</dt><dd>{formatTime(record.checkInAt, record.timezone || zone)}</dd></div>
-            <div><dt><LogOut size={15} aria-hidden="true" />Logout</dt><dd>{formatTime(record.checkOutAt, record.timezone || zone)}</dd></div>
-            <div><dt><Clock3 size={15} aria-hidden="true" />{record.open ? 'Elapsed time' : 'Working duration'}</dt><dd>{formatMinutes(elapsed ?? record.workingDurationMinutes)}</dd></div>
-          </dl>
-        </div>}
-        {(record?.checkInLocation || record?.checkOutLocation) && <div className="attendance-session">
+        <div className="att-punch">
+          {record && <div className="attendance-identity">
+            <AttendancePhoto key={record.id} record={record} large />
+            <div className="att-times">
+              <div><span><LogIn size={15} /> Login</span><strong>{timeLabel(record.checkInAt, record.timezone || zone)}</strong></div>
+              <div><span><LogOut size={15} /> Logout</span><strong>{timeLabel(record.checkOutAt, record.timezone || zone)}</strong></div>
+            </div>
+          </div>}
+          {!record && <><h2>Start your shift</h2>
+            <p>Take a photo, review your current location, then confirm your login.</p></>}
+          {!done && <>
+            <label className="attendance-checkbox att-consent">
+              <input type="checkbox" checked={acknowledge} onChange={(event) => setAcknowledge(event.target.checked)} />
+              <span>{logout ? 'I agree to a camera check and location capture for logout.'
+                : 'I agree to save my login photo and location with my attendance.'}</span>
+            </label>
+            <button className="att-primary" type="button" disabled={!acknowledge || capture.busy || capture.saving}
+              onClick={() => capture.begin(logout ? 'check-out' : 'check-in')}><Camera size={18} />
+              {logout ? 'Start logout' : 'Start login'}</button>
+            <details className="att-privacy"><summary><ShieldCheck size={15} />How your data is used</summary>
+              <p>Your browser checks for one face. You and authorized managers can view your login photo while the record is kept. Logout photos are discarded. GPS is approximate and kept for up to {data.policy.locationRetentionDays} days.</p>
+            </details>
+          </>}
+          {done && <p className="att-done"><Check size={18} /> Your shift has been recorded.</p>}
+        </div>
+        {(record?.checkInLocation || record?.checkOutLocation) && <div className="att-points">
           <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
           <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
         </div>}
-        {!capture.state && !record?.checkOutAt && <div className="attendance-capture">
-          <label className="attendance-checkbox"><input type="checkbox" checked={acknowledge} onChange={(event) => setAcknowledge(event.target.checked)} />
-            <span>{data.active ? 'I agree to a camera check and location capture for logout.'
-              : 'I agree to save my login photo and location with my attendance.'}</span></label>
-          <p>{data.active ? 'Your browser checks for one face and discards the logout image.'
-            : 'Your browser checks for one face. You and authorized attendance managers can view the saved photo for as long as the record is kept.'}
-            {' '}Beltus uses GPS to estimate your address and keeps location details for up to {data.policy.locationRetentionDays} days. GPS can be inaccurate or spoofed.</p>
-          <div className="attendance-actions attendance-clock-actions">
-            <button className="crm-primary-button" type="button" disabled={!acknowledge || capture.busy || Boolean(data.active || data.today)}
-              onClick={() => capture.begin('check-in')}><LogIn size={17} aria-hidden="true" />Log in</button>
-            <button className="crm-primary-button" type="button" disabled={!acknowledge || capture.busy || !data.active}
-              onClick={() => capture.begin('check-out')}><LogOut size={17} aria-hidden="true" />Logout</button>
-          </div>
-        </div>}
-        {capture.state?.stage === 'camera' && <div className="attendance-capture">
-          <video ref={capture.video} autoPlay playsInline muted aria-label="Camera preview" />
-          <p>Center your face inside the square. Keep your entire face in view.</p>
-          <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.capturePhoto}>
-            <Camera size={17} aria-hidden="true" />{capture.busy ? 'Checking photo…' : 'Capture photo'}
-          </button>
-        </div>}
-        {['gps', 'review'].includes(capture.state?.stage) && <div className="attendance-capture">
-          <div className="attendance-review">
-            {capture.state.photo && <Image unoptimized src={capture.state.photo} alt="Your login photo preview" width={720} height={720} />}
-            {capture.state.stage === 'gps' ? <p role="status">{capture.busy ? 'One face detected. Waiting for GPS…' : 'Retry GPS to continue.'}</p>
-              : <div>
-                <h3 role="status">{capture.state.photo ? 'Review your photo and location' : 'Review your logout location'}</h3>
-                {capture.state.address ? <AttendanceLocationAddress point={{ address: capture.state.address }} />
-                  : <p>{capture.state.lookingUpAddress ? 'Looking up address…' : 'No street match for this GPS position'}</p>}
-                <dl className="attendance-session">
-                  <div><dt>Latitude</dt><dd>{capture.state.location.latitude.toFixed(6)}</dd></div>
-                  <div><dt>Longitude</dt><dd>{capture.state.location.longitude.toFixed(6)}</dd></div>
-                  <div><dt>Accuracy</dt><dd>±{Math.ceil(capture.state.location.accuracy)} m</dd></div>
-                </dl>
-              </div>}
-          </div>
-          <div className="attendance-actions">
-            {capture.state.stage === 'review' && <button className="crm-primary-button" type="button" disabled={capture.busy} onClick={capture.submit}>
-              {capture.state.action === 'check-in' ? 'Log in' : 'Logout'}
-            </button>}
-            <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={() => capture.begin(capture.state.action)}>Retake photo</button>
-            <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.retryLocation}>{capture.state.stage === 'gps' ? 'Retry GPS' : 'Refresh GPS'}</button>
-          </div>
-        </div>}
-        <PortalAlert message={capture.error} title="Attendance capture" onDismiss={capture.dismissError} />
-        {capture.state && <button className="crm-secondary-button" type="button" disabled={capture.busy} onClick={capture.cancel}>Cancel capture</button>}
       </section>
-      <section className="crm-panel attendance-panel">
+      {capture.state && <CaptureDialog capture={capture} now={now} exceptionsEnabled={data.policy.exceptionsEnabled}
+        onRequest={() => { capture.cancel(); setTab('Requests'); }} />}
+      <nav className="att-tabs" aria-label="My attendance sections">
+        {[['Calendar', CalendarDays], ['History', History], ['Requests', Inbox]].map(([name, Icon]) =>
+          <button type="button" key={name} aria-current={name === tab ? 'page' : undefined} onClick={() => setTab(name)}>
+            <Icon size={17} />{name}</button>)}
+      </nav>
+      {tab !== 'Requests' && <section className="att-panel attendance-panel">
         <div className="attendance-toolbar">
-          <h2>Monthly attendance</h2>
+          <div className="att-month-nav">
+            <button className="att-icon" type="button" aria-label="Previous month" onClick={() => moveMonth(-1)}><ChevronLeft size={18} /></button>
+            <input type="month" aria-label="Month" min="1000-01" max="9999-12" value={reportMonth} onChange={(event) => chooseMonth(event.target.value)} />
+            <button className="att-icon" type="button" aria-label="Next month" onClick={() => moveMonth(1)}><ChevronRight size={18} /></button>
+          </div>
           <div className="attendance-actions">
-            <label>Month <input type="month" value={reportMonth} onChange={(event) => setMonth(event.target.value)} /></label>
-            <a className="crm-secondary-button" href={`${apiBase}/attendance/me/export?month=${reportMonth}&format=csv`}>CSV</a>
-            <a className="crm-secondary-button" href={`${apiBase}/attendance/me/export?month=${reportMonth}&format=pdf`}>PDF</a>
+            <a className="att-quiet" href={exportPath + '&format=csv'}><Download size={15} />CSV</a>
+            <a className="att-quiet" href={exportPath + '&format=pdf'}><Download size={15} />PDF</a>
           </div>
         </div>
-        <AttendanceStats summary={data.summary} />
-        <AttendanceCalendar rows={data.rows} month={data.rows.at(-1)?.date.slice(0, 7) || reportMonth} />
-        <h3>Attendance history</h3>
-        {data.rows.some(({ record }) => record) ? <ul className="attendance-history">
-          {data.rows.filter(({ record }) => record).map(({ date, status, record }) => <li key={record.id} className="attendance-history-row">
-            <div className="attendance-identity">
-              <AttendancePhoto record={record} />
-              <div><strong>{date}{!record.open && ` · ${formatMinutes(record.workingDurationMinutes)}`}</strong>
-                <small>{formatTime(record.checkInAt, record.timezone)}{record.checkOutAt && ` → ${formatTime(record.checkOutAt, record.timezone)}`}</small>
-                <span className="attendance-status" data-status={status}>{status}</span>
+        {loadingMonth ? <p className="att-empty" role="status">Loading month…</p> : tab === 'Calendar'
+          ? <div className="att-month-layout">
+            <div className="att-insights">
+              <div className="att-rate">
+                <div className="att-ring" style={{ '--rate': (data.summary.percentage || 0) + '%' }}>{data.summary.percentage == null ? '—' : data.summary.percentage + '%'}</div>
+                <div><strong>Attendance rate</strong><p>{formatMinutes(data.summary.minutes)} worked</p></div>
               </div>
+              <dl className="att-stats">{[
+                ['Present', data.summary.present], ['Absent', data.summary.absent], ['On leave', data.summary.leave],
+                ['Late arrivals', data.summary.late], ['Early exits', data.summary.early], ['Daily average', formatMinutes(data.summary.average)],
+              ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
             </div>
-            <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
-            <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
-          </li>)}
-        </ul> : <p>No check-ins this month.</p>}
-      </section>
-      <section className="crm-panel attendance-panel">
+            <AttendanceCalendar rows={data.rows} month={displayedMonth} today={data.businessDate} />
+          </div>
+          : history.length ? <ul className="attendance-history">
+            {history.map(({ date, status, record }) => <li key={record.id} className="attendance-history-row">
+              <div className="attendance-identity">
+                <AttendancePhoto record={record} />
+                <div><strong>{dayLabel(date)}{!record.open && ' · ' + formatMinutes(record.workingDurationMinutes)}</strong>
+                  <small>{timeLabel(record.checkInAt, record.timezone)} – {timeLabel(record.checkOutAt, record.timezone)}</small>
+                  <Status status={status} />
+                </div>
+              </div>
+              <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
+              <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
+            </li>)}
+          </ul> : <p className="att-empty">No sessions recorded this month.</p>}
+      </section>}
+      {tab === 'Requests' && <section className="att-panel attendance-panel">
         <h2>Attendance requests</h2>
-        {data.policy.exceptionsEnabled && <RefreshForm draftKey="attendance.request" className="attendance-form" onSubmit={requestException}>
+        {data.policy.exceptionsEnabled ? <RefreshForm draftKey="attendance.request" className="attendance-form" onSubmit={requestException}>
           <label>Date<input required type="date" name="attendanceDate" defaultValue={data.businessDate} /></label>
-          <label>Request<select name="kind"><option value="check-in">Missed check-in</option><option value="check-out">Missed check-out</option><option value="leave">Leave</option></select></label>
-          <label className="attendance-wide">Reason<textarea name="reason" required minLength={3} maxLength={300} rows={2} /></label>
-          <div className="attendance-wide"><button className="crm-primary-button" type="submit" disabled={requesting}>Request review</button></div>
-        </RefreshForm>}
+          <label>Request<select name="kind" defaultValue={logout ? 'check-out' : 'check-in'}><option value="check-in">Missed check-in</option><option value="check-out">Missed check-out</option><option value="leave">Leave</option></select></label>
+          <label className="attendance-wide">Reason<textarea name="reason" required minLength={3} maxLength={300} rows={3} placeholder="Explain what happened or why you need leave." /></label>
+          <div className="attendance-wide"><button className="att-primary" type="submit" disabled={requesting}>Request review</button></div>
+        </RefreshForm> : <p>Requests are turned off for your team.</p>}
         {data.requests.length > 0 && <ul className="attendance-history">{data.requests.map((request) => <li key={request._id}>
-          <strong>{request.attendanceDate} · {request.kind}</strong><span>{request.status}</span></li>)}</ul>}
-      </section>
+          <strong>{dayLabel(request.attendanceDate)} · {request.kind}</strong><Status status={request.status} /></li>)}</ul>}
+      </section>}
     </>}
   </div>;
+}
+
+function CaptureDialog({ capture, now, exceptionsEnabled, onRequest }) {
+  const { state, error, busy, saving } = capture;
+  const { action, stage, location, photo } = state;
+  const login = action === 'check-in';
+  const camera = stage === 'camera' || stage === 'starting';
+  const expired = state.expires && +now >= state.expires;
+  const ready = !expired && canConfirmAttendance(state, now);
+  const step = camera ? 0 : ready ? 2 : 1;
+  const problem = expired ? 'Capture expired. Retake your photo to continue.'
+    : error || (stage === 'review' && !ready ? 'Location expired. Refresh GPS to continue.' : '');
+  return <AttendanceDialog title={login ? 'Attendance login' : 'Attendance logout'} busy={saving} onClose={capture.cancel}>
+    <div className="att-stack">
+      <ol className="att-steps">
+        {['Photo', 'Location', 'Confirm'].map((label, i) =>
+          <li key={label} data-done={i < step} aria-current={step === i ? 'step' : undefined}>
+            <span>{i < step ? <Check size={14} /> : i + 1}</span>{label}</li>)}
+      </ol>
+      {stage === 'starting' && busy && <p role="status" className="att-wait"><LoaderCircle />Opening camera…</p>}
+      {stage === 'camera' && <>
+        <div className="att-camera"><video ref={capture.video} autoPlay playsInline muted aria-label="Camera preview" /></div>
+        <p>Center your face in the frame. Make sure you’re the only person in view.</p>
+      </>}
+      {!camera && <div className="att-review">
+        {photo && <Image unoptimized src={photo} width={720} height={720} alt="Your login photo preview" />}
+        <div role="status" aria-live="polite">
+          <h3><MapPin size={18} />Current location</h3>
+          {ready ? state.address ? <AttendanceLocationAddress point={state} /> : <p>GPS position captured</p>
+            : busy ? <p className="att-wait"><LoaderCircle />{location ? 'Finding a nearby place…' : 'Getting your GPS position…'}</p>
+              : <p>Location required</p>}
+          {location && <div className="att-coords">
+            <span>{location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}</span>
+            <span><LocateFixed size={14} />Accuracy ±{Math.ceil(location.accuracy)} m</span>
+          </div>}
+        </div>
+      </div>}
+      {problem && <div className="att-warning" role="alert">{problem}</div>}
+      {camera ? stage === 'camera' && !expired ?
+        <button className="att-primary" type="button" disabled={busy} onClick={capture.capturePhoto}>
+          <Camera size={18} />{busy ? 'Checking photo…' : 'Capture photo'}
+        </button> : !busy && <button className="att-primary" type="button" onClick={() => capture.begin(action)}>Retry camera</button>
+        : <>
+          <button type="button" className="att-primary" disabled={busy || saving || !ready} onClick={capture.submit}>
+            {ready ? <Check size={18} /> : <LockKeyhole size={16} />}{saving ? 'Saving…' : login ? 'Log in' : 'Logout'}
+          </button>
+          <div className="att-twin">
+            <button className="att-quiet" type="button" disabled={saving} onClick={() => capture.begin(action)}><RotateCcw size={16} />Retake photo</button>
+            <button className="att-quiet" type="button" disabled={busy || saving || expired} onClick={capture.retryLocation}>
+              <RefreshCw size={15} />{stage === 'retry' ? 'Retry GPS' : 'Refresh GPS'}</button>
+          </div>
+        </>}
+      {exceptionsEnabled && problem && <button type="button" className="att-text" disabled={saving} onClick={onRequest}>Request attendance review</button>}
+    </div>
+  </AttendanceDialog>;
+}
+
+function ShiftScene() {
+  return <svg className="att-scene" viewBox="0 0 480 260" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="att-sky" x2="0.85" y2="0.55">
+        <stop stopColor="#153239" /><stop offset=".62" stopColor="#22585b" /><stop offset="1" stopColor="#9bc7b1" />
+      </linearGradient>
+      <linearGradient id="att-shade">
+        <stop stopColor="#102f36" /><stop offset="1" stopColor="#102f36" stopOpacity="0" />
+      </linearGradient>
+    </defs>
+    <path fill="url(#att-sky)" d="M0 0h480v260H0z" />
+    <circle cx="395" cy="102" r="74" fill="#ffe4a0" opacity=".14" />
+    <circle cx="395" cy="102" r="54" fill="#ffcf87" />
+    <path fill="#539888" d="M0 164Q100 93 190 151T360 139T480 101V260H0Z" />
+    <path fill="#357870" d="M0 170Q178 89 315 158T480 125V260H0Z" />
+    <path fill="#225659" d="M0 223Q161 100 305 186Q370 223 480 153V260H0Z" />
+    <path fill="#133d42" d="M0 241Q121 152 266 217T480 187V260H0Z" />
+    <path fill="none" stroke="#d6eaca" strokeWidth="1.8" strokeDasharray="5 6" d="M185 265C216 168 384 254 364 162" />
+    <ellipse cx="364" cy="162" rx="16" ry="5" fill="#cde4c6" opacity=".5" />
+    <path fill="#ff7843" stroke="#fff4d8" strokeWidth="2" d="M364 161Q343 138 343 125a21 21 0 1 1 42 0q0 13-21 36Z" />
+    <circle fill="#fff4d8" cx="364" cy="125" r="8" />
+    <path d="M286 67q8-2 14 5 3-10 13-10m-6 19q6-2 10 3 2-7 9-7" fill="none" stroke="#b5d6be" strokeWidth="2" strokeLinecap="round" />
+    <path fill="url(#att-shade)" d="M0 0h365v260H0z" />
+  </svg>;
 }

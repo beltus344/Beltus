@@ -29,6 +29,7 @@ export function clientRequestBody(form, invitation) {
 export function clientInvitationNotice(status) {
   if (status === 'Sent') return 'Sign-in details sent to the registered email.';
   if (status === 'Failed') return 'Sign-in email failed. An admin can retry it on the Clients page.';
+  if (status === 'Cancelled') return 'Sign-in email cancelled. Check the client details before trying again.';
   if (status === 'Needs review') return 'Sign-in email delivery is unconfirmed. Check with the email provider.';
   return 'Sign-in email pending.';
 }
