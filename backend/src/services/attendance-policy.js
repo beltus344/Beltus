@@ -1,4 +1,6 @@
+import { dayOff, isHalf } from './attendance-calendar.js';
 import { z } from 'zod';
+import { DateTime } from 'luxon';
 
 export const attendanceDepartment = 'Sales and Marketing';
 export const noticeVersion = 'attendance-2';
@@ -60,8 +62,14 @@ export function timeMinutes(value) {
 }
 
 export function attendanceDate(now, policy) {
-  const { date, minutes } = localParts(now, policy.timezone);
-  return policy.end < policy.start && minutes < timeMinutes(policy.end) ? shiftDate(date, -1) : date;
+  // Midnight starts a fresh attendance day, including during an overnight schedule.
+  return localParts(now, policy.timezone).date;
+}
+
+export function nextAttendanceMidnight(checkInAt, timezone) {
+  const midnight = DateTime.fromJSDate(checkInAt, { zone: timezone }).plus({ days: 1 }).startOf('day');
+  if (!midnight.isValid) throw new Error('Invalid attendance date or timezone.');
+  return midnight.toJSDate();
 }
 
 function shiftMinutes(instant, date, timezone) {
@@ -80,20 +88,23 @@ function shiftEnd(schedule) {
 export function attendanceFlags(record, now) {
   const { checkInAt, checkOutAt, attendanceDate: date, timezone, schedule } = record;
   const start = timeMinutes(schedule.start);
-  const end = shiftEnd(schedule);
+  const login = shiftMinutes(checkInAt, date, timezone);
+  const overnightMorning = schedule.end < schedule.start && login < timeMinutes(schedule.end);
+  const end = overnightMorning ? timeMinutes(schedule.end) : shiftEnd(schedule);
   return {
-    late: shiftMinutes(checkInAt, date, timezone) > start + schedule.graceMinutes,
-    early: Boolean(checkOutAt && shiftMinutes(checkOutAt, date, timezone) < end),
+    late: login > start + schedule.graceMinutes,
+    early: Boolean(checkOutAt && record.checkOutMethod !== 'automatic-midnight' && shiftMinutes(checkOutAt, date, timezone) < end),
     missingCheckout: Boolean(!checkOutAt && shiftMinutes(now, date, timezone) > end),
     belowMinimum: Boolean(checkOutAt && record.workingDurationMinutes < schedule.minimumMinutes),
   };
 }
 
-export function calendarDay(date, policy, today, { record, leave, joined, now } = {}) {
+export function calendarDay(date, policy, today, { record, leave, joined, now, off = dayOff(date, policy) } = {}) {
+  if (!off && isHalf(leave)) return 'Half day';
   if (record) return !record.checkOutAt ? 'Pending Checkout' : record.late ? 'Late' : 'Present';
-  if (leave) return 'On Leave';
   if (joined && date < joined) return '—';
-  if (policy.holidays.includes(date) || !policy.workingDays.includes(new Date(date).getUTCDay())) return 'Holiday';
+  if (off) return off.type === 'Weekly off' ? 'Weekly off' : 'Holiday';
+  if (leave) return 'On Leave';
   if (date > today) return '—';
   if (now) return shiftMinutes(now, date, policy.timezone) >= shiftEnd(policy) ? 'Absent' : '—';
   return date < today ? 'Absent' : '—';

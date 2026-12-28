@@ -1,22 +1,36 @@
 # Beltus attendance
 
-Open **My Attendance** in the Employee Portal or **Attendance Management** in the Admin Portal. Both use the existing `/portal` page. The backend checks the active employee account and saved department. Employee check-in and check-out are available only to **Sales and Marketing**. Super Admins and Admins with `employees.manage` can manage attendance. Grant `attendance.manage` through the existing Role permission model to authorize an HR role.
+Open **My Attendance** in the Employee Portal or **Attendance Management** in the Admin Portal. Both use the existing `/portal` page. The backend checks the active employee account and saved department. All active employees can view their department’s holidays. **Sales and Marketing** is initially enabled for attendance and leave. An attendance manager can enable additional departments under **Office & geofence**. Super Admins and Admins with `employees.manage` can manage attendance. Grant `attendance.manage` through the existing Role permission model to authorize an HR role.
 
 ## Employee and administrator workflow
 
-- Employees acknowledge camera and location use for each attendance action. **Start login** opens the camera. After face detection, the employee sees the photo, nearest available street or place, coordinates and accuracy. **Log in** stays disabled until the server returns a named location. GPS expires after two minutes. Refreshing GPS clears the previous approval. If no place is available, retry GPS or request review where enabled. **Logout** checks a fresh frame locally and saves the logout details. The server timestamps each action and calculates work duration. An overnight shift belongs to the business day it started on.
+- Open **Team & payroll → Attendance Management** in the sidebar to expand its sections. Choose **Overview**, **Records**, **Calendar**, **Holidays**, **Leave requests**, **Office & geofence**, **Reports**, **Audit log** or **Settings**. The number beside **Leave requests** includes pending corrections. View-only delegates do not see attendance settings. On mobile the drawer stays open until a section is chosen. The employee's personal **My Attendance** controls remain on the page.
+
+- Employees acknowledge camera and location use for each attendance action. **Start login** opens the camera. After face detection, the employee sees the photo, nearest available street or place, coordinates and accuracy. **Log in** stays disabled until the server returns a named location. GPS expires after two minutes. Refreshing GPS clears the previous approval. If no place is available, retry GPS or request review where enabled. **Logout** checks a fresh frame locally and saves the logout details. The server timestamps each action and calculates work duration.
+- **Automatic logout** closes every open attendance record at the first 12:00 AM after login in the timezone saved on the record (Asia/Kolkata by default). This includes scheduled overnight shifts. Employees who continue working after midnight can log in again for the new calendar date. Their portal session stays active.
+- In **Attendance Management**, select **Yesterday** and filter by **Automatic logout** to review missed logouts. The **Logout & location** column shows the midnight time and explains that no location was captured. History, exports and the audit log identify automatic logouts. Hours run up to midnight less the configured break. Use **Correct** to record an earlier departure if needed.
 - Select a login thumbnail in My Attendance or Attendance Management to see the full photo and original login time. Older records and sessions created through an approved exception have no photo. The admin records list refreshes every 30 seconds while visible.
 - Employees can review their monthly calendar and history, export PDF or CSV reports, and request leave or an attendance exception. Approved exceptions provide an alternative for employees who cannot use a camera or GPS.
 - Administrators can view daily, weekly, and monthly reports, filter records by employee, department, range, or status, and export CSV or Excel. Authorized staff can review recorded coordinates, open an OpenStreetMap link, review requests, and correct timestamps with a reason recorded in the audit trail.
 - Attendance Management updates its missing checkout count, pending requests, and repeated rejected submission count while open. The exception and audit views show reviewed decisions. The repeated-failure count uses Redis and covers server validation failures in the current clock hour. Camera and GPS failures that happen entirely on the device are handled in the employee interface.
 
+## Calendar and office setup
+
+1. In **Office & geofence**, select the departments that can record attendance. Leave enforcement off for field teams. To restrict a department, add an office, choose a point on the map or enter coordinates, and set a radius of 10 to 50,000 metres. Assign at least one office to each restricted department. The server checks both login and logout against any matching office. The GPS position must be within the radius and its reported accuracy must be at least as precise as that radius. Manual corrections and automatic logout do not require GPS. An open shift must close before its department is disabled.
+2. In **Settings**, set company weekly offs including optional second and fourth Saturdays. A department override replaces the company pattern for that department. Existing working days remain the default until a new pattern is saved. Weekly offs are paid initially. The annual paid leave limit is optional. Leave and compensatory balances use the calendar year.
+3. In **Holidays**, publish a single date or an inclusive range. Choose a department or all employees. Existing public holiday dates appear as paid holidays. A named holiday takes precedence over a weekly off. Overlapping holidays for the same audience are rejected. Updating the calendar recalculates historical attendance and payroll suggestions. It does not rewrite issued payslips.
+4. Download the CSV example or import the first worksheet of an Excel .xlsx file. Use Name, Start, End, Type, Department, Paid and Description as column headers. Name and Start are required. Use YYYY-MM-DD dates and Yes or No for Paid. Empty End means one day. Empty Department applies to all. Supported types are National, Festival, Emergency, Company and Weekly off. Review up to 366 rows before publishing. Files are parsed in the browser.
+5. **Email affected employees** uses the configured backend mailer. The calendar saves before delivery. A recipient sees only changes to their own schedule. The delivery result reports provider acceptance and failures. Employee attendance views refresh every 30 seconds and dashboard announcements refresh each minute. Annual calendar PDFs are available to employees for their own department and to managers for all departments.
+6. Employees can request one working day at a time. Paid, casual, sick and emergency leave use one paid day. Paid half days use half a day. Unpaid leave and unpaid half days reduce suggested pay. Half-day leave permits attendance on the same date. Completed holiday and weekly-off shifts with positive working time earn one compensatory credit each. Approval uses the earliest unused credit from an earlier date in the same year. Review requests under **Leave requests**. Enter corrections in the record's local timezone.
+7. **Employee Payments** proposes paid days, loss of pay, sick and casual leave for an enabled employee and salary month. Days before joining are excluded. Unworked unpaid holidays and approved unpaid leave count once. Absences are flagged for review unless **Deduct absent days in payroll** is enabled. Review the suggested values, override them, or use **Reset to attendance** before generating a payslip. No payslip is issued automatically.
+
 ## Storage and privacy
 
 | MongoDB collection | Purpose and indexes |
 | --- | --- |
-| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date and check-in history. Records retain the schedule and timezone. Camera logins store references to the authenticated Cloudinary JPEG and thumbnail, along with the original login timestamp. |
+| `attendance_records` | Unique employee account and attendance day, one open record per employee, and indexes for date, check-in history and open logout deadlines. Records retain the schedule and timezone. Camera logins store references to the authenticated Cloudinary JPEG and thumbnail, along with the original login timestamp. |
 | `attendance_locations` | Unique record and action, with a TTL index on the expiration date. Reports exclude expired coordinates immediately. |
-| `attendance_settings` | Workspace policy and per-employee write serialization using the existing MongoDB primary key. |
+| `attendance_settings` | Workspace policy, revisioned holidays, department schedules, office locations and per-employee write serialization using the existing MongoDB primary key. |
 | `attendance_exceptions` | One pending request per employee, date, and type, with status and history indexes. |
 | `attendance_audit_logs` | Correction, review, and policy history indexed by employee and timestamp. The application exposes a read-only audit API. |
 
@@ -46,7 +60,11 @@ All paths below are under `/api/v1/attendance`.
 
 | Method and path | Purpose |
 | --- | --- |
-| GET `/access` | Portal capabilities |
+| GET `/access` | Portal capabilities and next holiday |
+| GET `/schedule`, `/schedule/holidays.pdf?year=2027` | Employee calendar and department-filtered annual PDF |
+| GET and PUT `/admin/planning` | Holiday, weekly off, leave, payroll and office rules with a revision check |
+| GET `/admin/month`, `/admin/holidays.pdf?year=2027` | Team or employee monthly analytics and annual holiday PDF |
+| GET `/api/v1/payroll/attendance/:employee?period=2027-01` | Payroll suggestions under the separate payslip management permission |
 | GET `/me`, `/me/export` | Own monthly history, summary, and PDF or CSV |
 | POST `/me/capture`, `/me/check-in`, `/me/check-out` | Issue capture challenge and record attendance. Only `/me/check-in` requires a base64 JPEG in `photo` without a data URL prefix. |
 | GET `/me/records/:id/photo`, `/admin/records/:id/photo` | Read a login JPEG. Add `?size=thumbnail` for the smaller preview. |
@@ -66,6 +84,8 @@ After a deletion, the employee can check in again for that business day with a f
 
 ## Local setup and Coolify
 
+The API checks for due logouts on startup and at each minute boundary, independently of Redis and browser sessions. Attendance requests also check for overdue records. After downtime or an upgrade, older open records close at their original local midnight. Completed records stay unchanged. Keep the API running for real-time updates.
+
 1. Configure authenticated Cloudinary storage on the backend and workers. See the [private file rollout](README.md#private-file-rollout). Use the existing backend `MONGODB_URI`, `REDIS_URL`, and JWT configuration. MongoDB must support transactions through a replica set or Atlas. The bundled central Kolkata map works without an API key. For wider address coverage, set `ATTENDANCE_REVERSE_GEOCODER_URL` to the full `/reverse` URL of a private Nominatim-compatible service the backend can reach. Use the existing backend environment configuration for localhost, Docker, or Coolify. Restart the backend after setting the URL. New check-ins and check-outs look up the address automatically. For existing records with saved coordinates, use **Look up address**. Without a street match or nearby mapped place, login remains blocked. Logout still requires a valid GPS fix.
 2. Keep `NEXT_PUBLIC_CRM_API_URL=/api/v1` and set `CRM_API_INTERNAL_URL` to the existing private backend origin. Coolify must serve the public frontend over HTTPS and allow the site's camera and geolocation permissions. Keep MongoDB and Redis private.
 3. When deployment is authorized, deploy the backend and then the frontend from the same revision through their existing Coolify applications. Older clients must reload to use the new login preview contract. The backend creates attendance indexes idempotently on attendance writes. The standalone frontend build includes the MediaPipe runtime assets and Docker copies the model from `public`.
@@ -77,8 +97,8 @@ The included MongoDB attendance tests can be run with `ATTENDANCE_TEST_MONGO_URI
 
 | Area | Files |
 | --- | --- |
-| Portal | `components/portal/PortalDashboard.jsx`, `components/portal/EmployeeAttendance.jsx`, `components/portal/AttendanceManagement.jsx`, `components/portal/AttendanceShared.jsx`, `app/attendance.css` |
-| API and data | `backend/src/app.js`, `backend/src/routes/attendance.routes.js`, `backend/src/services/attendance.service.js`, `backend/src/services/attendance-policy.js`, `backend/src/models/attendance.model.js` |
+| Portal | `components/portal/PortalDashboard.jsx`, `components/portal/EmployeeAttendance.jsx`, `components/portal/AttendanceManagement.jsx`, `components/portal/AttendanceShared.jsx`, `components/portal/AttendancePlanning.jsx`, `components/portal/AttendanceAnalytics.jsx`, `components/portal/AttendanceHolidays.jsx`, `app/attendance.css` |
+| API and data | `backend/src/app.js`, `backend/src/routes/attendance.routes.js`, `backend/src/services/attendance.service.js`, `backend/src/services/attendance-policy.js`, `backend/src/services/attendance-calendar.js`, `backend/src/routes/attendance-planning.js`, `backend/src/models/attendance.model.js` |
 | Browser detector | `lib/attendance-browser.mjs`, `app/api/attendance-vision/[asset]/route.js`, `public/attendance/blaze-face-short-range-v1.tflite` |
 | Build and dependencies | `next.config.mjs`, `package.json`, `package-lock.json` |
 | Tests | `backend/tests/attendance.test.js`, `tests/attendance-browser.test.mjs`, `tests/attendance.browser.cjs` |

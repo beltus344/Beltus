@@ -1,3 +1,5 @@
+import { planningRoutes } from './attendance-planning.js';
+import { dayOff, isHalf, keyOf, leaveBalance, leaveTypes, officeCheck, scheduleFor } from '../services/attendance-calendar.js';
 import { readFileBytes } from '../services/private-file.service.js';
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
@@ -12,9 +14,9 @@ import { employeeAccess, permits } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { AttendanceAudit, AttendanceException, AttendanceRecord, AttendanceSettings } from '../models/attendance.model.js';
 import { HttpError } from '../utils/http-error.js';
-import { attendanceDate, localParts, noticeVersion, pointSchema, policySchema } from '../services/attendance-policy.js';
+import { attendanceDate, localParts, noticeVersion, pointSchema, policySchema, shiftDate } from '../services/attendance-policy.js';
 import {
-  attendanceAccess, attendanceDayRange, attendanceResetVersion, correctAttendance, deleteAttendance, eligibleEmployees, ensureAttendanceIndexes, markAttendance,
+  attendanceAccess, attendanceDayRange, attendanceResetVersion, closeDueAttendance, correctAttendance, deleteAttendance, eligibleEmployees, ensureAttendanceIndexes, markAttendance,
   monthBounds, publicRecord, readAttendancePolicy, readAttendanceReport, summarizeAttendance,
 } from '../services/attendance.service.js';
 import { addressLookupEnabled, attachAttendanceLocations, lookupAttendancePlace, resolveAttendanceLocation } from '../services/attendance-location.service.js';
@@ -27,7 +29,7 @@ const reasonField = z.string().trim().min(3).max(300);
 const monthField = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/).optional();
 const audience = 'beltus-attendance-capture';
 const pageField = z.coerce.number().int().min(1).max(10000).default(1);
-const statuses = ['Present', 'Late', 'Absent', 'On Leave', 'Holiday', 'Pending Checkout', 'Missing Checkout', 'Early Departure', 'Below Minimum'];
+const statuses = ['Attended', 'Present', 'Half day', 'Weekly off', 'Late', 'Absent', 'On Leave', 'Holiday', 'Pending Checkout', 'Missing Checkout', 'Automatic logout', 'Early Departure', 'Below Minimum'];
 const send = (response, data) => response.json({ ok: true, data });
 const forbidden = () => new HttpError(403, 'ATTENDANCE_FORBIDDEN', 'You do not have access to this attendance function.');
 const conflict = (message) => new HttpError(409, 'ATTENDANCE_CONFLICT', message);
@@ -64,8 +66,10 @@ function requireJson(request, _response, next) {
 }
 
 router.get('/access', (request, response) => {
-  const { canMark, canManage } = request.attendance;
-  send(response, { canMark, canManage });
+  const { canMark, canManage, policy, employee } = request.attendance;
+  const today = policy && attendanceDate(new Date(), policy);
+  const next = policy && scheduleFor(policy, employee.department, today).upcoming[0];
+  send(response, { canMark, canManage, calendar: Boolean(policy), next });
 });
 
 router.use('/me', employeeOnly);
@@ -89,22 +93,30 @@ router.use((request, response, next) => {
   next();
 });
 
+planningRoutes(router, writes);
+const basicPolicy = ({ planning, ...settings }) => settings;
+
 router.get('/me', async (request, response) => {
   const now = new Date();
   const { employee } = request.attendance;
   const month = monthField.parse(request.query.month);
   const policy = await readAttendancePolicy();
   const rows = await readAttendanceReport({ employees: [employee], ...monthBounds(month, now, policy), policy, now });
-  const [active, todayRecord, requests] = await Promise.all([
+  const businessDate = attendanceDate(now, policy);
+  const [active, todayRecord, requests, balance, leaveToday] = await Promise.all([
     AttendanceRecord.findOne({ userId: employee.userId, open: true }).lean(),
     AttendanceRecord.findOne({ userId: employee.userId, attendanceDate: attendanceDate(now, policy) }).lean(),
-    AttendanceException.find({ userId: employee.userId }).sort({ createdAt: -1 }).limit(10).lean(),
+    AttendanceException.find({ userId: employee.userId }).sort({ createdAt: -1 }).limit(40).lean(),
+    leaveBalance(employee, policy, businessDate.slice(0, 4)),
+    AttendanceException.findOne({ userId: employee.userId, attendanceDate: businessDate, status: 'approved', kind: 'leave' }).select('leaveType').lean(),
   ]);
   const [activeRecord, businessDayRecord] = await attachAttendanceLocations(
     [active, todayRecord].map((record) => record ? publicRecord(record, now) : null), now,
   );
   send(response, {
-    policy, noticeVersion, addressLookupEnabled, rows, summary: summarizeAttendance(rows), businessDate: attendanceDate(now, policy),
+    policy: basicPolicy(policy), noticeVersion, addressLookupEnabled, rows, summary: summarizeAttendance(rows), businessDate,
+    leaveToday: leaveToday && !dayOff(businessDate, policy, employee.department) ? leaveToday.leaveType || 'Paid' : null,
+    balance, schedule: scheduleFor(policy, employee.department, businessDate),
     active: activeRecord, today: businessDayRecord, requests,
   });
 });
@@ -113,6 +125,7 @@ router.post('/me/capture', writes, async (request, response) => {
   const { action } = z.strictObject({ action: actionType }).parse(request.body);
   const employee = request.attendance.employee;
   const now = new Date();
+  await closeDueAttendance(now, employee.userId);
   const resetVersion = await attendanceResetVersion(employee.userId);
   const policy = await readAttendancePolicy();
   const date = attendanceDate(now, policy);
@@ -158,8 +171,9 @@ router.post('/me/location-preview', writes, async (request, response) => {
   if ((challenge.resetVersion ?? 0) !== await attendanceResetVersion(employee.userId)) {
     throw conflict('An administrator reset your attendance. Start a fresh capture.');
   }
+  const fence = officeCheck(request.attendance.policy.planning, employee.department, location);
   const place = await lookupAttendancePlace(location);
-  if (input.action === 'check-out') return send(response, place || { address: null });
+  if (input.action === 'check-out') return send(response, { address: null, ...place, fence });
   if (!place?.address) {
     throw new HttpError(422, 'ATTENDANCE_LOCATION_UNAVAILABLE',
       'We couldn’t match your position to a place. Check precise location access and retry GPS, or request attendance review.');
@@ -167,7 +181,7 @@ router.post('/me/location-preview', writes, async (request, response) => {
   // Re-sign the original challenge with the exact point shown to the employee.
   // Keep its original expiry, request ID and reset version. No preview is stored.
   const reviewToken = jwt.sign({ ...challenge, preview: { ...input.location, ...place } }, env.JWT_ACCESS_SECRET);
-  send(response, { ...place, reviewToken });
+  send(response, { ...place, reviewToken, fence });
 });
 
 for (const action of actionType.options) {
@@ -221,10 +235,23 @@ for (const scope of ['me', 'admin']) {
 }
 
 router.post('/me/exceptions', writes, async (request, response) => {
-  const input = z.strictObject({ attendanceDate: z.iso.date(), kind: exceptionType, reason: reasonField }).parse(request.body);
+  const input = z.strictObject({ attendanceDate: z.iso.date(), kind: exceptionType, leaveType: z.enum(leaveTypes).optional(), reason: reasonField }).parse(request.body);
   const policy = await readAttendancePolicy();
   if (!policy.exceptionsEnabled) throw forbidden();
   const today = localParts(new Date(), policy.timezone).date;
+  if (input.kind === 'leave') {
+    input.leaveType ||= 'Paid';
+    const person = request.attendance.employee;
+    if (dayOff(input.attendanceDate, policy, person.department) || (person.joined && input.attendanceDate < person.joined)) {
+      throw conflict('Choose a scheduled working day after joining.');
+    }
+    if (!isHalf(input.leaveType) && await AttendanceRecord.exists({ userId: request.user.id, attendanceDate: input.attendanceDate })) {
+      throw conflict('You already have attendance for that day. Use a half-day request if needed.');
+    }
+    if (await AttendanceException.exists({ userId: request.user.id, attendanceDate: input.attendanceDate, kind: 'leave', status: 'approved' })) {
+      throw conflict('You already have approved leave on this date.');
+    }
+  } else delete input.leaveType;
   if (input.kind !== 'leave' && input.attendanceDate > today) throw new HttpError(422, 'ATTENDANCE_EXCEPTION_DATE', 'Choose today or a past date.');
   await ensureAttendanceIndexes();
   try {
@@ -238,7 +265,7 @@ router.post('/me/exceptions', writes, async (request, response) => {
 
 const reportFields = z.object({
   from: z.iso.date().optional(), to: z.iso.date().optional(), employee: objectId.optional(),
-  department: z.literal('Sales and Marketing').optional(), status: z.enum(statuses).optional(),
+  department: z.string().trim().max(100).optional(), status: z.enum(statuses).optional(),
   search: z.string().trim().max(160).optional(), page: pageField,
 });
 
@@ -250,14 +277,18 @@ async function adminReport(query) {
   const from = input.from ?? input.to ?? today;
   const to = input.to ?? input.from ?? today;
   attendanceDayRange(from, to);
-  const employees = await eligibleEmployees();
+  const employees = await eligibleEmployees(policy);
   const search = input.search?.toLowerCase();
   const selected = employees.filter((employee) =>
-    (!input.employee || employee.userId === input.employee)
+    (!input.department || keyOf(employee.department) === keyOf(input.department)) && (!input.employee || employee.userId === input.employee)
     && (!search || [employee.name, employee.employeeId, employee.email].some((value) => value.toLowerCase().includes(search))));
   const rows = (await readAttendanceReport({ employees: selected, from, to, policy, now })).filter((row) => {
     if (!input.status) return true;
+    if (input.status === 'Attended') return Boolean(row.record);
+    if (input.status === 'On Leave') return ['On Leave', 'Half day'].includes(row.status);
+    if (input.status === 'Pending Checkout') return row.record?.open;
     if (input.status === 'Missing Checkout') return row.record?.missingCheckout;
+    if (input.status === 'Automatic logout') return row.record?.checkOutMethod === 'automatic-midnight';
     if (input.status === 'Early Departure') return row.record?.early;
     if (input.status === 'Below Minimum') return row.record?.belowMinimum;
     return row.status === input.status || (input.status === 'Late' && row.record?.late);
@@ -269,21 +300,40 @@ router.get('/admin/overview', async (_request, response) => {
   const report = await adminReport({});
   const userIds = report.employees.map(({ userId }) => userId);
   const now = new Date();
-  const [open, pendingExceptions, failures] = await Promise.all([
+  const [open, pendingExceptions, automaticYesterday, failures] = await Promise.all([
     AttendanceRecord.find({ open: true, userId: { $in: userIds } }).lean(),
     AttendanceException.countDocuments({ userId: { $in: userIds }, status: 'pending' }),
+    AttendanceRecord.countDocuments({ userId: { $in: userIds }, attendanceDate: shiftDate(report.from, -1), checkOutMethod: 'automatic-midnight' }),
     redis && userIds.length ? redis.hmget(failureWindow(), ...userIds).catch(() => []) : [],
   ]);
   const summary = summarizeAttendance(report.rows);
   send(response, { ...summary, active: open.length, missing: open.filter((row) => publicRecord(row, now).missingCheckout).length,
-    total: report.employees.length, today: report.from, pendingExceptions,
+    timezone: report.policy.timezone, automaticYesterday, upcomingCount: report.policy.planning.events.filter((e) => e.end >= report.from).length,
+    upcoming: report.policy.planning.events.filter((e) => e.end >= report.from).sort((a, b) => a.start.localeCompare(b.start)).slice(0, 5),
+    teams: report.policy.planning.teams, total: report.employees.length, today: report.from, pendingExceptions,
     repeatedFailures: failures.filter((count) => Number(count) >= 3).length });
+});
+
+router.get('/admin/month', async (request, response) => {
+  const policy = await readAttendancePolicy();
+  const now = new Date();
+  const month = monthField.parse(request.query.month);
+  const employee = objectId.optional().parse(request.query.employee);
+  const employees = await eligibleEmployees(policy);
+  const selected = employee ? employees.filter((item) => item.userId === employee) : employees;
+  const bounds = monthBounds(month, now, policy);
+  const rows = await readAttendanceReport({ employees: selected, ...bounds, policy, now, includeLocations: false });
+  const days = attendanceDayRange(bounds.from, bounds.to).map((date) => {
+    const day = rows.filter((row) => row.date === date);
+    return { date, ...summarizeAttendance(day), off: [...new Set(day.map((row) => row.off?.name).filter(Boolean))] };
+  });
+  send(response, { days, employees, summary: summarizeAttendance(rows), rows: employee ? rows : [], ...bounds });
 });
 
 router.get('/admin/records', async (request, response) => {
   const { rows, policy, employees, from, to, page } = await adminReport(request.query);
   send(response, { rows: rows.slice((page - 1) * 25, page * 25), count: rows.length, page,
-    policy, employees, from, to, addressLookupEnabled, canDelete: request.attendance.canDelete, summary: summarizeAttendance(rows) });
+    policy: basicPolicy(policy), employees, from, to, addressLookupEnabled, canDelete: request.attendance.canDelete, summary: summarizeAttendance(rows) });
 });
 
 router.get('/admin/employee/:id', async (request, response) => {
@@ -299,14 +349,15 @@ router.get('/admin/employee/:id', async (request, response) => {
 
 const exportHeaders = ['Date', 'Employee ID', 'Employee', 'Department', 'Status', 'Check-in UTC', 'Check-out UTC', 'Working minutes',
   'Check-in latitude', 'Check-in longitude', 'Check-in accuracy (m)', 'Check-out latitude', 'Check-out longitude', 'Check-out accuracy (m)',
-  'Late', 'Early departure', 'Missing checkout', 'Below minimum'];
-function exportRow({ date, employeeId, name, department, status, record }) {
+  'Late', 'Early departure', 'Missing checkout', 'Below minimum', 'Automatic logout', 'Holiday', 'Leave type', 'Login office', 'Office distance (m)'];
+function exportRow({ date, employeeId, name, department, status, record, off, leaveType }) {
   const inPoint = record?.checkInLocation;
   const outPoint = record?.checkOutLocation;
   return [date, employeeId, name, department, status, record?.checkInAt?.toISOString(), record?.checkOutAt?.toISOString(),
     record?.workingDurationMinutes, inPoint?.latitude, inPoint?.longitude, inPoint?.accuracy,
     outPoint?.latitude, outPoint?.longitude, outPoint?.accuracy,
-    record?.late ? 'Yes' : '', record?.early ? 'Yes' : '', record?.missingCheckout ? 'Yes' : '', record?.belowMinimum ? 'Yes' : ''];
+    record?.late ? 'Yes' : '', record?.early ? 'Yes' : '', record?.missingCheckout ? 'Yes' : '', record?.belowMinimum ? 'Yes' : '',
+    record?.checkOutMethod === 'automatic-midnight' ? 'Yes' : '', off?.name, leaveType, inPoint?.fence?.office, inPoint?.fence?.distance];
 }
 
 const csvCell = (value) => {
@@ -345,19 +396,23 @@ router.get('/me/export', async (request, response) => {
     const localTime = (time) => time ? new Intl.DateTimeFormat('en-GB', {
       timeZone: record?.timezone || policy.timezone, hour: '2-digit', minute: '2-digit',
     }).format(time) : '-';
-    pdf.text(`${date}  |  ${status === '—' ? '-' : status}  |  In: ${localTime(record?.checkInAt)}  Out: ${localTime(record?.checkOutAt)}  |  ${record?.workingDurationMinutes ?? '-'} min`);
+    const automatic = record?.checkOutMethod === 'automatic-midnight' ? ' (automatic)' : '';
+    pdf.text(`${date}  |  ${status === '—' ? '-' : status}  |  In: ${localTime(record?.checkInAt)}  Out: ${localTime(record?.checkOutAt)}${automatic}  |  ${record?.workingDurationMinutes ?? '-'} min`);
   }
   pdf.end();
 });
 
-router.get('/admin/settings', async (_request, response) => send(response, await readAttendancePolicy()));
+router.get('/admin/settings', async (_request, response) => send(response, basicPolicy(await readAttendancePolicy())));
 router.put('/admin/settings', writes, async (request, response) => {
   const policy = policySchema.parse(request.body);
   const reason = 'Updated the workspace attendance policy';
   const actor = request.attendance;
   await ensureAttendanceIndexes();
   await AttendanceSettings.db.transaction(async (session) => {
-    const before = await readAttendancePolicy(session);
+    const saved = await readAttendancePolicy(session);
+    const before = basicPolicy(saved);
+    if (policy.holidays.length && saved.planning.revision) throw conflict('Manage holiday dates in Holidays.');
+    if (!policy.holidays.length) policy.holidays = before.holidays;
     await AttendanceSettings.updateOne({ _id: 'workspace' }, { $set: { policy } }, { upsert: true, session });
     await AttendanceAudit.create([{
       actorId: actor.employee.userId, actorName: actor.employee.name, actorRoles: actor.actorRoles, userId: actor.employee.userId,
@@ -368,6 +423,7 @@ router.put('/admin/settings', writes, async (request, response) => {
 });
 
 router.get('/admin/exceptions', async (_request, response) => {
+  await closeDueAttendance();
   const employees = await eligibleEmployees();
   const pending = await AttendanceException.find({ userId: { $in: employees.map(({ userId }) => userId) }, status: 'pending' })
     .sort({ createdAt: 1 }).limit(100).lean();
@@ -383,6 +439,7 @@ router.get('/admin/exceptions', async (_request, response) => {
 
 router.get('/admin/audit', async (request, response) => {
   const employee = objectId.optional().parse(request.query.employee);
+  await closeDueAttendance(new Date(), employee);
   const page = pageField.parse(request.query.page);
   const audit = await AttendanceAudit.find(employee ? { userId: employee } : {}).sort({ occurredAt: -1 })
     .skip((page - 1) * 25).limit(25).lean();

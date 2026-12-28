@@ -17,6 +17,7 @@ const recordSchema = new Schema({
   checkInThumbnailFile: privateFile,
   checkInThumbnail: { type: Buffer, select: false },
   checkOutAt: Date,
+  autoLogoutAt: Date,
   open: { type: Boolean, required: true },
   workingDurationMinutes: Number,
   schedule: {
@@ -27,13 +28,14 @@ const recordSchema = new Schema({
     minimumMinutes: Number,
   },
   checkInMethod: { type: String, enum: ['browser-face-detection', 'approved-exception'], required: true },
-  checkOutMethod: { type: String, enum: ['browser-face-detection', 'approved-exception'] },
+  checkOutMethod: { type: String, enum: ['browser-face-detection', 'approved-exception', 'automatic-midnight'] },
   checkInRequest: { type: String, select: false },
   checkOutRequest: { type: String, select: false },
   noticeVersion: String,
 }, { collection: 'attendance_records', timestamps: true });
 recordSchema.index({ userId: 1, attendanceDate: 1 }, { unique: true });
 recordSchema.index({ userId: 1 }, { unique: true, partialFilterExpression: { open: true } });
+recordSchema.index({ autoLogoutAt: 1 }, { partialFilterExpression: { open: true } });
 recordSchema.index({ attendanceDate: -1, userId: 1 });
 recordSchema.index({ userId: 1, checkInAt: 1 });
 
@@ -44,6 +46,7 @@ const locationPoint = new Schema({
   capturedAt: Date,
   address: { type: String, maxlength: 320 },
   placeDistanceMetres: Number,
+  fence: { type: Schema.Types.Mixed },
 }, { _id: false });
 
 const locationSchema = new Schema({
@@ -59,12 +62,13 @@ locationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const settingsSchema = new Schema({
   _id: String,
   policy: Schema.Types.Mixed,
+  planning: Schema.Types.Mixed,
   revision: Number,
   resetVersion: Number,
 }, { collection: 'attendance_settings', timestamps: true });
 
 const auditSchema = new Schema({
-  actorId: userId,
+  actorId: { ...userId, required() { return this.action !== 'automatic-logout'; } },
   actorName: String,
   actorRoles: [String],
   userId,
@@ -81,6 +85,9 @@ const exceptionSchema = new Schema({
   userId,
   attendanceDate: { type: String, required: true },
   kind: { type: String, enum: ['check-in', 'check-out', 'leave'], required: true },
+  leaveType: String,
+  creditDate: String,
+  decision: String,
   reason: { type: String, required: true },
   status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
   reviewedAt: Date,

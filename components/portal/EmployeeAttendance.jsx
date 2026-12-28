@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { CalendarDays, Camera, Check, ChevronLeft, ChevronRight, Clock3, Download, History, Inbox,
+import { HolidayList, HolidayNotice } from './AttendanceHolidays';
+import { CalendarDays, Palmtree, Camera, Check, ChevronLeft, ChevronRight, Clock3, Download, History, Inbox,
   LoaderCircle, LocateFixed, LockKeyhole, LogIn, LogOut, MapPin, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import { RefreshForm, useRefreshState } from './PortalRefresh';
 import PortalAlert, { PortalLoadError } from './PortalAlert';
@@ -96,7 +97,7 @@ function useAttendanceCapture(noticeVersion, onSaved) {
       if (action === 'check-in' && (!address?.trim() || !reviewToken)) {
         throw new Error('A place name is required. Enable precise location and retry GPS.');
       }
-      setState({ ...capture, location, address, reviewToken, placeDistanceMetres, stage: 'review' });
+      setState({ ...capture, fence: result.fence, location, address, reviewToken, placeDistanceMetres, stage: 'review' });
     } catch (error) {
       if (generation.current !== run) return;
       // Logout can still use a valid GPS fix if address lookup alone failed.
@@ -186,6 +187,7 @@ export default function EmployeeAttendance() {
   const [message, setMessage] = useState('');
   const [lastSaved, setLastSaved] = useState(null);
   const [acknowledge, setAcknowledge] = useState(false);
+  const [requestKind, setRequestKind] = useRefreshState('attendance.requestKind', '');
   const [requesting, setRequesting] = useState(false);
   const reportRequest = useRef(null);
   const capture = useAttendanceCapture(data?.noticeVersion, (record) => {
@@ -201,6 +203,25 @@ export default function EmployeeAttendance() {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const autoLogoutAt = data?.active?.autoLogoutAt;
+  useEffect(() => {
+    if (!autoLogoutAt) return;
+    const delay = Math.max(0, Date.parse(autoLogoutAt) - Date.now());
+    const timer = setTimeout(() => setVersion((value) => value + 1), delay + 100);
+    return () => clearTimeout(timer);
+  }, [autoLogoutAt]);
+  // A refresh may return after a camera was opened. Use the current capture
+  // without restarting the polling interval each time its state changes.
+  const applyReport = useRef(null);
+  useLayoutEffect(() => {
+    applyReport.current = (report) => {
+      if (data && (data.businessDate !== report.businessDate || data.active?.id !== report.active?.id)) {
+        setAcknowledge(false);
+        if (capture.state && !capture.saving) capture.cancel();
+      }
+      setData(report);
+    };
+  });
   useEffect(() => {
     const controller = new AbortController();
     reportRequest.current = controller;
@@ -211,7 +232,7 @@ export default function EmployeeAttendance() {
       try {
         const report = await apiRequest(`/attendance/me${month ? '?month=' + month : ''}`, { signal: controller.signal });
         if (!controller.signal.aborted) {
-          setData(report);
+          applyReport.current(report);
           if (!background) setError('');
         }
       } catch (error) {
@@ -242,6 +263,7 @@ export default function EmployeeAttendance() {
     try {
       await submitJson('/attendance/me/exceptions', Object.fromEntries(new FormData(form)));
       form.reset();
+      setRequestKind('');
       setMessage('Your request was sent for review.');
       setVersion((version) => version + 1);
     } catch (error) { setError(attendanceError(error)); }
@@ -265,6 +287,7 @@ export default function EmployeeAttendance() {
     chooseMonth(date.toISOString().slice(0, 7));
   }
   const history = data?.rows.filter(({ record }) => record);
+  const onLeave = data?.leaveToday && !['Half day', 'Unpaid half day'].includes(data.leaveToday) && !record;
   const done = Boolean(record && !record.open);
   const logout = Boolean(data?.active);
   const displayedMonth = data?.rows.at(-1)?.date.slice(0, 7) || reportMonth;
@@ -283,6 +306,8 @@ export default function EmployeeAttendance() {
       message={record.open ? 'Login recorded.' : 'Logout recorded.'} onDismiss={() => setLastSaved(null)} />}
     {!data && !error && <p className="att-empty" role="status">Loading attendance…</p>}
     {data && <>
+      <HolidayNotice schedule={data.schedule} today={data.businessDate}/>
+      {onLeave ? <div className="att-panel att-stack"><h2>On leave today</h2><p>{data.leaveToday} leave approved · {dayLabel(data.businessDate)}</p></div> :
       <section className="att-shift att-panel">
         <div className="att-clock">
           <ShiftScene />
@@ -299,7 +324,8 @@ export default function EmployeeAttendance() {
               <div><span><LogOut size={15} /> Logout</span><strong>{timeLabel(record.checkOutAt, record.timezone || zone)}</strong></div>
             </div>
           </div>}
-          {!record && <><h2>Start your shift</h2>
+          {!record && <><h2>{data.schedule?.todayOff ? 'Working on a day off?' : 'Start your shift'}</h2>
+            {data.schedule?.officeOnly && <p>Attendance requires precise GPS within your office area.</p>}
             <p>Take a photo, review your current location, then confirm your login.</p></>}
           {!done && <>
             <label className="attendance-checkbox att-consent">
@@ -311,7 +337,7 @@ export default function EmployeeAttendance() {
               onClick={() => capture.begin(logout ? 'check-out' : 'check-in')}><Camera size={18} />
               {logout ? 'Start logout' : 'Start login'}</button>
             <details className="att-privacy"><summary><ShieldCheck size={15} />How your data is used</summary>
-              <p>Your browser checks for one face. You and authorized managers can view your login photo while the record is kept. Logout photos are discarded. GPS is approximate and kept for up to {data.policy.locationRetentionDays} days.</p>
+              <p>Your browser checks for one face. You and authorized managers can view your login photo while the record is kept. Logout photos are discarded. GPS is approximate and kept for up to {data.policy.locationRetentionDays} days. Open shifts close automatically at 12:00 AM without recording a logout location.</p>
             </details>
           </>}
           {done && <p className="att-done"><Check size={18} /> Your shift has been recorded.</p>}
@@ -320,15 +346,17 @@ export default function EmployeeAttendance() {
           <EmployeeLocation record={record} action="check-in" enabled={data.addressLookupEnabled} />
           <EmployeeLocation record={record} action="check-out" enabled={data.addressLookupEnabled} />
         </div>}
-      </section>
+      </section>}
       {capture.state && <CaptureDialog capture={capture} now={now} exceptionsEnabled={data.policy.exceptionsEnabled}
         onRequest={() => { capture.cancel(); setTab('Requests'); }} />}
       <nav className="att-tabs" aria-label="My attendance sections">
-        {[['Calendar', CalendarDays], ['History', History], ['Requests', Inbox]].map(([name, Icon]) =>
+        {[['Calendar', CalendarDays], ['History', History], ['Holidays', Palmtree], ['Requests', Inbox]].map(([name, Icon]) =>
           <button type="button" key={name} aria-current={name === tab ? 'page' : undefined} onClick={() => setTab(name)}>
             <Icon size={17} />{name}</button>)}
       </nav>
-      {tab !== 'Requests' && <section className="att-panel attendance-panel">
+      {tab === 'Holidays' && <section className="att-panel att-stack"><h2>My holidays</h2>
+        <HolidayList events={data.schedule?.events || []} today={data.businessDate} employee/></section>}
+      {tab !== 'Holidays' && tab !== 'Requests' && <section className="att-panel attendance-panel">
         <div className="attendance-toolbar">
           <div className="att-month-nav">
             <button className="att-icon" type="button" aria-label="Previous month" onClick={() => moveMonth(-1)}><ChevronLeft size={18} /></button>
@@ -347,6 +375,8 @@ export default function EmployeeAttendance() {
                 <div className="att-ring" style={{ '--rate': (data.summary.percentage || 0) + '%' }}>{data.summary.percentage == null ? '—' : data.summary.percentage + '%'}</div>
                 <div><strong>Attendance rate</strong><p>{formatMinutes(data.summary.minutes)} worked</p></div>
               </div>
+              {data.balance && <div className="ac-balance"><strong>{data.balance.remaining == null ? data.balance.used + ' paid days used' : data.balance.remaining + ' paid days left'}</strong>
+                <p>{data.balance.credits.length} compensatory days · {data.balance.year}</p></div>}
               <dl className="att-stats">{[
                 ['Present', data.summary.present], ['Absent', data.summary.absent], ['On leave', data.summary.leave],
                 ['Late arrivals', data.summary.late], ['Early exits', data.summary.early], ['Daily average', formatMinutes(data.summary.average)],
@@ -370,14 +400,19 @@ export default function EmployeeAttendance() {
       </section>}
       {tab === 'Requests' && <section className="att-panel attendance-panel">
         <h2>Attendance requests</h2>
+        {data.balance && <p>Paid leave · {data.balance.remaining == null ? data.balance.used + ' used' : data.balance.remaining + ' remaining'} · {data.balance.credits.length} compensatory days available</p>}
         {data.policy.exceptionsEnabled ? <RefreshForm draftKey="attendance.request" className="attendance-form" onSubmit={requestException}>
           <label>Date<input required type="date" name="attendanceDate" defaultValue={data.businessDate} /></label>
-          <label>Request<select name="kind" defaultValue={logout ? 'check-out' : 'check-in'}><option value="check-in">Missed check-in</option><option value="check-out">Missed check-out</option><option value="leave">Leave</option></select></label>
+          <label>Request<select name="kind" value={requestKind || (logout ? 'check-out' : 'check-in')} onChange={(event) => setRequestKind(event.target.value)}><option value="check-in">Missed check-in</option><option value="check-out">Missed check-out</option><option value="leave">Leave</option></select></label>
+          {requestKind === 'leave' && <label className="attendance-wide">Leave type<select name="leaveType" required>
+            {['Casual', 'Sick', 'Paid', 'Unpaid', 'Emergency', 'Half day', 'Unpaid half day', 'Compensatory'].map((name) =>
+              <option key={name} value={name}>{name === 'Half day' ? 'Paid half day' : name}</option>)}
+          </select></label>}
           <label className="attendance-wide">Reason<textarea name="reason" required minLength={3} maxLength={300} rows={3} placeholder="Explain what happened or why you need leave." /></label>
           <div className="attendance-wide"><button className="att-primary" type="submit" disabled={requesting}>Request review</button></div>
         </RefreshForm> : <p>Requests are turned off for your team.</p>}
         {data.requests.length > 0 && <ul className="attendance-history">{data.requests.map((request) => <li key={request._id}>
-          <strong>{dayLabel(request.attendanceDate)} · {request.kind}</strong><Status status={request.status} /></li>)}</ul>}
+          <strong>{dayLabel(request.attendanceDate)} · {request.leaveType || request.kind}</strong><Status status={request.status} />{request.decision && <p>{request.decision}</p>}</li>)}</ul>}
       </section>}
     </>}
   </div>;

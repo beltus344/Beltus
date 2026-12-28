@@ -5,24 +5,70 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import sharp from 'sharp';
-import { attendanceDate, attendanceFlags, calendarDay, defaultAttendancePolicy, isEligibleDepartment, noticeVersion, workDuration } from '../src/services/attendance-policy.js';
+import { attendanceDate, attendanceFlags, calendarDay, defaultAttendancePolicy, isEligibleDepartment, nextAttendanceMidnight, noticeVersion, workDuration } from '../src/services/attendance-policy.js';
 
-test('combined department is matched exactly and work can cross midnight', () => {
+import { dayOff, officeCheck, payrollDays, planFor } from '../src/services/attendance-calendar.js';
+
+test('legacy holiday migration, department overrides and payroll priority', () => {
+  const planning = planFor({ policy: { holidays: ['2027-01-10'] } });
+  const policy = { ...defaultAttendancePolicy, planning: { ...planning, weeklyPaid: false, weekly: [
+    { department: '', days: [0], alternate: true }, { department: 'Support', days: [1], alternate: false },
+  ] } };
+  assert.equal(dayOff('2027-01-10', policy, 'Support').paid, true);
+  assert.equal(dayOff('2027-01-09', policy, 'Support'), null);
+  assert.equal(dayOff('2027-01-11', policy, 'Support').paid, false);
+  assert.equal(dayOff('2027-01-09', policy, 'Sales and Marketing').type, 'Weekly off');
+  const sample = [
+    { date: '2027-01-01', joined: '2027-01-02' },
+    { off: { type: 'Weekly off', paid: false }, record: {} },
+    { off: { type: 'National', paid: true }, leaveType: 'Unpaid' },
+    { off: { type: 'Company', paid: false }, leaveType: 'Unpaid' },
+    { status: 'Absent' }, { leaveType: 'Unpaid half day' },
+  ];
+  assert.equal(payrollDays(sample, planning).paid, 3.5);
+  assert.equal(payrollDays(sample, { ...planning, deductAbsence: true }).paid, 2.5);
+});
+
+test('geofence accepts a matching office, allows field staff and rejects imprecise office GPS', () => {
+  const point = { latitude: 22, longitude: 88, accuracy: 10 };
+  const plan = { enabled: true, restricted: ['Support'], offices: [
+    { name: 'A', department: 'Support', latitude: 23, longitude: 88, radius: 100 },
+    { name: 'B', department: '', latitude: 22, longitude: 88, radius: 50 },
+  ] };
+  assert.equal(officeCheck(plan, 'Support', point).office, 'B');
+  assert.equal(officeCheck(plan, 'Sales and Marketing', { ...point, latitude: 24 }).inside, false);
+  assert.throws(() => officeCheck(plan, 'Support', { ...point, accuracy: 60 }), /precise GPS/);
+});
+
+test('overnight schedules start a new attendance day at midnight and preserve historical durations', () => {
   assert.equal(isEligibleDepartment(' sales AND marketing '), true);
   assert.equal(isEligibleDepartment('Engineering'), false);
   assert.equal(isEligibleDepartment('Marketing'), false);
   const policy = { ...defaultAttendancePolicy, start: '22:00', end: '06:00', graceMinutes: 10, breakMinutes: 30 };
   const start = new Date('2026-12-17T16:35:00Z');
   const end = new Date('2026-12-18T00:15:00Z');
-  const date = attendanceDate(end, policy);
+  const date = attendanceDate(start, policy);
   const minutes = workDuration(start, end, policy.breakMinutes);
   assert.equal(date, '2026-12-17');
+  assert.equal(attendanceDate(end, policy), '2026-12-18');
+  const midnight = nextAttendanceMidnight(start, policy.timezone);
+  assert.equal(midnight.toISOString(), '2026-12-17T18:30:00.000Z');
+  assert.equal(attendanceDate(new Date(+midnight - 1), policy), date);
+  assert.equal(attendanceDate(midnight, policy), '2026-12-18');
   assert.equal(minutes, 430);
   const record = { checkInAt: start, checkOutAt: end, attendanceDate: date, timezone: policy.timezone, schedule: policy, workingDurationMinutes: minutes };
   assert.deepEqual(attendanceFlags(record, end), { late: false, early: true, missingCheckout: false, belowMinimum: false });
+  assert.equal(attendanceFlags({ ...record, checkOutAt: midnight, checkOutMethod: 'automatic-midnight' }, end).early, false);
   assert.equal(attendanceFlags({ ...record, checkOutAt: null }, new Date('2026-12-18T00:31:00Z')).missingCheckout, true);
   assert.equal(calendarDay('2026-12-18', policy, '2026-12-18'), '—');
   assert.equal(calendarDay('2026-12-17', policy, '2026-12-18'), 'Absent');
+});
+
+test('midnight uses the login timezone across years, offset changes, and logins exactly at midnight', () => {
+  const midnight = nextAttendanceMidnight(new Date('2026-12-31T18:29:59.999Z'), 'Asia/Kolkata');
+  assert.equal(midnight.toISOString(), '2026-12-31T18:30:00.000Z');
+  assert.equal(nextAttendanceMidnight(midnight, 'Asia/Kolkata').toISOString(), '2027-01-01T18:30:00.000Z');
+  assert.equal(nextAttendanceMidnight(new Date('2026-03-08T05:30:00Z'), 'America/New_York').toISOString(), '2026-03-09T04:00:00.000Z');
 });
 
 test('offline lookup covers places beyond the street map and rejects remote ocean positions', async () => {
@@ -66,7 +112,9 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
   const { User } = await import('../src/models/user.model.js');
   const { Role } = await import('../src/models/role.model.js');
   const { EmployeeDetails } = await import('../src/models/employee-details.model.js');
-  const { AttendanceRecord, AttendanceLocation } = await import('../src/models/attendance.model.js');
+  const { AttendanceRecord, AttendanceLocation, AttendanceAudit } = await import('../src/models/attendance.model.js');
+  const { closeDueAttendance } = await import('../src/services/attendance.service.js');
+  const { startAttendanceScheduler } = await import('../src/services/attendance-scheduler.js');
   const files = await privateStorage(t);
   await mongoose.connect(mongoUri, { dbName: `attendance_test_${randomUUID().replaceAll('-', '')}` });
   const server = app.listen(0, '127.0.0.1');
@@ -152,6 +200,7 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     const successfulLogin = starts[0].ok ? firstLogin : secondLogin;
     const { record } = await payload(starts.find(({ ok }) => ok));
     assert.equal(record.open, true);
+    assert.equal(record.autoLogoutAt, nextAttendanceMidnight(new Date(record.checkInAt), record.timezone).toISOString());
     assert.ok(record.checkInAt);
     assert.equal(record.checkInLocation.address, address);
     assert.equal(record.checkInPhotoAt, record.checkInAt);
@@ -272,6 +321,172 @@ test('authenticated attendance, reports, exceptions, and corrections on isolated
     assert.equal(files.size, beforeDelete - 2);
     assert.equal((await request(administrator, marketingPhoto)).status, 404);
     assert.equal((await request(administrator, marketingPhoto + '?size=thumbnail')).status, 404);
+
+    const forgotten = await create('Forgotten', employee, 'Sales and Marketing');
+    const midnight = new Date('2024-12-31T18:30:00Z');
+    const previous = {
+      userId: forgotten.id, employeeId: forgotten.employeeId, department: 'Sales and Marketing',
+      timezone: 'Asia/Kolkata', attendanceDate: '2024-12-31', schedule: { ...defaultAttendancePolicy, start: '22:00', end: '06:00', breakMinutes: 15 },
+      checkInAt: new Date('2024-12-31T16:30:00Z'), checkInMethod: 'browser-face-detection', open: true,
+    };
+    await t.test('only one automatic logout at local midnight, without a GPS point, even on an overnight schedule', async () => {
+      const shift = await AttendanceRecord.create(previous);
+      await closeDueAttendance(new Date(+midnight - 1), forgotten.id);
+      assert.equal((await AttendanceRecord.findById(shift.id)).open, true);
+      assert.deepEqual((await AttendanceRecord.findById(shift.id)).autoLogoutAt, midnight);
+      await Promise.all([closeDueAttendance(midnight), closeDueAttendance(midnight, forgotten.id)]);
+      const closed = await AttendanceRecord.findById(shift.id);
+      assert.equal(closed.open, false);
+      assert.equal(closed.checkOutMethod, 'automatic-midnight');
+      assert.deepEqual(closed.checkOutAt, midnight);
+      assert.equal(closed.workingDurationMinutes, 105);
+      assert.equal(closed.autoLogoutAt, undefined);
+      assert.equal(await AttendanceLocation.countDocuments({ recordId: shift.id, action: 'check-out' }), 0);
+      const changes = await AttendanceAudit.find({ recordId: shift.id }).lean();
+      assert.equal(changes.length, 1);
+      assert.equal(changes[0].actorName, 'System');
+      assert.equal(changes[0].action, 'automatic-logout');
+      assert.equal(changes[0].before.open, true);
+      assert.equal(changes[0].after.open, false);
+      const query = `?from=2024-12-31&employee=${forgotten.id}&status=Automatic%20logout`;
+      const report = await payload(await request(admin, '/admin/records' + query));
+      assert.equal(report.count, 1);
+      assert.equal(report.summary.complete, 1);
+      assert.equal(report.summary.active, 0);
+      assert.equal(report.summary.missing, 0);
+      assert.equal(report.summary.minutes, 105);
+      assert.equal(report.rows[0].record.checkOutLocation, undefined);
+      assert.equal(report.rows[0].record.checkOutMethod, 'automatic-midnight');
+      const { values } = await payload(await request(admin, '/admin/export' + query + '&format=excel'));
+      assert.equal(values[1][values[0].indexOf('Automatic logout')], 'Yes');
+      const own = await payload(await request(forgotten, '/me?month=2024-12'));
+      assert.equal(own.active, null);
+      assert.equal(own.rows[0].record.checkOutAt, midnight.toISOString());
+      const edited = await payload(await request(admin, '/admin/corrections', {
+        userId: forgotten.id, date: previous.attendanceDate, reason: 'Confirmed actual end of shift',
+        checkInAt: previous.checkInAt.toISOString(), checkOutAt: '2024-12-31T18:00:00.000Z',
+      }));
+      assert.equal(edited.record.checkOutMethod, 'approved-exception');
+      assert.equal(edited.record.workingDurationMinutes, 75);
+      assert.equal((await payload(await request(admin, '/admin/records' + query))).count, 0);
+    });
+
+    await t.test('restart catches up missed nights without a browser, and a new login can start before the next sweep', async () => {
+      const shift = await AttendanceRecord.create({ ...previous, attendanceDate: '2025-01-01', checkInAt: new Date('2025-01-01T05:00:00Z') });
+      const stop = startAttendanceScheduler();
+      await stop();
+      const closed = await AttendanceRecord.findById(shift.id);
+      assert.equal(closed.checkOutAt.toISOString(), '2025-01-01T18:30:00.000Z');
+      assert.equal(closed.workingDurationMinutes, 795);
+      const stale = await AttendanceRecord.create({ ...previous, attendanceDate: '2025-01-02', checkInAt: new Date('2025-01-02T18:29:58Z') });
+      const login = await token(forgotten, 'check-in');
+      const newShift = await payload(await request(forgotten, '/me/check-in', await reviewedLogin(forgotten, login, kolkata)));
+      assert.ok(newShift.record.open);
+      assert.equal((await AttendanceRecord.findById(stale.id)).workingDurationMinutes, 0);
+      assert.equal(await AttendanceRecord.countDocuments({ userId: forgotten.id, open: true }), 1);
+      assert.equal(await AttendanceAudit.countDocuments({ userId: forgotten.id, action: 'automatic-logout' }), 3);
+      const checkoutToken = await token(forgotten, 'check-out');
+      // Simulate a checkout started before midnight and submitted after the cutoff.
+      const cutoff = nextAttendanceMidnight(new Date(newShift.record.checkInAt), 'Asia/Kolkata');
+      const priorMidnight = new Date(+cutoff - 86400000);
+      const priorLogin = new Date(+priorMidnight - 120000);
+      await AttendanceRecord.updateOne({ _id: newShift.record.id }, { $set: {
+        checkInAt: priorLogin, attendanceDate: attendanceDate(priorLogin, defaultAttendancePolicy), autoLogoutAt: priorMidnight,
+      } });
+      assert.equal((await request(forgotten, '/me/check-out', capture(checkoutToken, kolkata))).status, 409);
+      const previousShift = await AttendanceRecord.findById(newShift.record.id);
+      assert.equal(previousShift.checkOutMethod, 'automatic-midnight');
+      assert.deepEqual(previousShift.checkOutAt, priorMidnight);
+      assert.equal(await AttendanceLocation.countDocuments({ recordId: previousShift.id, action: 'check-out' }), 0);
+      assert.ok(await token(forgotten, 'check-in'));
+      const historical = await payload(await request(admin, '/admin/corrections', {
+        userId: forgotten.id, date: '2025-01-03', reason: 'Approved missed login', checkInAt: '2025-01-03T05:00:00.000Z',
+      }));
+      assert.equal(historical.record.checkOutMethod, 'automatic-midnight');
+      assert.equal(historical.record.checkOutAt, '2025-01-03T18:30:00.000Z');
+      const manual = await AttendanceRecord.findOne({ userId: forgotten.id, attendanceDate: previous.attendanceDate });
+      assert.equal(manual.checkOutMethod, 'approved-exception');
+      assert.equal(manual.checkOutAt.toISOString(), '2024-12-31T18:00:00.000Z');
+    });
+    await t.test('planning, visibility, GPS enforcement, requests and payroll use the same calendar', async () => {
+      const { notifyChanges } = await import('../src/routes/attendance-planning.js');
+      const owner = await create('Payroll', await Role.create({ name: 'Super Admin' }));
+      const { plan } = await payload(await request(admin, '/admin/planning'));
+      const event = { name: 'Engineering week', department: 'Engineering', type: 'Company', paid: true,
+        start: '2025-01-01', end: '2025-01-02', id: 'event', description: 'Office closed' };
+      const office = { name: 'East', department: 'Engineering', address: 'Main road', radius: 100, id: 'office',
+        latitude: 23.75, longitude: 91.28 };
+      const update = { ...plan, events: [event], allowance: 3,
+        weekly: [{ department: '', days: [0], alternate: true }], offices: [office], restricted: ['Engineering'], enabled: true };
+      const change = (plan) => request(admin, '/admin/planning', { plan }, 'PUT');
+      assert.equal((await request(customer, '/schedule')).status, 403);
+      assert.equal((await request(engineer, '/admin/planning', { plan: update }, 'PUT')).status, 403);
+      assert.equal((await change({ ...update, offices: [] })).status, 422);
+      assert.equal((await change({ ...update, events: [event, { ...event, id: 'duplicate', department: '' }] })).status, 422);
+      await payload(await change(update));
+      assert.equal((await change(update)).status, 409);
+      const schedule = await payload(await request(engineer, '/schedule?month=2025-01'));
+      assert.equal(schedule.schedule.events.length, 1);
+      assert.equal(schedule.rows.find((d) => d.date === event.start).off.name, event.name);
+      assert.equal((await payload(await request(sales, '/schedule?month=2025-01'))).schedule.events.length, 0);
+      assert.equal((await request(engineer, '/me')).status, 403);
+      const sent = [];
+      const people = [{ department: 'Engineering', email: 'engineering@example.invalid' }, { department: 'Marketing' }];
+      await notifyChanges(people, [], [event], { sendMail: async (message) => sent.push(message.to) });
+      assert.deepEqual(sent, ['engineering@example.invalid']);
+      for (const [user, path] of [[engineer, '/schedule'], [admin, '/admin']]) {
+        const calendarPdf = await request(user, path + '/holidays.pdf?year=2025');
+        assert.equal(Buffer.from(await calendarPdf.arrayBuffer()).subarray(0, 4).toString(), '%PDF');
+      }
+      await payload(await change({ ...update, revision: 1, teams: [...plan.teams, 'Engineering'] }));
+      const own = await payload(await request(engineer, '/me?month=2025-01'));
+      assert.equal(own.policy.planning, undefined);
+      assert.equal(own.schedule.officeOnly, true);
+      assert.equal(own.rows.find((d) => d.date === '2025-01-11').status, 'Weekly off');
+      assert.equal(own.rows.find((d) => d.date === '2025-01-25').status, 'Weekly off');
+      assert.equal(own.rows.find((d) => d.date === '2025-01-04').status, 'Absent');
+      const loginToken = await token(engineer, 'check-in');
+      assert.equal((await request(engineer, '/me/location-preview', { ...capture(loginToken, kolkata), action: 'check-in' })).status, 422);
+      const reviewed = await reviewedLogin(engineer, loginToken);
+      const login = await payload(await request(engineer, '/me/check-in', reviewed));
+      assert.equal(login.record.checkInLocation.fence.distance, 0);
+      assert.equal((await request(engineer, '/me/check-out', capture(await token(engineer, 'check-out'), kolkata))).status, 422);
+      assert.equal((await payload(await request(engineer, '/me/check-out', capture(await token(engineer, 'check-out'))))).record.open, false);
+      const leave = (attendanceDate, leaveType) => request(engineer, '/me/exceptions', { attendanceDate, leaveType, reason: 'Annual leave', kind: 'leave' });
+      assert.equal((await leave('2025-01-02', 'Unpaid')).status, 409);
+      async function approve(date, type, expected = 200, reject = false) {
+        const reply = await leave(date, type);
+        assert.equal(reply.status, 201);
+        const { exception } = (await reply.json()).data;
+        const result = await request(admin, '/admin/corrections', { date, exceptionId: exception._id, userId: engineer.id, reason: 'Reviewed request', reject });
+        assert.equal(result.status, expected);
+      }
+      await approve('2025-01-03', 'Unpaid');
+      await approve('2025-01-04', 'Sick');
+      await approve('2025-01-06', 'Unpaid half day');
+      await approve('2025-01-07', 'Casual');
+      await approve('2025-01-08', 'Emergency', 200, true);
+      await payload(await request(admin, '/admin/corrections', { date: event.start, userId: engineer.id,
+        checkInAt: '2025-01-01T05:00:00.000Z', checkOutAt: '2025-01-01T11:00:00.000Z', reason: 'Worked on holiday' }));
+      await approve('2025-01-09', 'Compensatory');
+      await approve('2025-01-10', 'Compensatory', 409);
+      const month = await payload(await request(admin, '/admin/month?month=2025-01&employee=' + engineer.id));
+      assert.equal(month.rows.find((r) => r.date === '2025-01-06').status, 'Half day');
+      assert.equal(month.summary.leave, 5);
+      const path = '/attendance/' + engineer.id + '?period=2025-01';
+      assert.equal((await request(engineer, path, undefined, 'GET', 'payroll')).status, 403);
+      const payroll = await payload(await request(owner, path, undefined, 'GET', 'payroll'));
+      assert.equal(payroll.loss, 1.5);
+      assert.equal(payroll.paid, 29.5);
+      assert.equal(payroll.sick, 1);
+      assert.equal(payroll.casual, 1);
+      assert.equal(payroll.weekly, 6);
+      await approve('2025-01-13', 'Paid');
+      await approve('2025-01-14', 'Half day', 409);
+      const latest = (await payload(await request(admin, '/admin/planning'))).plan;
+      await payload(await change({ ...latest, events: [] }));
+      assert.equal((await payload(await request(engineer, '/schedule'))).schedule.events.length, 0);
+    });
   } finally {
     await new Promise((resolve) => geocoder.close(resolve));
     await new Promise((resolve) => server.close(resolve));

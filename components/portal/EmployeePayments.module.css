@@ -270,3 +270,5 @@
   .bank summary > svg:first-child { display: none; }
   .leave thead th { font-size: 10px; }
 }
+.attendanceNote { background:#eff8f5; border:1px solid #d6eee7; padding:13px 16px; border-radius:12px; font-size:13px; color:#225754; margin-bottom:16px; }
+.attendanceNote button { text-decoration:underline; font-weight:600; padding-block:6px; }

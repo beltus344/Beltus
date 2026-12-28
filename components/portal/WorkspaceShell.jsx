@@ -132,12 +132,16 @@ function PageFinder({ pages, navigate, onClose }) {
   </dialog>;
 }
 
-function NavigationItem({ item, current, navigate }) {
+function NavigationItem({ item, current, navigate, expanded, onToggle, onSelect }) {
   const { id, label, icon: Icon, count, level } = item;
   const hint = level ? label + (level === 'view' ? ' · View access' : ' · Manage access') : label;
-  return <button type="button" title={hint} className={styles.link}
-    aria-current={current === id ? 'page' : undefined} aria-label={label}
-    aria-describedby={level || count != null ? 'access-' + id : undefined} onClick={() => navigate(id)}>
+  const submenu = item.submenu;
+  const show = submenu && current === id && expanded;
+  const link = <button type="button" title={hint} className={styles.link}
+    aria-current={current === id && !show ? 'page' : undefined} aria-label={label}
+    aria-expanded={submenu ? Boolean(show) : undefined} aria-controls={show ? 'sections-' + id : undefined}
+    aria-describedby={level || count != null ? 'access-' + id : undefined}
+    onClick={() => submenu ? onToggle(id) : navigate(id)}>
     <Icon size={18} strokeWidth={1.85} aria-hidden="true" />
     <span className={styles.label}>{label}</span>
     <AccessIcon level={level} />
@@ -146,6 +150,21 @@ function NavigationItem({ item, current, navigate }) {
       {level && (level === 'view' ? 'View access. ' : 'Manage access. ')}{count != null && count + ' open tasks'}
     </span>}
   </button>;
+  if (!submenu) return link;
+  return <div className={styles.branch}>
+    {link}
+    {show && <div id={'sections-' + id} className={styles.submenu} role="group" aria-label={label + ' sections'}>
+      {submenu.items.map(({ id: key, label: title, icon: ChildIcon, count: pending }) =>
+        <button key={key} type="button" className={styles.link} aria-label={title}
+          aria-current={submenu.active.id === key ? 'page' : undefined}
+          aria-describedby={pending > 0 ? 'pending-' + id + '-' + key : undefined}
+          onClick={() => onSelect(key)}>
+          <ChildIcon size={16} aria-hidden="true" />
+          <span className={styles.label}>{title}</span>
+          {pending > 0 && <span id={'pending-' + id + '-' + key} className={styles.count} aria-live="polite">{pending}</span>}
+        </button>)}
+    </div>}
+  </div>;
 }
 
 function useDrawer() {
@@ -191,6 +210,10 @@ export default function WorkspaceShell({ role, pages, current, detail, name, ema
   const [finding, setFinding] = useState(false);
   const [shortcutKey, setShortcutKey] = useState('Ctrl K');
   const currentPage = pages.find((item) => item.id === current);
+  const [folded, setFolded] = useState(false);
+  const submenu = currentPage?.submenu;
+  const expanded = Boolean(submenu) && !folded;
+  const isCompact = compact && !expanded;
   const settings = pages.find((item) => item.id === 'settings');
   const groups = [...new Set(pages.filter((item) => item !== settings).map((item) => item.group))];
   const roleName = roleNames[role];
@@ -212,16 +235,34 @@ export default function WorkspaceShell({ role, pages, current, detail, name, ema
   }, [open]);
   useEffect(() => {
     const active = panel.current?.querySelector('[aria-current="page"]');
-    if (active) active.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-  }, [current, open, compact, panel]);
+    if (!active) return;
+    const branch = expanded && active.closest('.' + styles.branch);
+    if (branch) branch.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    active.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [current, open, isCompact, expanded, submenu?.active.id, panel]);
 
   function toggleSize() {
-    setCompact(!compact);
-    try { localStorage.setItem(compactKey, String(!compact)); } catch { /* Keep the setting for this tab. */ }
+    setCompact(!isCompact);
+    if (submenu) setFolded(!isCompact);
+    try { localStorage.setItem(compactKey, String(!isCompact)); } catch { /* Keep the setting for this tab. */ }
+  }
+  function toggleBranch(id) {
+    if (current === id) {
+      setFolded(!folded);
+      return;
+    }
+    // On phones, leave the drawer open until a section is chosen.
+    setFolded(false);
+    onNavigate(id);
+  }
+  function chooseSection(id) {
+    submenu.select(id);
+    setOpen(false);
   }
   function navigate(id) {
     if (!pages.some((item) => item.id === id)) return;
     setFinding(false);
+    setFolded(false);
     setOpen(false);
     onNavigate(id);
   }
@@ -229,7 +270,7 @@ export default function WorkspaceShell({ role, pages, current, detail, name, ema
   return <>
     <aside id="crm-navigation" ref={panel} role={open ? 'dialog' : undefined}
       aria-modal={open || undefined} aria-label="Workspace navigation"
-      className={styles.sidebar} data-open={open} data-compact={compact}>
+      className={styles.sidebar} data-open={open} data-compact={isCompact}>
       <div className={styles.brand}>
         <Logo href="/" showText={false} size={40} className={styles.logo} />
         <div><strong>Beltus</strong><span>{roleName} workspace</span></div>
@@ -241,7 +282,8 @@ export default function WorkspaceShell({ role, pages, current, detail, name, ema
           {groups.map((group) => <div key={group} className={styles.group}>
             <h2>{group}</h2>
             {pages.filter((item) => item.group === group && item !== settings).map((item) =>
-              <NavigationItem key={item.id} item={item} current={current} navigate={navigate} />)}
+              <NavigationItem key={item.id} item={item} current={current} navigate={navigate}
+                expanded={expanded} onToggle={toggleBranch} onSelect={chooseSection} />)}
           </div>)}
           {role === 'client' && <div className={styles.support}>
             <Headset size={22} />
@@ -266,15 +308,15 @@ export default function WorkspaceShell({ role, pages, current, detail, name, ema
         <button type="button" className={styles.menu} ref={trigger} onClick={() => setOpen(true)}
           aria-label="Open navigation" aria-controls="crm-navigation" aria-expanded={open}><Menu size={21} /></button>
         <button type="button" className={styles.resize} onClick={toggleSize} aria-controls="crm-navigation"
-          aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'} title={compact ? 'Expand sidebar' : 'Collapse sidebar'}>
-          {compact ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+          aria-label={isCompact ? 'Expand sidebar' : 'Collapse sidebar'} title={isCompact ? 'Expand sidebar' : 'Collapse sidebar'}>
+          {isCompact ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
         </button>
         <div className={styles.breadcrumb}>
-          <small>{roleName} workspace</small>
+          <small>{submenu ? currentPage.label : roleName + ' workspace'}</small>
           {detail ? <button type="button" onClick={() => navigate(current)}>{currentPage?.label}</button>
-            : <span>{currentPage?.group}</span>}
+            : <span>{submenu ? currentPage.label : currentPage?.group}</span>}
           <ChevronRight size={14} />
-          <strong>{detail || currentPage?.label}</strong>
+          <strong>{detail || submenu?.active.label || currentPage?.label}</strong>
         </div>
         <button type="button" className={styles.search} aria-label="Find a page" aria-haspopup="dialog" onClick={() => setFinding(true)}>
           <Search size={17} /><span>Find a page</span><kbd>{shortcutKey}</kbd>

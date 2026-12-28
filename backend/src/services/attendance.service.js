@@ -1,3 +1,4 @@
+import { dayOff, isHalf, keyOf, leaveBalance, officeCheck, paidUnits, planFor } from './attendance-calendar.js';
 import { cleanFiles, queueFileCleanup, withPrivateFiles } from './private-file.service.js';
 import { lockAccountForWrite } from './account-access.service.js';
 import sharp from 'sharp';
@@ -7,8 +8,8 @@ import { Role } from '../models/role.model.js';
 import { User } from '../models/user.model.js';
 import { HttpError } from '../utils/http-error.js';
 import {
-  attendanceDate, attendanceDepartment, attendanceFlags, calendarDay, defaultAttendancePolicy,
-  isEligibleDepartment, localParts, noticeVersion, shiftDate, workDuration,
+  attendanceDate, attendanceFlags, calendarDay, defaultAttendancePolicy,
+  localParts, nextAttendanceMidnight, noticeVersion, shiftDate, workDuration,
 } from './attendance-policy.js';
 
 let indexes;
@@ -36,11 +37,15 @@ export async function attendanceAccess(userId, roleIds) {
     department: profile ? profile.details?.department : user.employeeProfile?.department,
     joined: profile ? profile.details?.joiningDate : user.employeeProfile?.joiningDate };
   const actorRoles = roles.map(({ name }) => name);
-  return { canMark: actorRoles.includes('Employee') && isEligibleDepartment(employee.department),
+  const policy = actorRoles.includes('Employee') ? await readAttendancePolicy() : null;
+  const team = policy?.planning.teams.find((value) => keyOf(value) === keyOf(employee.department));
+  if (team) employee.department = team;
+  return { canMark: Boolean(team), policy,
     canManage, canDelete: canManage && (actorRoles.includes('Admin') || actorRoles.includes('Super Admin')), employee, actorRoles };
 }
 
-export async function eligibleEmployees() {
+export async function eligibleEmployees(policy, all = false) {
+  policy ||= await readAttendancePolicy();
   const role = await Role.findOne({ name: 'Employee' }).select('_id').lean();
   if (!role) return [];
   const users = await User.find({ roles: role._id, isActive: true, deletedAt: null })
@@ -51,15 +56,16 @@ export async function eligibleEmployees() {
   return users.flatMap((user) => {
     const userId = String(user._id);
     const details = profilesById.get(userId) ?? user.employeeProfile;
-    if (!isEligibleDepartment(details?.department)) return [];
+    const team = policy.planning.teams.find((value) => keyOf(value) === keyOf(details?.department));
+    if (!team && !all) return [];
     return [{ userId, employeeId: user.employeeId, email: user.email, name: `${user.firstName} ${user.lastName}`.trim(),
-      department: attendanceDepartment, joined: details.joiningDate }];
+      department: team || details?.department?.trim() || '', joined: details?.joiningDate }];
   });
 }
 
 export async function readAttendancePolicy(session) {
   const saved = await AttendanceSettings.findById('workspace').session(session || null).lean();
-  return { ...defaultAttendancePolicy, ...saved?.policy };
+  return { ...defaultAttendancePolicy, ...saved?.policy, planning: planFor(saved) };
 }
 
 export function attendanceDayRange(from, to) {
@@ -79,9 +85,44 @@ export function publicRecord(record, now) {
   return {
     id: String(record._id), userId: String(record.userId), attendanceDate: record.attendanceDate,
     timezone: record.timezone, checkInAt: record.checkInAt, checkOutAt: record.checkOutAt, checkInPhotoAt: record.checkInPhotoAt,
+    ...(record.open && { autoLogoutAt: record.autoLogoutAt }),
     workingDurationMinutes: record.workingDurationMinutes, open: record.open,
     checkInMethod: record.checkInMethod, checkOutMethod: record.checkOutMethod, ...attendanceFlags(record, now),
   };
+}
+
+// Run at startup, on the server clock, and before attendance reads/writes. Recheck
+// the open record in the same transaction as the audit so concurrent runs are safe.
+export async function closeDueAttendance(now = new Date(), userId) {
+  const open = { open: true, checkOutAt: null, ...(userId && { userId }) };
+  const candidates = await AttendanceRecord.find({
+    ...open, $or: [{ autoLogoutAt: { $lte: now } }, { autoLogoutAt: null }],
+  }).select('_id').lean();
+  for (const { _id } of candidates) {
+    await AttendanceRecord.db.transaction(async (session) => {
+      const record = await AttendanceRecord.findOne({ _id, ...open }).session(session);
+      if (!record) return;
+      // Older open records have no deadline. Use the original login and timezone,
+      // even if this process was offline for several nights or the policy changed.
+      const midnight = nextAttendanceMidnight(record.checkInAt, record.timezone);
+      if (midnight > now) {
+        record.autoLogoutAt = midnight;
+        await record.save({ session });
+        return;
+      }
+      const before = publicRecord(record, midnight);
+      record.set({
+        open: false, checkOutAt: midnight, autoLogoutAt: undefined, checkOutMethod: 'automatic-midnight',
+        workingDurationMinutes: workDuration(record.checkInAt, midnight, record.schedule.breakMinutes),
+      });
+      await record.save({ session });
+      await AttendanceAudit.create([{
+        actorName: 'System', actorRoles: ['System'], userId: record.userId, recordId: _id,
+        action: 'automatic-logout', before, after: publicRecord(record, midnight),
+        reason: 'Automatic logout at 12:00 AM. No location was captured.', occurredAt: now,
+      }], { session });
+    });
+  }
 }
 
 export async function readAttendanceReport({ employees, from, to, policy, now = new Date(), includeLocations = true }) {
@@ -90,23 +131,26 @@ export async function readAttendanceReport({ employees, from, to, policy, now = 
     throw new HttpError(422, 'ATTENDANCE_REPORT_LIMIT', 'Choose a shorter date range or one employee.');
   }
   const userId = { $in: employees.map((employee) => employee.userId) };
+  await closeDueAttendance(now, userId);
   const attendanceDate = { $gte: from, $lte: to };
   const [records, leave] = await Promise.all([
     AttendanceRecord.find({ userId, attendanceDate }).lean(),
-    AttendanceException.find({ userId, attendanceDate, kind: 'leave', status: 'approved' }).select('userId attendanceDate').lean(),
+    AttendanceException.find({ userId, attendanceDate, kind: 'leave', status: 'approved' }).select('userId attendanceDate leaveType').lean(),
   ]);
   const locations = includeLocations && records.length ? await AttendanceLocation.find({
     recordId: { $in: records.map((record) => record._id) }, expiresAt: { $gt: now },
   }).select('recordId action point').lean() : [];
   const byRecord = new Map(locations.map(({ recordId, action, point }) => [`${recordId}:${action}`, point]));
   const byDay = new Map(records.map((record) => [`${record.userId}:${record.attendanceDate}`, publicRecord(record, now)]));
-  const onLeave = new Set(leave.map(({ userId, attendanceDate }) => `${userId}:${attendanceDate}`));
+  const onLeave = new Map(leave.map(({ userId, attendanceDate, leaveType }) => [`${userId}:${attendanceDate}`, leaveType || 'Paid']));
   const today = localParts(now, policy.timezone).date;
   return dates.slice().reverse().flatMap((date) => employees.map((employee) => {
     const key = `${employee.userId}:${date}`;
     const record = byDay.get(key);
-    return { ...employee, date, status: calendarDay(date, policy, today, {
-      record, leave: onLeave.has(key), joined: employee.joined, now,
+    const off = dayOff(date, policy, employee.department);
+    const leaveType = onLeave.get(key);
+    return { ...employee, date, off, leaveType, status: calendarDay(date, policy, today, {
+      record, leave: leaveType, off, joined: employee.joined, now,
     }), record: record ? {
       ...record,
       checkInLocation: byRecord.get(`${record.id}:check-in`),
@@ -121,7 +165,8 @@ export function summarizeAttendance(rows) {
   const absent = rows.filter(({ status }) => status === 'Absent').length;
   const minutes = complete.reduce((sum, { record }) => sum + record.workingDurationMinutes, 0);
   return {
-    present: attended.length, absent, leave: rows.filter(({ status }) => status === 'On Leave').length,
+    present: attended.length, absent, leave: rows.filter(({ status }) => ['On Leave', 'Half day'].includes(status)).length,
+    automatic: complete.filter(({ record }) => record.checkOutMethod === 'automatic-midnight').length,
     complete: complete.length, active: attended.length - complete.length,
     late: attended.filter(({ record }) => record.late).length,
     early: complete.filter(({ record }) => record.early).length,
@@ -195,8 +240,9 @@ async function prepareCheckInPhoto(encoded) {
 }
 
 export async function markAttendance({ employee, action, challenge, location, photo, now }) {
-  const images = action === 'check-in' ? await prepareCheckInPhoto(photo) : null;
   await ensureAttendanceIndexes();
+  await closeDueAttendance(now, employee.userId);
+  const images = action === 'check-in' ? await prepareCheckInPhoto(photo) : null;
   try {
     return await withPrivateFiles(async (store) => {
       const saved = {};
@@ -216,25 +262,28 @@ export async function markAttendance({ employee, action, challenge, location, ph
         const existing = await AttendanceRecord.findOne({ userId: employee.userId, [requestField]: challenge.jti }).session(session).lean();
         if (existing) return publicRecord(existing, now);
         const policy = await readAttendancePolicy(session);
+        location.fence = officeCheck(policy.planning, employee.department, location);
         let record;
         if (action === 'check-in') {
           const date = attendanceDate(now, policy);
           if (date !== challenge.date) throw conflict('The attendance date changed. Start a new capture.');
           const approvedLeave = await AttendanceException.exists({
-            userId: employee.userId, attendanceDate: date, kind: 'leave', status: 'approved',
+            userId: employee.userId, attendanceDate: date, kind: 'leave', status: 'approved', leaveType: { $nin: ['Half day', 'Unpaid half day'] },
           }).session(session);
-          if (approvedLeave) throw conflict('Approved leave is already recorded for this date.');
+          if (approvedLeave && !dayOff(date, policy, employee.department)) throw conflict('Approved leave is already recorded for this date.');
           [record] = await AttendanceRecord.create([{
-            userId: employee.userId, employeeId: employee.employeeId, department: attendanceDepartment,
+            userId: employee.userId, employeeId: employee.employeeId, department: employee.department,
             attendanceDate: date, timezone: policy.timezone, schedule: scheduleOf(policy), open: true,
-            checkInAt: now, checkInPhotoAt: now, ...saved,
+            checkInAt: now, autoLogoutAt: nextAttendanceMidnight(now, policy.timezone), checkInPhotoAt: now, ...saved,
             checkInRequest: challenge.jti, checkInMethod: 'browser-face-detection', noticeVersion,
           }], { session });
         } else {
           const active = await AttendanceRecord.findOne({ _id: challenge.record, userId: employee.userId, open: true }).session(session);
-          if (!active) throw conflict('There is no matching open check-in.');
+          if (!active || now >= nextAttendanceMidnight(active.checkInAt, active.timezone)) {
+            throw conflict('This attendance session has ended. Refresh attendance to start a new login.');
+          }
           if (now < active.checkInAt) throw conflict('The check-out time is earlier than the check-in.');
-          active.set({ checkOutAt: now, open: false, checkOutRequest: challenge.jti, checkOutMethod: 'browser-face-detection',
+          active.set({ checkOutAt: now, open: false, autoLogoutAt: undefined, checkOutRequest: challenge.jti, checkOutMethod: 'browser-face-detection',
             workingDurationMinutes: workDuration(active.checkInAt, now, active.schedule.breakMinutes) });
           record = await active.save({ session });
         }
@@ -253,6 +302,7 @@ export async function markAttendance({ employee, action, challenge, location, ph
 
 export async function correctAttendance({ actor, target, date, checkInAt, checkOutAt, reason, exceptionId, reject }) {
   await ensureAttendanceIndexes();
+  await closeDueAttendance(new Date(), target.userId);
   try {
     return await AttendanceRecord.db.transaction(async (session) => {
       await lockAttendanceEmployee(target.userId, session);
@@ -267,8 +317,20 @@ export async function correctAttendance({ actor, target, date, checkInAt, checkO
       const current = await AttendanceRecord.findOne({ userId: target.userId, attendanceDate: date }).session(session);
       if (reject || exception?.kind === 'leave') {
         if (!exception) throw conflict('An exception is required.');
-        if (!reject && current) throw conflict('Attendance has already been recorded for this date.');
-        before = { status: exception.status, kind: exception.kind, date };
+        if (!reject) {
+          if (current && !isHalf(exception.leaveType)) throw conflict('Attendance has already been recorded for this date.');
+          if (dayOff(date, policy, target.department) || (target.joined && date < target.joined)) throw conflict('Choose a working day after joining.');
+          if (await AttendanceException.exists({ userId: target.userId, attendanceDate: date, kind: 'leave', status: 'approved' }).session(session)) {
+            throw conflict('Leave is already approved for this date.');
+          }
+          const balance = await leaveBalance(target, policy, date.slice(0, 4), session);
+          if (exception.leaveType === 'Compensatory') {
+            exception.creditDate = balance.credits.sort().find((day) => day < date);
+            if (!exception.creditDate) throw conflict('No unused holiday work credit is available before this date.');
+          }
+          if (balance.remaining != null && balance.remaining < paidUnits(exception.leaveType)) throw conflict('Insufficient paid leave for this year.');
+        }
+        before = { status: exception.status, kind: exception.kind, date, leaveType: exception.leaveType };
         after = { ...before, status: reject ? 'rejected' : 'approved' };
       } else {
         if (!checkInAt || checkInAt > now || (checkOutAt && (checkOutAt < checkInAt || checkOutAt > now))) {
@@ -277,36 +339,41 @@ export async function correctAttendance({ actor, target, date, checkInAt, checkO
         if (exception?.kind === 'check-out' && !checkOutAt) throw new HttpError(422, 'ATTENDANCE_CORRECTION_TIME', 'Enter a check-out time for this request.');
         const schedule = current?.schedule || scheduleOf(policy);
         const timezone = current?.timezone || policy.timezone;
-        if (attendanceDate(checkInAt, { ...schedule, timezone }) !== date) {
+        // Preserve the assigned day for historical overnight records when editing only the logout.
+        const checkInChanged = !current || +current.checkInAt !== +checkInAt;
+        if (checkInChanged && attendanceDate(checkInAt, { timezone }) !== date) {
           throw new HttpError(422, 'ATTENDANCE_CORRECTION_DATE', 'Check-in must belong to the selected attendance date.');
         }
-        const leave = await AttendanceException.exists({ userId: target.userId, attendanceDate: date, kind: 'leave', status: 'approved' }).session(session);
-        if (leave) throw conflict('Approved leave is already recorded for this date.');
+        const midnight = nextAttendanceMidnight(checkInAt, timezone);
+        const automatic = !checkOutAt && midnight <= now;
+        const logout = automatic ? midnight : checkOutAt;
+        const leave = await AttendanceException.exists({ userId: target.userId, attendanceDate: date, kind: 'leave', status: 'approved', leaveType: { $nin: ['Half day', 'Unpaid half day'] } }).session(session);
+        if (leave && !dayOff(date, policy, target.department)) throw conflict('Approved leave is already recorded for this date.');
         const overlapping = await AttendanceRecord.exists({
-          userId: target.userId, attendanceDate: { $ne: date }, checkInAt: { $lt: checkOutAt || now },
+          userId: target.userId, attendanceDate: { $ne: date }, checkInAt: { $lt: logout || now },
           $or: [{ checkOutAt: { $gt: checkInAt } }, { open: true }],
         }).session(session);
         if (overlapping) throw conflict('The corrected times overlap another attendance session.');
         before = current ? publicRecord(current, now) : null;
-        const checkInChanged = !current || +current.checkInAt !== +checkInAt;
-        const checkOutChanged = (current?.checkOutAt?.getTime() ?? null) !== (checkOutAt?.getTime() ?? null);
+        const checkOutChanged = (current?.checkOutAt?.getTime() ?? null) !== (logout?.getTime() ?? null);
+        const logoutMethod = automatic ? 'automatic-midnight' : checkOutChanged ? 'approved-exception' : current?.checkOutMethod;
         const record = current || new AttendanceRecord({
-          userId: target.userId, employeeId: target.employeeId, department: attendanceDepartment,
+          userId: target.userId, employeeId: target.employeeId, department: target.department,
           attendanceDate: date, timezone, schedule,
         });
-        record.set({ checkInAt, checkOutAt: checkOutAt ?? null, open: !checkOutAt,
+        record.set({ checkInAt, checkOutAt: logout ?? null, open: !logout, autoLogoutAt: logout ? undefined : midnight,
           checkInMethod: checkInChanged ? 'approved-exception' : current.checkInMethod,
-          checkOutMethod: checkOutAt ? (checkOutChanged ? 'approved-exception' : current?.checkOutMethod) : undefined,
-          workingDurationMinutes: checkOutAt ? workDuration(checkInAt, checkOutAt, schedule.breakMinutes) : undefined,
+          checkOutMethod: logout ? logoutMethod : undefined,
+          workingDurationMinutes: logout ? workDuration(checkInAt, logout, schedule.breakMinutes) : undefined,
         });
         await record.save({ session });
-        const changedActions = [checkInChanged && 'check-in', checkOutChanged && 'check-out'].filter(Boolean);
+        const changedActions = [checkInChanged && 'check-in', (automatic || checkOutChanged) && 'check-out'].filter(Boolean);
         if (changedActions.length) await AttendanceLocation.deleteMany({ recordId: record.id, action: { $in: changedActions } }, { session });
         id = record.id;
         after = publicRecord(record, now);
       }
       if (exception) {
-        exception.set({ status: reject ? 'rejected' : 'approved', reviewerId: actor.employee.userId, reviewedAt: now });
+        exception.set({ decision: reason, status: reject ? 'rejected' : 'approved', reviewerId: actor.employee.userId, reviewedAt: now });
         await exception.save({ session });
       }
       await AttendanceAudit.create([{

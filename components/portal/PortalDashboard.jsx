@@ -39,8 +39,9 @@ import { employeeDate, experienceRows, familyNameLabel, familyRelationships, mas
 import { cleanTitle, employeeDesignations } from '@/backend/src/config/page-access.mjs';
 import { employeeIdError, employeeSequence, formatEmployeeId } from '@/backend/src/config/employee-id.mjs';
 import { employeeEmailSuggestion } from '@/backend/src/config/employee-email.mjs';
+import { EmployeeSchedule } from '@/components/portal/AttendanceHolidays';
 import EmployeeAttendance from '@/components/portal/EmployeeAttendance';
-import AttendanceManagement from '@/components/portal/AttendanceManagement';
+import AttendanceManagement, { useAttendanceNavigation } from '@/components/portal/AttendanceManagement';
 import VisitorAnalytics from '@/components/portal/VisitorAnalytics';
 import AccessPermission from './AccessPermission';
 import useSharedLists from './useSharedLists';
@@ -344,12 +345,15 @@ function Workspace({ user }) {
     }
     readAccess();
     window.addEventListener('focus', readAccess);
-    return () => { controller.abort(); window.removeEventListener('focus', readAccess); };
+    const timer = setInterval(() => { if (!document.hidden) readAccess(); }, 60000);
+    return () => { clearInterval(timer); controller.abort(); window.removeEventListener('focus', readAccess); };
   }, [attendanceUser]);
   const [query, setQuery] = useRefreshState('workspace.query', '');
   const [showAdd, setShowAdd] = useRefreshState('workspace.showAdd', false);
   const isWorkspaceAdmin = session?.role === 'admin' && !session.quoteClientAdmin;
   const pages = useMemo(() => session?.role === 'employee' ? session.pageAccess || {} : {}, [session]);
+  const attendanceReadOnly = !attendanceAccess?.canManage && pages['attendance-management'] === 'view';
+  const attendanceNavigation = useAttendanceNavigation(attendanceReadOnly);
   const adminOverviewAccess = pages['admin-overview'];
   const canView = (id) => isWorkspaceAdmin || Boolean(pages[id]);
   const canManage = (id) => isWorkspaceAdmin || pages[id] === 'manage';
@@ -564,7 +568,7 @@ function Workspace({ user }) {
     const restore = !profileId && saved?.section === section;
     if (!profileId && !restore) directoryScroll.current = null;
     contentRef.current?.scrollTo({ top: restore ? saved.top : 0, behavior: 'auto' });
-  }, [section, profileId]);
+  }, [section, profileId, attendanceNavigation.active.id]);
 
   useEffect(() => {
     // Native history navigation keeps this workspace mounted, including its original title.
@@ -997,7 +1001,7 @@ function Workspace({ user }) {
   const navigation = sections.filter(({ id }) => {
     if (id === 'admin-overview') return Boolean(pages[id]);
     if (id === 'attendance-management') return attendanceAccess?.canManage || Boolean(pages[id]);
-    if (id === 'attendance') return attendanceAccess?.canMark;
+    if (id === 'attendance') return attendanceAccess?.canMark || attendanceAccess?.calendar;
     if (session.quoteClientAdmin) return ['quotes', 'clients', 'settings'].includes(id);
     if (pages[id]) return true;
     if (id === 'my-salary') return session.role === 'employee';
@@ -1007,6 +1011,7 @@ function Workspace({ user }) {
     label: item.id === 'leads' && session.role === 'employee' && !pages.leads ? 'Projects' : item.label,
     count: item.id === 'tasks' ? tasks.filter((task) => !task.done).length : undefined,
     level: pages[item.id],
+    submenu: item.id === 'attendance-management' ? attendanceNavigation : undefined,
   }));
   const detail = permissionsOpen ? 'Access Permission' : profileId ? (inClients ? 'Client profile' : 'Employee profile') : null;
 
@@ -1019,7 +1024,7 @@ function Workspace({ user }) {
         onNavigate={selectSection} onLogout={logout}>
         <div className="crm-content" ref={contentRef} style={permissionsOpen ? { paddingBottom: 0 } : undefined}>
           {['admin', 'employee'].includes(session?.role) && <WorkspaceBirthdays key={session.id} />}
-          {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} settings={data.settings} canMark={attendanceAccess?.canMark} onNavigate={selectSection} />}
+          {section === 'overview' && session?.role === 'employee' && <EmployeeOverview employee={employeeProfile || {}} session={session} settings={data.settings} holiday={attendanceAccess?.next} canMark={attendanceAccess?.canMark || attendanceAccess?.calendar} onNavigate={selectSection} />}
 
           {permissionsOpen && <AccessPermission onBack={() => selectSection('employees')}
             localLists={{ contacts: data.contacts, tasks: data.tasks }} onShared={sharedLists.refresh} />}
@@ -1109,8 +1114,8 @@ function Workspace({ user }) {
                   }} />}
           </>}
 
-          {section === 'attendance' && (attendanceAccess?.canMark ? <EmployeeAttendance /> : <p>Attendance access is unavailable.</p>)}
-          {section === 'attendance-management' && (attendanceAccess?.canManage || pages[section] ? <AttendanceManagement key={pages[section]} delegateId={attendanceAccess?.canManage ? null : session.id} readOnly={!attendanceAccess?.canManage && pages[section] === 'view'} /> : <p>Attendance access is unavailable.</p>)}
+          {section === 'attendance' && (attendanceAccess?.canMark ? <EmployeeAttendance /> : attendanceAccess?.calendar ? <EmployeeSchedule /> : <p>Attendance access is unavailable.</p>)}
+          {section === 'attendance-management' && (attendanceAccess?.canManage || pages[section] ? <AttendanceManagement key={pages[section]} navigation={attendanceNavigation} delegateId={attendanceAccess?.canManage ? null : session.id} readOnly={attendanceReadOnly} /> : <p>Attendance access is unavailable.</p>)}
           {section === 'payroll' && canView('payroll') && <PayrollWorkspace key={pages.payroll} canIssue={canManage('payroll')} excludeUser={isWorkspaceAdmin ? null : session.id} />}
           {section === 'my-salary' && session?.role === 'employee' && <MySalary />}
           {section === 'analytics' && canView('analytics') && <VisitorAnalytics />}
@@ -1829,7 +1834,7 @@ function ClientServices() {
   </>;
 }
 
-function EmployeeOverview({ employee, session, settings, canMark, onNavigate }) {
+function EmployeeOverview({ employee, session, settings, holiday, canMark, onNavigate }) {
   const [selected, setSelected] = useRefreshState('employee.overviewTab', 0);
   const profileName = settings.displayName || session.name;
   const qualifications = employee.qualifications || [];
@@ -1877,6 +1882,11 @@ function EmployeeOverview({ employee, session, settings, canMark, onNavigate }) 
         <button type="button" onClick={() => onNavigate('my-salary')}><WalletCards size={16} /> My payslips</button>
       </div>
     </div>
+    {holiday && <button className={overview.holiday} type="button" onClick={() => onNavigate('attendance')}>
+      <CalendarDays size={22}/><span><strong>{holiday.name}</strong>
+        <small>{holiday.start}{holiday.end !== holiday.start && ' – ' + holiday.end} · {holiday.paid ? 'Paid holiday' : 'Unpaid holiday'}</small>
+      </span><span>View calendar →</span>
+    </button>}
     <div className={overview.summary}>
       <section className={overview.profile} aria-label="Employee summary">
         <div className={overview.identity}>

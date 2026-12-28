@@ -204,3 +204,11 @@
   .fields dl > div:not(:last-child) { border-bottom: 1px solid var(--line); }
   .fields dl > div:last-child { padding-bottom: 0; }
 }
+.holiday {
+  display:flex; gap:12px; flex-wrap:wrap; align-items:center; text-align:left;
+  background:linear-gradient(110deg,#e1f5ec,#f6fbf8); color:#176158; border:1px solid #cee8dd;
+  padding:16px var(--inset); border-radius:16px; font-size:14px;
+}
+.holiday span:first-of-type { display:grid; flex:1 1 180px; min-width:0; }
+.holiday span:last-of-type { font-size:13px; font-weight:600; }
+.holiday:hover { border-color:#78ab98; }

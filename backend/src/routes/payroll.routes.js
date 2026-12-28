@@ -1,3 +1,5 @@
+import { eligibleEmployees, monthBounds, readAttendancePolicy, readAttendanceReport } from '../services/attendance.service.js';
+import { payrollDays } from '../services/attendance-calendar.js';
 import { hasFile, readFileBytes } from '../services/private-file.service.js';
 import express from 'express';
 import { z } from 'zod';
@@ -73,6 +75,16 @@ function issueAccess(request, _response, next) {
   if (!request.payroll.superAdmin && request.payroll.page !== 'manage') throw payrollError(403, 'Payslip management access is required.');
   next();
 }
+
+router.get('/attendance/:employee', issueAccess, async (request, response) => {
+  const id = objectId.parse(request.params.employee);
+  const month = period.parse(request.query.period);
+  const policy = await readAttendancePolicy();
+  const employee = (await eligibleEmployees(policy)).find((item) => item.userId === id);
+  if (!employee) return success(response, { enabled: false });
+  const rows = await readAttendanceReport({ employees: [employee], ...monthBounds(month, new Date(), policy), policy, includeLocations: false });
+  success(response, { enabled: true, ...payrollDays(rows, policy.planning) });
+});
 
 router.post('/payslips', issueAccess, async (request, response) => {
   const input = issueInput.parse(request.body);

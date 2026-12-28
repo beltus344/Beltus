@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { ImageOff, MapPin, Maximize2, X } from 'lucide-react';
+import { Clock3, ImageOff, MapPin, Maximize2, X } from 'lucide-react';
 import { apiRequest } from '@/lib/api/client';
 import PortalAlert from './PortalAlert';
 
@@ -80,11 +80,20 @@ export function AttendanceLocationAddress({ point, recordId, action, scope = 'me
       : <small>Approximate address · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a></small>}</>
       : enabled && recordId ? <button type="button" className="attendance-location" onClick={lookUp} disabled={loading}>
         {loading ? 'Looking up address…' : 'Look up address'}</button> : <small>Address unavailable</small>}
+    {point.fence && <small>{point.fence.office} · {point.fence.distance} m · {point.fence.inside ? 'Inside office area' : 'Field location'}</small>}
     {error && <small role="status">{error}</small>}
   </div>;
 }
 
+export function AutomaticLogoutNotice() {
+  return <div className="att-auto-logout">
+    <strong><Clock3 size={14} aria-hidden="true" />Automatic logout</strong>
+    <span>No location was captured.</span>
+  </div>;
+}
+
 export function EmployeeLocation({ record, action, enabled }) {
+  if (action === 'check-out' && record?.checkOutMethod === 'automatic-midnight') return <AutomaticLogoutNotice />;
   const point = action === 'check-in' ? record?.checkInLocation : record?.checkOutLocation;
   if (!point) return null;
   return <div className="attendance-point">
@@ -125,7 +134,7 @@ export function AttendanceDialog({ title, busy = false, onClose, children }) {
   </dialog>;
 }
 
-export function AttendanceCalendar({ rows, month, today, admin = false }) {
+export function AttendanceCalendar({ rows, month, today, admin = false, scheduleOnly = false }) {
   const [selected, setSelected] = useState('');
   const offset = new Date(month + '-01T00:00:00Z').getUTCDay();
   const day = rows.find(({ date }) => date === selected);
@@ -135,15 +144,15 @@ export function AttendanceCalendar({ rows, month, today, admin = false }) {
     <div className="attendance-calendar" role="group" aria-label="Monthly calendar">
       {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((label) => <strong key={label}>{label}</strong>)}
       {Array.from({ length: offset }, (_, i) => <span key={i} aria-hidden="true" />)}
-      {rows.slice().reverse().map(({ date, status, record }) => <button key={date} type="button" className="attendance-day"
-        data-status={record?.late ? 'Late' : status} aria-current={date === today ? 'date' : undefined}
+      {rows.slice().reverse().map(({ date, status, record, off }) => <button key={date} type="button" className="attendance-day"
+        title={off?.name || status} data-status={record?.checkOutMethod === 'automatic-midnight' ? 'Automatic logout' : status === 'Half day' ? status : record?.late ? 'Late' : status} aria-current={date === today ? 'date' : undefined}
         aria-label={dayLabel(date) + ', ' + status + (record?.late && status !== 'Late' ? ', late' : '')}
         onClick={() => setSelected(date)}>
         <time dateTime={date}>{Number(date.slice(-2))}</time>
       </button>)}
     </div>
     <div className="att-legend">
-      {['Present', 'Late', 'Absent', 'On Leave', 'Holiday', 'Pending Checkout'].map((label) => <Status key={label} status={label} />)}
+      {(scheduleOnly ? ['Working day','Holiday','Weekly off'] : ['Present', 'Late', 'Absent', 'On Leave', 'Half day', 'Holiday', 'Weekly off', 'Pending Checkout', 'Automatic logout']).map((label) => <Status key={label} status={label} />)}
     </div>
     {day && <AttendanceDialog title={dayLabel(day.date, { weekday: 'short', day: 'numeric', month: 'long' })} onClose={() => setSelected('')}>
       <div className="att-stack">
@@ -154,7 +163,10 @@ export function AttendanceCalendar({ rows, month, today, admin = false }) {
             {record && !record.open && <strong>{formatMinutes(record.workingDurationMinutes)} worked</strong>}
           </div>
         </div>
-        {!record && <p>No attendance session recorded for this date.</p>}
+        {day.off && <div className="ac-notice"><div><h3>{day.off.name}</h3><p>{day.off.type} · {day.off.paid ? 'Paid' : 'Unpaid'}</p><p>{day.off.description}</p></div></div>}
+        {day.leaveType && <p>Approved leave · {day.leaveType}</p>}
+        {!record && !scheduleOnly && !day.off && !day.leaveType && <p>No attendance session recorded for this date.</p>}
+        {admin && record?.checkOutMethod === 'automatic-midnight' && <AutomaticLogoutNotice />}
         {!admin && <>
           <EmployeeLocation record={record} action="check-in" enabled />
           <EmployeeLocation record={record} action="check-out" enabled />

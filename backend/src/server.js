@@ -1,4 +1,5 @@
 import { startFileMaintenance } from './services/private-file-migration.service.js';
+import { startAttendanceScheduler } from './services/attendance-scheduler.js';
 import { createServer } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { Server as SocketServer } from 'socket.io';
@@ -65,6 +66,7 @@ io.on('connection', (socket) => {
 let shuttingDown = false;
 let workerStartup;
 let stopFileMaintenance;
+let stopAttendanceScheduler;
 let workerRetry;
 function startLocalWorkers() {
   workerStartup = import('./jobs/workers/index.js')
@@ -79,6 +81,7 @@ function startLocalWorkers() {
 async function start() {
   await connectDatabase();
   if (shuttingDown) return;
+  stopAttendanceScheduler = startAttendanceScheduler();
 
   httpServer.listen(env.PORT, () => {
     if (!shuttingDown) stopFileMaintenance = startFileMaintenance();
@@ -93,7 +96,7 @@ async function shutdown(signal) {
   logger.info('Shutting down API', { signal });
   setTimeout(() => process.exit(1), 10_000).unref();
   clearTimeout(workerRetry);
-  await stopFileMaintenance?.();
+  await Promise.all([stopFileMaintenance?.(), stopAttendanceScheduler?.()]);
   await io.close();
   await (await workerStartup)?.close();
   await Promise.allSettled([

@@ -184,9 +184,30 @@ function SalaryForm({ people, loading, action, onIssue }) {
   const [employeeId, setEmployeeId] = useRefreshState('payroll.employeeId', '');
   const [period, setPeriod] = useRefreshState('payroll.period', () => utcDate().slice(0, 7));
   const [paid, setPaid] = useRefreshState('payroll.paid', false);
-  const [values, setValues] = useRefreshState('payroll.values', {});
+  const [inputs, setValues] = useRefreshState('payroll.values', {});
+  const [attendanceData, setAttendanceData] = useState(null);
+  const [revision, setRevision] = useState(0);
   const person = people.find(({ id }) => id === employeeId);
   const daysInMonth = monthDays(period);
+  const path = person && daysInMonth ? '/attendance/' + employeeId + '?period=' + period : '';
+  const version = path + ':' + revision;
+  useEffect(() => {
+    if (!path) return;
+    const controller = new AbortController();
+    api(path, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setAttendanceData({ ...result, version }); })
+      .catch(() => { if (!controller.signal.aborted) setAttendanceData({ failed: true, version }); });
+    return () => controller.abort();
+  }, [path, version]);
+  const report = path && attendanceData?.version === version ? attendanceData : null;
+  const pending = Boolean(path && (!report || report.failed));
+  const values = { ...inputs };
+  if (report?.enabled) {
+    for (const [key, count] of [['sick', report.sick], ['casual', report.casual], ['lossOfPay', report.loss]]) {
+      if (count) values[key + '-availed'] ??= String(count);
+    }
+    values.daysPaid ??= String(Math.max(0, daysInMonth - report.beforeJoining - Number(values['lossOfPay-availed'] || 0)));
+  }
   const totals = payPreview(period, values);
   const { attendance, error } = totals;
   const updatePay = (event) => {
@@ -202,7 +223,7 @@ function SalaryForm({ people, loading, action, onIssue }) {
   const payField = (name) => ({ name, value: values[name] ?? (name === 'daysPaid' ? autoPaid : ''), onChange: updatePay });
   const submit = (event) => {
     event.preventDefault();
-    if (action.busy || !person || error || totals.net < 0) return;
+    if (pending || action.busy || !person || error || totals.net < 0) return;
     const element = event.currentTarget;
     const form = new FormData(element);
     action.run(() => {
@@ -245,7 +266,11 @@ function SalaryForm({ people, loading, action, onIssue }) {
               </select>
             </Field>
             <Field label="Salary month">
-              <input type="month" name="period" value={period} onChange={(event) => setPeriod(event.target.value)}
+              <input type="month" name="period" value={period} onChange={(event) => {
+                setPeriod(event.target.value);
+                setValues((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) =>
+                  !key.includes('-') && !['daysPaid', 'arrearsDaysPaid'].includes(key))));
+              }}
                 min="2000-01" max="2099-12" pattern="20[0-9]{2}-(0[1-9]|1[0-2])" placeholder="YYYY-MM" required />
             </Field>
             <Field key={'designation-' + employeeId} label="Designation">
@@ -281,6 +306,17 @@ function SalaryForm({ people, loading, action, onIssue }) {
 
         <section className={styles.panel} key={'attendance-' + employeeId}>
           <SectionTitle icon={CalendarDays}>Attendance &amp; leave</SectionTitle>
+          {pending && <p className={styles.dayNote} role="status">{report?.failed ? 'Attendance unavailable. Retry before issuing.' : 'Loading attendance…'}
+            {report?.failed && <button type="button" onClick={() => setRevision((v) => v + 1)}>Retry</button>}</p>}
+          {report?.enabled && <div className={styles.attendanceNote}>
+            <strong>Synced from attendance · {monthLabel(period)}</strong>
+            <p>{report.holidays} holidays · {report.weekly} weekly offs · {report.absent} absences {report.deductAbsence ? 'deducted' : 'for review'} · {report.beforeJoining} days before joining</p>
+            <p>Review or override the suggested days before issuing.</p>
+            <button type="button" onClick={() => {
+              setValues((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => !key.includes('-') && key !== 'daysPaid')));
+              setRevision((value) => value + 1);
+            }}>Reset to attendance</button>
+          </div>}
           <div className={styles.days}>
             <Field label="Days in month"><input name="daysInMonth" value={daysInMonth || ''} readOnly /></Field>
             <Field label="Days paid"><DayInput {...payField('daysPaid')}
@@ -335,7 +371,7 @@ function SalaryForm({ people, loading, action, onIssue }) {
           </>}
           {error && <p className={styles.error} role="alert">{error}</p>}
           {totals?.net < 0 && <p className={styles.error} role="alert">Deductions cannot exceed gross salary.</p>}
-          <button className={styles.send} type="submit" disabled={!available || action.busy || Boolean(error) || totals.net < 0}>
+          <button className={styles.send} type="submit" disabled={pending || !available || action.busy || Boolean(error) || totals.net < 0}>
             <Send size={16} />{action.busy ? 'Generating…' : 'Generate & send payslip'}
           </button>
           <p>Publishes the PDF in the employee portal and sends it to the verified work email.</p>
