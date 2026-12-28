@@ -4,6 +4,7 @@ import { mailer } from '../../config/email.js';
 import { User } from '../../models/user.model.js';
 import { PasswordResetToken } from '../../models/password-reset-token.model.js';
 import { deliverOfferLetter } from '../../services/offer-letter-delivery.service.js';
+import { clientNotification, clientPasswordReset } from '../../services/client-email.js';
 import { deliverClientEmail } from '../../services/client-quote-delivery.service.js';
 import { deliverPayrollPayslip } from '../../services/payroll-delivery.service.js';
 import { emailJobSchema } from '../queues/email.queue.js';
@@ -15,7 +16,9 @@ function requiredMailer() {
 
 export function createEmailProcessor({
   sendEmail = (message) => requiredMailer().sendMail(message),
-  findUser = (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).lean(),
+  findUser = (id) => User.findOne({ _id: id, isActive: true, deletedAt: null }).populate('roles', 'name').lean(),
+  findRecipient = (email) => User.findOne({ email, isActive: true, deletedAt: null })
+    .select('roles firstName').populate('roles', 'name').lean(),
   saveResetToken = (record) => PasswordResetToken.create(record),
   clearResetTokens = (userId) => PasswordResetToken.deleteMany({ userId }),
   findEmployee, updateOfferLetterStatus,
@@ -60,7 +63,8 @@ export function createEmailProcessor({
       });
       const resetUrl = new URL('/reset-password', env.FRONTEND_ORIGIN);
       resetUrl.searchParams.set('token', token);
-      await sendEmail({
+      const client = user.roles?.some((role) => role.name === 'Client');
+      await sendEmail(client ? clientPasswordReset(user, resetUrl) : {
         to: user.email,
         subject: 'Reset your Beltuz password',
         text: `Hello ${user.firstName},\n\nUse this link to reset your password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
@@ -68,6 +72,14 @@ export function createEmailProcessor({
       return { delivered: true };
     }
 
+    // These older notification jobs carry an address but no account type.
+    if (['welcome', 'project-update', 'invoice-notification'].includes(data.template)) {
+      const recipient = await findRecipient(data.to);
+      if (recipient?.roles?.some((role) => role.name === 'Client')) {
+        await sendEmail(clientNotification({ ...data, firstName: recipient.firstName || data.firstName }));
+        return { delivered: true };
+      }
+    }
     const name = data.firstName || 'there';
     let subject;
     let text;

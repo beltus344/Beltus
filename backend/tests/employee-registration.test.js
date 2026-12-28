@@ -666,6 +666,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(posted.length, 2);
       for (const message of posted) assert.equal(message.to[0].email, address);
       assert.ok(posted[0].htmlContent.includes('https://beltus.in/login?type=employee'));
+      assert.doesNotMatch(posted[0].htmlContent, /support@beltus\.in/);
       assert.ok(posted[0].htmlContent.includes(created.employeeId));
       const password = posted[0].htmlContent.match(/<code>([a-z0-9]{8})<\/code>/i)?.[1];
       assert.ok(password && !JSON.stringify(created).includes(password));
@@ -729,6 +730,7 @@ test('employee registration generates unique joining-date IDs for the profile an
       assert.equal(pdfResponse.status, 200);
       assert.deepEqual(messages[1].attachments[0].content, Buffer.from(await pdfResponse.arrayBuffer()));
       assert.match(messages[0].html, /login\?type=employee/);
+      assert.doesNotMatch(messages[0].html, /support@beltus\.in/);
       assert.ok(messages[0].html.includes('src="https://beltus.in/logo.png"'));
       const password = messages[0].html.match(/<code>([a-z0-9]{8})<\/code>/i)?.[1];
       assert.ok(password);

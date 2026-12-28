@@ -14,10 +14,11 @@ import { Invoice } from '../models/invoice.model.js';
 import { User } from '../models/user.model.js';
 import { Role } from '../models/role.model.js';
 import { getOrCreateClientDetails, clientName, registeredBillingDetails } from '../services/client-details.service.js';
+import { clientInvoice } from '../services/client-email.js';
 import { mailer } from '../config/email.js';
 import { HttpError } from '../utils/http-error.js';
 import {
-  clientLoginUrl, dispatchQuoteEmail, findActiveAccount, generateClientPdf, pendingQuoteDelivery, quoteDeliveryInProgress,
+  dispatchQuoteEmail, findActiveAccount, generateClientPdf, pendingQuoteDelivery, quoteDeliveryInProgress,
 } from '../services/client-quote-delivery.service.js';
 
 const router = Router();
@@ -294,9 +295,7 @@ async function emailPortalInvoice(quote, invoice) {
     const client = await findActiveAccount(invoice.clientId, 'Client');
     if (!client) throw new HttpError(409, 'INVOICE_CLIENT_INACTIVE', 'The invoice requires an active client account.');
     await mailer.sendMail({
-      to: client.email,
-      subject: `Invoice ${invoice.invoiceNumber}: ${invoice.title}`,
-      text: `Dear ${invoice.clientName},\n\nPlease find invoice ${invoice.invoiceNumber} attached. You can also download it from your Client Portal at ${clientLoginUrl}\n\nRegards,\nBeltus`,
+      ...clientInvoice(invoice, client),
       attachments: [{ filename: `Beltus-${invoice.invoiceNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
     });
   } catch {

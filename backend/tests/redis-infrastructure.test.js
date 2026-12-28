@@ -98,10 +98,38 @@ test('email queue validates payloads and email worker sends a welcome message', 
   assert.equal(jobData.template, 'welcome');
   assert.throws(() => emailJobSchema.parse({ template: 'welcome', to: 'bad-email' }));
   let sent;
-  const processor = createEmailProcessor({ sendEmail: async (message) => { sent = message; } });
+  const processor = createEmailProcessor({ findRecipient: async () => null, sendEmail: async (message) => { sent = message; } });
   await processor({ data: jobData });
   assert.equal(sent.to, 'a@example.com');
   assert.match(sent.text, /Welcome to Beltuz/);
+});
+
+test('only client notifications and client reset emails receive the support footer', async () => {
+  const user = { _id: '507f1f77bcf86cd799439011', firstName: 'Riya', email: 'riya@example.invalid', roles: [{ name: 'Client' }] };
+  const sent = [];
+  const processJob = createEmailProcessor({
+    findUser: async () => user, findRecipient: async () => user,
+    clearResetTokens: async () => {}, saveResetToken: async () => {},
+    sendEmail: async (message) => sent.push(message),
+  });
+  const notifications = ['welcome', 'project-update', 'invoice-notification'].map((template) => ({
+    template, to: user.email, subject: 'Project <A>', text: 'Received <sample> & notes',
+  }));
+  notifications.push({ template: 'password-reset', userId: user._id });
+  for (const data of notifications) await processJob({ data });
+  assert.equal(sent.length, 4);
+  for (const message of sent) {
+    assert.match(message.text, /support@beltus\.in\.$/);
+    assert.match(message.html, /href="mailto:support@beltus\.in">support@beltus\.in<\/a>\.<\/p>\s*<\/div>\s*<\/div>$/);
+  }
+  assert.match(sent[1].html, /Received &lt;sample&gt; &amp; notes/);
+  assert.match(sent[3].html, /15 minutes/);
+  assert.ok(!sent[3].html.includes('login?type=client'));
+  assert.match(sent[3].html, /reset-password\?token=[a-f0-9]{64}/);
+  user.roles = [{ name: 'Employee' }];
+  sent.length = 0;
+  for (const data of notifications) await processJob({ data });
+  for (const message of sent) assert.doesNotMatch(JSON.stringify(message), /support@beltus\.in/);
 });
 
 test('the employee account email is skipped if the account is unavailable', async () => {

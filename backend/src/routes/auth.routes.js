@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
+import { clientPasswordReset } from '../services/client-email.js';
 import { mailer } from '../config/email.js';
 import { employeeOnly, designationPages } from '../services/page-access.service.js';
 import { authenticate } from '../middleware/authenticate.js';
@@ -121,7 +122,8 @@ router.post('/forgot-password', async (request, response, next) => {
     if (!mailer) {
       throw new HttpError(503, 'RESET_EMAIL_UNAVAILABLE', 'Password reset email is temporarily unavailable.');
     }
-    const user = await User.findOne({ email, isActive: true, deletedAt: null }).select('_id email firstName').lean();
+    const user = await User.findOne({ email, isActive: true, deletedAt: null })
+      .select('_id email firstName roles').populate('roles', 'name').lean();
     if (user) {
       const token = randomBytes(32).toString('hex');
       const resetUrl = new URL('/reset-password', env.FRONTEND_ORIGIN);
@@ -134,7 +136,8 @@ router.post('/forgot-password', async (request, response, next) => {
         expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       });
       try {
-        await mailer.sendMail({
+        const client = user.roles.some((role) => role.name === 'Client');
+        await mailer.sendMail(client ? clientPasswordReset(user, resetUrl) : {
           to: user.email,
           subject: 'Reset your Beltuz password',
           text: `Hello ${user.firstName},\n\nUse this secure link to reset your Beltuz password within 15 minutes:\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,

@@ -6,6 +6,13 @@ import test from 'node:test';
 import { formatDocumentNumber } from '../src/services/billing-number.service.js';
 import { generateQuotePdf } from '../src/services/quote-pdf.service.js';
 
+function assertClientFooter(message) {
+  const lastLine = 'If you have any questions or need assistance, please contact support@beltus.in.';
+  assert.ok(message.text.endsWith(lastLine));
+  assert.ok(message.html.replace(/<[^>]+>/g, '').trim().endsWith(lastLine));
+  assert.equal(message.html.split('href="mailto:support@beltus.in"').length, 2);
+}
+
 const templateFor = (kind) => readFileSync(new URL(`../src/templates/${kind}Bill.png`, import.meta.url));
 function assertClientTemplate(pdf, kind = 'Invoice') {
   const content = pdf.toString('latin1');
@@ -174,9 +181,14 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.equal(email.attachments[0].filename, `Beltus-${quote.quoteNumber}.pdf`);
       assert.match(email.attachments[0].content.toString('ascii', 0, 8), /^%PDF/);
       assertClientTemplate(email.attachments[0].content, 'Quotation');
+      assertClientFooter(email);
+      assert.match(email.html, /Accept quote/);
+      assert.match(email.html, /Quotation total/);
       assert.ok(email.html.includes(client.clientId));
       assert.ok(email.html.includes(quote.title));
       const invitation = messages.find(({ to, subject }) => to === client.email && subject.includes('sign-in details'));
+      assertClientFooter(invitation);
+      assert.match(invitation.text, /never share it/);
       assert.ok(invitation.html.includes(client.email));
       assert.ok(invitation.html.includes(client.clientId));
       assert.ok(invitation.html.includes('href="https://beltus.in/login?type=client"'));
@@ -256,6 +268,10 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         assert.equal(result.invoice.total, quote.total);
         const message = invoices.at(-1);
         assert.equal(message.to, client.email);
+        assertClientFooter(message);
+        assert.ok(message.html.includes(invoiceNumber));
+        assert.ok(message.html.includes(quote.quoteNumber));
+        assert.match(message.html, /Invoice total/);
         assert.ok(message.subject.includes(invoiceNumber));
         assert.equal(message.attachments[0].filename, `Beltus-${invoiceNumber}.pdf`);
         assertClientTemplate(message.attachments[0].content);
@@ -314,6 +330,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       assert.equal(result.invoiceEmailSent, true);
       const message = invoices.at(-1);
       assert.equal(message.to, client.email);
+      assertClientFooter(message);
+      assert.ok(message.html.includes('href="https://beltus.in/login?type=client"'));
       assert.ok(message.text.includes('https://beltus.in/login?type=client'));
       assert.equal(message.attachments[0].filename, `Beltus-${invoice.invoiceNumber}.pdf`);
       assertClientTemplate(message.attachments[0].content);
@@ -695,6 +713,7 @@ test('admin and employee can register clients, deliver quotes and grant single-u
       const sent = await expect(retryPath, 'POST', admin, { ...confirmation, expectedAttempt: queued.invitationAttempt });
       assert.equal(sent.invitationStatus, 'Sent');
       assert.equal(outgoing.to, current.email);
+      assertClientFooter(outgoing);
       assert.ok(outgoing.html.includes(client.clientId));
       assert.ok(outgoing.html.includes('https://beltus.in/login?type=client'));
       const password = outgoing.html.match(/<code>([A-Za-z0-9]{16})<\/code>/)[1];
@@ -737,6 +756,8 @@ test('admin and employee can register clients, deliver quotes and grant single-u
         await expect('/auth/forgot-password', 'POST', null, { email });
         assert.equal(message.to, email);
         assert.equal((await PasswordResetToken.findOne({ userId: client.id })).email, email);
+        assertClientFooter(message);
+        assert.match(message.html, /15 minutes/);
         return message.text.match(/token=([a-f0-9]{64})/)[1];
       };
       const previous = await requestLink(client.email);

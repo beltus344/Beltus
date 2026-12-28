@@ -208,7 +208,7 @@ export default function Header() {
                 }`}
               >
                 <LockKeyhole size={15} className="shrink-0 text-electric-500 transition-transform group-hover:scale-105" />
-                Access Portal
+                {pathname === '/login' ? 'Sign in' : 'Access Portal'}
               </Link>
               <Button href="/contact" variant="primary" size="sm" className="h-11 [padding-inline:0.5rem] xl:[padding-inline:1rem]" arrow>
                 Get a Free Quote
@@ -344,7 +344,7 @@ export default function Header() {
                     className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.05] px-3 text-[12.5px] font-semibold text-white transition-colors hover:border-white/30 hover:bg-white/[0.1]"
                   >
                     <LockKeyhole size={14} className="text-electric-300" />
-                    Access Portal
+                    {pathname === '/login' ? 'Sign in' : 'Access Portal'}
                   </Link>
                   <Button href="/contact" className="w-full justify-center px-3 text-[12.5px]" arrow>
                     Get a Free Quote

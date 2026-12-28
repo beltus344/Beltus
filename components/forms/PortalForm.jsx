@@ -1,16 +1,46 @@
 'use client';
 
-import PortalAlert from '@/components/portal/PortalAlert';
-
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, BriefcaseBusiness, Building2, LockKeyhole, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Check, LoaderCircle, LockKeyhole, Mail, ShieldCheck, UserRound, UsersRound } from 'lucide-react';
 import { createPortalSession } from '@/lib/portalAuth';
 import { apiRequest } from '@/lib/api';
 import PasswordInput from '@/components/ui/PasswordInput';
+import PortalAlert from '@/components/portal/PortalAlert';
+import styles from './PortalForm.module.css';
 
-const fieldClass =
-  'mt-2 w-full rounded-xl border border-ink-900/10 bg-white px-4 py-3.5 text-[14px] text-ink-900 outline-none transition placeholder:text-mist-400 focus:border-electric-500/60 focus:ring-4 focus:ring-electric-500/10';
+const accounts = [
+  { id: 'admin', label: 'Admin', identifierLabel: 'Admin email or ID', Icon: ShieldCheck },
+  { id: 'employee', label: 'Employee', identifierLabel: 'Employee ID or email', Icon: UsersRound },
+  { id: 'client', label: 'Client', identifierLabel: 'Client ID or email', Icon: Building2 },
+];
+
+function navigateAccountTabs(event) {
+  const tab = event.currentTarget;
+  const group = tab.parentElement;
+  let next;
+  switch (event.key) {
+    case 'ArrowRight': next = tab.nextElementSibling || group.firstElementChild; break;
+    case 'ArrowLeft': next = tab.previousElementSibling || group.lastElementChild; break;
+    case 'Home': next = group.firstElementChild; break;
+    case 'End': next = group.lastElementChild; break;
+    default: return;
+  }
+  event.preventDefault();
+  next.focus();
+  next.click();
+}
+
+function SubmitButton({ pending, children }) {
+  return (
+    <button className={styles.submit} type="submit" disabled={pending}>
+      {children}
+      {pending
+        ? <LoaderCircle className={styles.spinner} size={19} aria-hidden="true" />
+        : <ArrowRight size={19} aria-hidden="true" />}
+    </button>
+  );
+}
 
 export default function PortalForm({ initialLoginType = 'admin' }) {
   const router = useRouter();
@@ -68,111 +98,117 @@ export default function PortalForm({ initialLoginType = 'admin' }) {
     setRecoveryNotice('');
   };
 
+  const { identifierLabel } = accounts.find(({ id }) => id === loginType);
+
   return (
-    <div className="grid overflow-hidden rounded-[2rem] border border-ink-900/[0.08] bg-white shadow-[0_35px_100px_-55px_rgba(6,12,28,0.35)] lg:grid-cols-[0.92fr_1.08fr]">
-      <aside className="relative hidden overflow-hidden bg-ink-950 p-10 text-white lg:flex lg:flex-col lg:justify-between xl:p-14">
-        <div aria-hidden="true" className="absolute -right-20 -top-24 h-80 w-80 rounded-full bg-electric-500/20 blur-3xl" />
-        <div aria-hidden="true" className="absolute -bottom-36 -left-24 h-80 w-80 rounded-full bg-violet-500/15 blur-3xl" />
-        <div className="relative">
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.17em] text-electric-200">
-            <LockKeyhole size={13} /> Beltus Access
-          </span>
-          <h2 className="mt-10 max-w-sm font-display text-4xl font-semibold leading-[1.08] tracking-tight xl:text-[2.8rem]">
-            A clearer way to move your work forward.
-          </h2>
-          <p className="mt-5 max-w-sm text-[14px] leading-relaxed text-mist-300">
-            Sign in to access your Beltus workspace and account overview.
-          </p>
-        </div>
-        <p className="relative mt-12 text-[12px] text-mist-400">Innovative Today, Transform Tomorrow.</p>
-      </aside>
+    <div className={styles.panel}>
+      <div className={styles.content} key={recoveryStep}>
+        <h1 className={styles.heading}>
+          {recoveryStep === 'login' ? 'Welcome back' : recoveryStep === 'sent' ? 'Check your email' : 'Reset your password'}
+        </h1>
+        <p className={styles.description}>
+          {recoveryStep === 'login' ? 'Choose your account type to log in.' : recoveryStep === 'sent' ? 'If the address belongs to an active account, a reset link is on its way.' : 'Enter the email registered to your Beltus account.'}
+        </p>
 
-      <div className="px-6 py-9 sm:px-10 sm:py-12 xl:px-14 xl:py-14">
-        <div className="mx-auto max-w-md">
-          <span className="eyebrow eyebrow-light">
-            <span className="h-1.5 w-1.5 rounded-full bg-electric-500" />
-            Access Portal
-          </span>
-          <h1 className="mt-5 font-display text-3xl font-semibold tracking-tight text-ink-950 sm:text-[2.5rem]">
-            {recoveryStep === 'login' ? 'Welcome back' : recoveryStep === 'sent' ? 'Check your email' : 'Reset your password'}
-          </h1>
-          <p className="mt-2 text-[14px] leading-relaxed text-mist-500">
-            {recoveryStep === 'login' ? 'Log in to continue to your Beltus portal.' : recoveryStep === 'sent' ? 'If the address belongs to an active account, a secure reset link is on its way.' : 'Enter the email registered to your Beltus account.'}
-          </p>
+        <PortalAlert message={recoveryNotice} tone={recoveryNoticeType}
+          title={recoveryNoticeType === 'success' ? 'Check your email' : 'Reset link unavailable'}
+          onDismiss={() => setRecoveryNotice('')} />
 
-          <PortalAlert message={recoveryNotice} tone={recoveryNoticeType}
-            title={recoveryNoticeType === 'success' ? 'Check your email' : 'Reset link unavailable'}
-            onDismiss={() => setRecoveryNotice('')} />
-          {recoveryStep === 'login' && <div className="mt-8 grid grid-cols-3 gap-2 rounded-2xl bg-mist-50 p-1.5" role="tablist" aria-label="Choose account type">
-            {[
-              { id: 'admin', label: 'Admin', Icon: BriefcaseBusiness },
-              { id: 'employee', label: 'Employee', Icon: UserRound },
-              { id: 'client', label: 'Client', Icon: Building2 },
-            ].map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={loginType === id} onClick={() => { setLoginType(id); setNotice(''); }} className={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[12px] sm:flex-row sm:gap-1.5 sm:px-2 font-semibold transition ${loginType === id ? 'bg-white text-ink-900 shadow-sm' : 'text-mist-500 hover:text-ink-800'}`}><Icon size={14} />{label}</button>)}
-          </div>}
-          {recoveryStep === 'login' ? <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
-            <label className="block text-[13px] font-semibold text-ink-800" htmlFor="portal-identifier">
-              {loginType === 'admin' ? 'Admin email or ID' : `${loginType === 'employee' ? 'Employee' : 'Client'} ID or email`}
-              <span className="relative block">
-                <UserRound size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mist-400" aria-hidden="true" />
-                <input
-                  id="portal-identifier"
-                  name="identifier"
-                  autoComplete="username"
-                  required
-                  placeholder={loginType === 'admin' ? 'Admin email or ID' : `${loginType === 'employee' ? 'Employee' : 'Client'} ID or email`}
-                  className={`${fieldClass} pl-10`}
-                />
-              </span>
-            </label>
-
-            <label className="block text-[13px] font-semibold text-ink-800" htmlFor="portal-password">
-              Password
-              <span className="relative block">
-                <LockKeyhole size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-mist-400" aria-hidden="true" />
-                <PasswordInput
-                  id="portal-password"
-                  name="password"
-                  autoComplete="current-password"
-                  required
-                  placeholder="Enter your password"
-                  className={`${fieldClass} pl-10 pr-12`}
-                />
-              </span>
-            </label>
-
-            <div className="-mt-3 flex justify-end">
-              <button type="button" className="text-[13px] font-semibold text-electric-600 underline decoration-electric-500/40 underline-offset-4 transition hover:text-electric-700" onClick={(event) => {
-                const identifier = event.currentTarget.form?.elements?.identifier?.value || '';
-                setRecoveryEmail(identifier.includes('@') ? identifier.trim() : '');
-                setRecoveryNotice('');
-                setRecoveryStep('request');
-              }}>Forgot password?</button>
+        {recoveryStep === 'login' ? (
+          <>
+            <div className={styles.accounts} data-account={loginType} role="tablist" aria-label="Choose account type">
+              {accounts.map(({ id, label, Icon }) => (
+                <button
+                  key={id} type="button" role="tab" id={`account-${id}`}
+                  aria-selected={loginType === id} aria-controls="portal-login"
+                  tabIndex={loginType === id ? 0 : -1}
+                  onClick={() => { setLoginType(id); setNotice(''); }}
+                  onKeyDown={navigateAccountTabs}
+                >
+                  <Icon size={21} aria-hidden="true" />{label}
+                  <Check className={styles.check} size={14} strokeWidth={3} aria-hidden="true" />
+                </button>
+              ))}
             </div>
+            <div id="portal-login" role="tabpanel" aria-labelledby={`account-${loginType}`}>
+              <form className={styles.form} onSubmit={handleSubmit}>
+                <div className={styles.field}>
+                  <label htmlFor="portal-identifier">{identifierLabel}</label>
+                  <div className={styles.control}>
+                    <UserRound size={18} aria-hidden="true" />
+                    <input
+                      id="portal-identifier"
+                      name="identifier"
+                      autoComplete="username"
+                      required
+                      placeholder={identifierLabel}
+                      className={styles.input}
+                    />
+                  </div>
+                </div>
 
-            <PortalAlert message={notice} tone={noticeType}
-              title={noticeType === 'success' ? 'Signed in' : 'Sign-in failed'} onDismiss={() => setNotice('')} />
+                <div className={styles.field}>
+                  <label htmlFor="portal-password">Password</label>
+                  <div className={styles.control}>
+                    <LockKeyhole size={18} aria-hidden="true" />
+                    <PasswordInput
+                      id="portal-password"
+                      name="password"
+                      autoComplete="current-password"
+                      required
+                      placeholder="Enter your password"
+                      className={styles.input}
+                      toggleClassName={styles.visibility}
+                    />
+                  </div>
+                  <button type="button" className={styles.link} onClick={(event) => {
+                    const identifier = event.currentTarget.form?.elements?.identifier?.value || '';
+                    setRecoveryEmail(identifier.includes('@') ? identifier.trim() : '');
+                    setRecoveryNotice('');
+                    setRecoveryStep('request');
+                  }}>Forgot password?</button>
+                </div>
 
-            <button
-              type="submit" disabled={submitting}
-              className="group flex w-full items-center justify-center gap-2 rounded-full bg-electric-500 px-6 py-3.5 text-[14px] font-semibold text-white transition-all hover:-translate-y-0.5 hover:bg-electric-600 hover:shadow-[0_12px_28px_-14px_rgba(232,131,78,0.8)]"
-            >
-              {submitting ? 'Signing in…' : 'Log in'}
-              <ArrowRight size={16} className="transition-transform group-hover:translate-x-1" />
+                <PortalAlert message={notice} tone={noticeType}
+                  title={noticeType === 'success' ? 'Signed in' : 'Sign-in failed'} onDismiss={() => setNotice('')} />
+                <SubmitButton pending={submitting}>{submitting ? 'Signing in…' : 'Log in'}</SubmitButton>
+              </form>
+            </div>
+          </>
+        ) : recoveryStep === 'request' ? (
+          <form className={styles.form} onSubmit={requestResetLink}>
+            <div className={styles.field}>
+              <label htmlFor="reset-email">Registered account email</label>
+              <div className={styles.control}>
+                <Mail size={18} aria-hidden="true" />
+                <input
+                  id="reset-email" name="email" type="email" autoComplete="email" required maxLength={254}
+                  value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)}
+                  placeholder="you@example.com" className={styles.input}
+                />
+              </div>
+            </div>
+            <SubmitButton pending={submitting}>{submitting ? 'Sending reset link…' : 'Email me a reset link'}</SubmitButton>
+            <button type="button" onClick={returnToLogin} className={styles.back}>
+              <ArrowLeft size={16} aria-hidden="true" /> Back to login
             </button>
-          </form> : recoveryStep === 'request' ? <form className="mt-6 space-y-5" onSubmit={requestResetLink}>
-            <label className="block text-[13px] font-semibold text-ink-800" htmlFor="reset-email">Registered account email
-              <input id="reset-email" name="email" type="email" autoComplete="email" required maxLength={254} value={recoveryEmail} onChange={(event) => setRecoveryEmail(event.target.value)} placeholder="you@example.com" className={fieldClass} />
-            </label>
-            <button type="submit" disabled={submitting} className="group flex w-full items-center justify-center gap-2 rounded-full bg-electric-500 px-6 py-3.5 text-[14px] font-semibold text-white transition hover:bg-electric-600 disabled:cursor-not-allowed disabled:opacity-60">{submitting ? 'Sending reset link…' : 'Email me a reset link'}<ArrowRight size={16} /></button>
-            <button type="button" onClick={returnToLogin} className="flex w-full items-center justify-center gap-2 py-2 text-[13px] font-semibold text-mist-500 transition hover:text-ink-800"><ArrowLeft size={15} /> Back to login</button>
-          </form> : <div className="mt-6 space-y-5">
-            <p className="rounded-xl bg-mist-50 px-4 py-3 text-[13px] leading-relaxed text-mist-600">We sent a password reset link to <strong className="text-ink-800">{recoveryEmail}</strong> if it is registered. Open the link within 15 minutes. You can also return to login and keep using your current password.</p>
-            <div className="flex items-center justify-between gap-3 text-[12px]"><button type="button" onClick={returnToLogin} className="inline-flex items-center gap-1.5 font-semibold text-mist-500 hover:text-ink-800"><ArrowLeft size={14} /> Back to login</button><button type="button" onClick={() => { setRecoveryNotice(''); setRecoveryStep('request'); }} className="font-semibold text-electric-600 hover:text-electric-700">Send another link</button></div>
-          </div>}
-
-          <p className="mt-7 text-center text-[12px] text-mist-400">Beltus Access Portal</p>
-        </div>
+          </form>
+        ) : (
+          <>
+            <p className={styles.message}>
+              Check the inbox for <strong>{recoveryEmail}</strong> and open the link within 15 minutes.
+              You can also return to login and keep using your current password.
+            </p>
+            <div className={styles.options}>
+              <button type="button" onClick={returnToLogin} className={styles.back}>
+                <ArrowLeft size={16} aria-hidden="true" /> Back to login
+              </button>
+              <button type="button" className={styles.link} onClick={() => { setRecoveryNotice(''); setRecoveryStep('request'); }}>
+                Send another link
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
