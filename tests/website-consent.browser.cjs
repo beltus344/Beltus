@@ -42,7 +42,10 @@ async function run(engine, browser) {
     if (prefetch || /React error #418/.test(error.message)) existingWarnings.push(error.message);
     else errors.push(error.message);
   });
-  await page.route('https://www.google.com/maps**', async (route) => { mapRequests++; await route.fulfill({ body: 'Local map fixture' }); });
+  await page.route('https://www.google.com/maps**', async (route) => {
+    mapRequests++;
+    await route.fulfill({ contentType: 'text/html', body: '<p>Local map fixture</p>' });
+  });
   await page.context().route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname.replace('/api/v1', '');
@@ -94,6 +97,18 @@ async function run(engine, browser) {
   });
 
   const banner = page.getByRole('complementary', { name: 'Your cookie choices' });
+  const officeMap = page.locator('iframe[title="Beltus office location on Google Maps"]');
+  const checkOfficeMap = async (expectedRequests) => {
+    await officeMap.contentFrame().getByText('Local map fixture').waitFor();
+    assert.equal(mapRequests, expectedRequests);
+    assert.equal(await officeMap.getAttribute('referrerpolicy'), 'no-referrer');
+    assert.equal(await page.getByRole('button', { name: 'Load Google Maps' }).count(), 0);
+    assert.equal(await page.getByText(/Loading the map connects to Google/).count(), 0);
+    const embed = new URL(await officeMap.getAttribute('src'));
+    const directions = new URL(await page.getByRole('link', { name: /Open in Maps/ }).getAttribute('href'));
+    assert.equal(embed.searchParams.get('output'), 'embed');
+    assert.equal(embed.searchParams.get('q'), directions.searchParams.get('query'));
+  };
   const dialog = page.getByRole('dialog', { name: 'Cookie preferences' });
   const settings = page.getByRole('button', { name: 'Cookie settings', exact: true });
   const openSettings = async () => {
@@ -109,6 +124,7 @@ async function run(engine, browser) {
   try {
     await page.goto(base+'/contact', { waitUntil: 'domcontentloaded' });
     await banner.waitFor();
+    await checkOfficeMap(1);
     for (const [width, height] of [[320, 568], [568, 320], [768, 1024], [1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -116,7 +132,6 @@ async function run(engine, browser) {
       assert(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1);
     }
     assert.equal(views.length, 0);
-    assert.equal(mapRequests, 0);
     await banner.getByRole('button', { name: 'Reject Optional Cookies' }).tap();
     await banner.waitFor({ state: 'hidden' });
     assert.equal(stored.analytics, false);
@@ -125,6 +140,7 @@ async function run(engine, browser) {
       page.waitForResponse((response) => response.url().endsWith('/website/consent') && response.request().method() === 'GET'),
       page.reload({ waitUntil: 'domcontentloaded' }),
     ]);
+    await checkOfficeMap(2);
     await openSettings();
     assert.equal(await dialog.getByRole('checkbox', { name: /^Analytics\b/ }).isChecked(), false);
     await dialog.getByRole('checkbox', { name: /^Analytics\b/ }).check();
@@ -138,7 +154,7 @@ async function run(engine, browser) {
     assert.equal(stored.performance, false);
     assert(views.length >= 1);
     assert.equal(detailedViews.length, 0);
-    assert.equal(mapRequests, 0);
+    assert.equal(mapRequests, 2);
     await openSettings();
     await dialog.getByRole('button', { name: 'Withdraw optional consent' }).tap();
     await dialog.waitFor({ state: 'hidden' });
@@ -279,7 +295,7 @@ async function run(engine, browser) {
     await page.getByRole('button', { name: 'Refresh report' }).tap();
     await page.getByRole('alert').filter({ hasText: 'does not have permission' }).waitFor();
     assert.deepEqual(errors, []);
-    console.log(engine+' passed consent, withdrawal, map gating, and dashboard rendering.');
+    console.log(engine+' passed consent, withdrawal, automatic map loading, and dashboard rendering.');
     if (existingWarnings.length) console.log(engine+' reproduced '+existingWarnings.length+' baseline public-page hydration or prefetch warnings.');
   } finally {
     await browser.close();

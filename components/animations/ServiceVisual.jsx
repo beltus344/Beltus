@@ -107,10 +107,10 @@ export default function ServiceVisual({ kind = 'web', theme = 'light', className
                 r={n.r}
                 fill="#E8834E"
                 fillOpacity="0.1"
-                animate={reduce ? {} : { r: [n.r, n.r * 1.25, n.r] }}
+                animate={reduce ? {} : { scale: [1, 1.25, 1] }}
                 transition={{ duration: 3 + i * 0.4, repeat: Infinity, ease: 'easeInOut' }}
               />
-              <circle cx={n.x} cy={n.y} r={2.4} fill={i === 0 ? '#E8834E' : '#E8834E'} />
+              <circle cx={n.x} cy={n.y} r={2.4} fill="#E8834E" />
             </g>
           ))}
           <motion.path

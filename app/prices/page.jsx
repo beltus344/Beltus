@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import pricing from './prices.module.css';
 import {
-  ArrowRight, BadgeCheck, Building2, Check, CreditCard, Gift, Globe2, Megaphone,
+  ArrowRight, BadgeCheck, Building2, Check, ChevronRight, CreditCard, Gift, Globe2, Megaphone,
   Search, ShieldCheck, ShoppingBag, Sparkles, Target,
 } from 'lucide-react';
-import PageHero from '@/components/sections/PageHero';
-import SectionHeading from '@/components/sections/SectionHeading';
+import { CategoryIndex, PlanDetails, PriceCatalogue } from './PriceControls';
+import PricingIllustration from './PricingIllustration';
+import styles from '@/components/sections/PublicHero.module.css';
 import Reveal from '@/components/animations/Reveal';
 import CtaBand from '@/components/sections/CtaBand';
 import JsonLd from '@/components/seo/JsonLd';
@@ -20,11 +22,11 @@ export const metadata = buildMetadata({
 
 const priceSections = [
   { id: 'websites', label: 'Websites', icon: Globe2, eyebrow: 'Web design & development', title: 'Website Development Packages', description: 'Responsive websites built around your business.' },
-  { id: 'ecommerce', label: 'E-Commerce', icon: ShoppingBag, eyebrow: 'Online stores', title: 'E-Commerce Packages', description: 'Choose the store size and commerce tools that match your next stage of growth.', columns: 2 },
+  { id: 'ecommerce', label: 'E-Commerce', icon: ShoppingBag, eyebrow: 'Online stores', title: 'E-Commerce Packages', description: 'Choose the store size and commerce tools that match your next stage of growth.' },
   { id: 'seo', label: 'SEO', icon: Search, eyebrow: 'Search visibility', title: 'SEO Packages', description: 'Compare search programmes and their minimum engagement periods.' },
   { id: 'marketing', label: 'Digital Marketing', icon: Megaphone, eyebrow: 'Brand & campaigns', title: 'Digital Marketing Packages', description: 'Social media management, creative production and paid campaign support, scoped by plan.' },
   { id: 'leads', label: 'Lead Generation', icon: Target, eyebrow: 'Enquiry growth', title: 'Lead Generation Packages', description: 'Compare packages for landing pages, campaigns and tracking.' },
-  { id: 'amc', label: 'AMC & Support', icon: ShieldCheck, eyebrow: 'Care after launch', title: 'AMC & Support Plans', description: 'Annual maintenance options for websites, stores and business software.', columns: 4 },
+  { id: 'amc', label: 'AMC & Support', icon: ShieldCheck, eyebrow: 'Care after launch', title: 'AMC & Support Plans', description: 'Annual maintenance options for websites, stores and business software.' },
 ];
 
 const softwareSection = {
@@ -70,47 +72,56 @@ export default async function PricesPage() {
     sections.push({ id: `category-${encodeURIComponent(category)}`, label: category, title: category, icon: Building2, plans });
   }
   const visibleSections = sections.filter(({ plans, groups }) => plans?.length || groups?.length);
-  const categoryLinks = [...visibleSections.map(({ id, label }) => [id, label]), ['terms', 'Payment & Offers']];
+  const categoryLinks = visibleSections.map(({ id, label, icon: Icon, plans, groups }) => ({
+    id, label, icon: <Icon size={16} aria-hidden="true" />,
+    count: plans?.length ?? groups.reduce((sum, group) => sum + group.plans.length, 0),
+  }));
+  categoryLinks.push({ id: 'terms', label: 'Payment & Offers', icon: <Gift size={16} aria-hidden="true" /> });
 
   return <>
     <JsonLd data={[breadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Prices', path: '/prices' }])]} />
 
-    <PageHero
-      eyebrow="Prices & packages"
-      title="Our Pricing & Packages"
-      description="Choose the right solution to grow your business. Explore clear starting prices for digital services, websites, software and ongoing support."
-      breadcrumbs={[{ name: 'Prices', path: '/prices', current: true }]}
-      size="lg"
-    >
-      <p className="mt-4 max-w-2xl text-[13.5px] leading-relaxed text-mist-300">
-        From a focused website launch to long-term growth and custom business software, compare the package details below and choose the level that fits your goals.
-      </p>
-      <div className="mt-7 flex flex-wrap gap-2">
-        {categoryLinks.map(([id, label]) => <a key={id} href={`#${encodeURIComponent(id)}`} className="rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-2 text-[11.5px] font-medium text-mist-200 transition-colors hover:border-white/30 hover:bg-white/[0.08] hover:text-white">{label}</a>)}
-      </div>
-    </PageHero>
-
-    {visibleSections.length === 0 && <section className="section bg-white">
-      <div className="container-x">
-        <p className="text-mist-500">{packages ? 'No packages are currently listed.' : 'Package prices are temporarily unavailable.'}</p>
-      </div>
-    </section>}
-
-    {visibleSections.map(({ id, plans, groups, columns, ...heading }, index) => (
-      <section key={id} id={id} className={`section scroll-mt-24 ${index % 2 ? 'bg-mist-50' : 'bg-white'}`}>
-        <div className="container-x">
-          <PriceSectionHeading {...heading} />
-          {groups ? <div className="space-y-14">
-            {groups.map((group) => <div key={group.title}>
-              <h3 className="mb-7 font-display text-2xl font-semibold tracking-tight text-ink-900">{group.title}</h3>
-              <PriceGrid plans={group.plans} columns={2} />
-            </div>)}
-          </div> : <PriceGrid plans={plans} columns={columns} compact={columns === 4} />}
+    <section className={styles.hero} data-page="prices" aria-labelledby="public-heading">
+      <div className={`container-x ${pricing.masthead}`}>
+        <div>
+          <nav className={styles.crumb} aria-label="Breadcrumb">
+            <Link href="/">Home</Link>
+            <span aria-current="page"><ChevronRight size={14} aria-hidden="true" />Prices</span>
+          </nav>
+          <h1 id="public-heading" className={styles.title}>Our Pricing &amp; <span>Packages</span></h1>
+          <div className={pricing.intro}>
+            <p>Choose the right solution to grow your business. Explore clear starting prices for digital services, websites, software and ongoing support.</p>
+            <p>From a focused website launch to long-term growth and custom business software, compare the package details below and choose the level that fits your goals.</p>
+          </div>
         </div>
-      </section>
-    ))}
+        <PricingIllustration />
+      </div>
+    </section>
 
-    <section id="terms" className="section scroll-mt-24 bg-ink-950 text-white">
+    <PriceCatalogue>
+      <BackgroundPaths />
+      <div className={`container-x ${pricing.layout}`}>
+        <CategoryIndex items={categoryLinks} label="Prices & packages" />
+        <div>
+          {visibleSections.length === 0 && <p className="py-8 text-mist-500">
+            {packages ? 'No packages are currently listed.' : 'Package prices are temporarily unavailable.'}
+          </p>}
+          {visibleSections.map(({ id, plans, groups, ...heading }) => (
+            <section key={id} id={id} className={pricing.section}>
+              <PriceSectionHeading {...heading} />
+              {groups ? groups.map((group) => (
+                <div className={pricing.group} key={group.title}>
+                  <h3>{group.title}</h3>
+                  <PriceGrid plans={group.plans} grouped />
+                </div>
+              )) : <PriceGrid plans={plans} />}
+            </section>
+          ))}
+        </div>
+      </div>
+    </PriceCatalogue>
+
+    <section id="terms" className={`section ${pricing.terms} bg-ink-950 text-white`}>
       <div className="container-x">
         <div className="grid gap-10 lg:grid-cols-[1fr_1.1fr]">
           <Reveal>
@@ -143,48 +154,98 @@ export default async function PricesPage() {
 }
 
 function PriceSectionHeading({ icon: Icon, eyebrow, title, description }) {
-  return <div className="mb-10 flex flex-col gap-4 sm:mb-12 sm:flex-row sm:items-end sm:justify-between">
-    <div className="max-w-2xl">
-      {eyebrow && <span className="inline-flex items-center gap-2 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-electric-700"><Icon size={14} />{eyebrow}</span>}
-      <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-ink-900 sm:text-[2.5rem]">{title}</h2>
-      {description && <p className="mt-3 max-w-xl text-[13.5px] leading-relaxed text-mist-500">{description}</p>}
+  return <div className={pricing.heading}>
+    <div>
+      {eyebrow && <span><Icon size={14} aria-hidden="true" />{eyebrow}</span>}
+      <h2>{title}</h2>
+      {description && <p>{description}</p>}
     </div>
-    <Link href="/contact" className="inline-flex w-fit items-center gap-2 text-[12.5px] font-semibold text-ink-800 transition-colors hover:text-electric-700">Talk to our team <ArrowRight size={15} /></Link>
+    <Link href="/contact">Talk to our team <ArrowRight size={14} aria-hidden="true" /></Link>
   </div>;
 }
 
-function PriceGrid({ plans, columns = 3, compact = false }) {
-  const columnClass = columns === 4 ? 'sm:grid-cols-2 xl:grid-cols-4' : columns === 2 ? 'md:grid-cols-2' : 'md:grid-cols-2 xl:grid-cols-3';
-  return <div className={`grid items-stretch gap-4 sm:gap-5 ${columnClass}`}>
-    {plans.map((plan) => <PriceCard key={plan._id} plan={plan} compact={compact} />)}
+function PriceGrid({ plans, grouped }) {
+  return <div className={pricing.grid} data-count={plans.length}>
+    {plans.map((plan) => <PriceCard key={plan._id} plan={plan} Heading={grouped ? 'h4' : 'h3'} />)}
   </div>;
 }
 
-function PriceCard({ plan, compact }) {
-  return <article className={`group relative flex h-full flex-col rounded-3xl border bg-white p-5 shadow-[0_22px_55px_-42px_rgba(6,12,28,0.35)] transition-all duration-300 hover:-translate-y-1 hover:border-electric-500/35 hover:shadow-[0_35px_70px_-45px_rgba(6,12,28,0.35)] sm:p-6 ${plan.badge ? 'border-electric-500/25 ring-1 ring-electric-500/10' : 'border-ink-900/[0.08]'}`}>
-    {plan.badge && <span className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-electric-50 px-2.5 py-1 text-[9px] font-bold uppercase tracking-[0.09em] text-electric-700 ring-1 ring-inset ring-electric-500/15"><BadgeCheck size={11} />{plan.badge}</span>}
-    <div className={plan.badge ? 'pr-24' : ''}>
-      <h3 className="font-display text-[17px] font-semibold leading-snug text-ink-900">{plan.name}</h3>
-      <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.12em] text-mist-400">{plan.priceType}</p>
-      <p className={`mt-1 font-display font-semibold tracking-tight text-ink-950 ${plan.price.length > 22 ? 'text-[18px] leading-snug' : 'text-[27px]'}`}>{plan.price}</p>
+// Adapted from Kokonut UI's Background Paths on 21st.dev.
+// One set of curves serves every card, with a smaller sweep that leaves the price clear.
+function BackgroundPaths() {
+  return <svg width="0" height="0" className="absolute" aria-hidden="true" focusable="false">
+    <g id="price-paths">
+      {Array.from({ length: 17 }, (_, i) => (
+        <path key={i} pathLength="1" strokeWidth={0.8 + i * 0.035}
+          d={`M${30 + i * 9} 168
+            C${95 + i * 8} ${96 + i * 4} ${190 + i * 3} ${170 - i * 1.5} ${239 + i * 2.5} ${86 + i * 2.5}
+            S${305 + i * 2} ${30 + i * 5.5} 374 ${-25 + i * 7}`} />
+      ))}
+    </g>
+  </svg>;
+}
+
+function FeatureList({ items }) {
+  if (!items?.length) return null;
+  return <ul className={pricing.features}>
+    {items.map((feature, i) => <li key={i}><Check size={14} aria-hidden="true" /><span>{feature}</span></li>)}
+  </ul>;
+}
+
+function PriceCard({ plan, Heading }) {
+  const timing = [
+    ['Delivery:', plan.delivery],
+    ['Completion Time:', plan.completionTime],
+    ['Minimum Duration:', plan.minimumDuration],
+    ['Support:', plan.support],
+  ].filter(([, value]) => value);
+  const facts = [
+    ...timing,
+    ['Suitable for:', plan.suitableFor],
+    ['Reporting:', plan.reporting],
+  ].filter(([, value]) => value);
+  const features = plan.features || [];
+  const preview = features.slice(0, timing.length >= 3 ? 3 : timing.length === 2 ? 4 : 5);
+  const price = <p className={pricing.price} data-long={String(plan.price).length > 22 || undefined}>{plan.price}</p>;
+  const badge = plan.badge && <span className={pricing.badge}><BadgeCheck size={14} aria-hidden="true" />{plan.badge}</span>;
+  const start = <Link href="/contact" className={pricing.cta}>Get Started <ArrowRight size={14} aria-hidden="true" /></Link>;
+
+  return <article className={pricing.card} data-highlight={plan.badge ? 'yes' : undefined}>
+    <div className={pricing.plan}>
+      <svg className={pricing.paths} viewBox="0 0 320 146" preserveAspectRatio="none" fill="none"
+        stroke="currentColor" aria-hidden="true" focusable="false">
+        <use href="#price-paths" />
+        <use href="#price-paths" className={pricing.trace} />
+      </svg>
+      <div className={pricing.kicker}><span>{plan.priceType}</span>{badge}</div>
+      <Heading>{plan.name}</Heading>
+      {price}
     </div>
-
-    <div className="mt-4 space-y-2 border-y border-ink-900/[0.07] py-3 text-[11.5px] text-mist-500">
-      {plan.delivery && <p><span className="font-semibold text-ink-800">Delivery:</span> {plan.delivery}</p>}
-      {plan.completionTime && <p><span className="font-semibold text-ink-800">Completion Time:</span> {plan.completionTime}</p>}
-      {plan.minimumDuration && <p><span className="font-semibold text-ink-800">Minimum Duration:</span> {plan.minimumDuration}</p>}
-      {plan.suitableFor && <p><span className="font-semibold text-ink-800">Suitable for:</span> {plan.suitableFor}</p>}
-      {plan.support && <p><span className="font-semibold text-ink-800">Support:</span> {plan.support}</p>}
+    <div className={pricing.preview}>
+      {timing.length > 0 && <dl className={pricing.timing}>
+        {timing.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>}
+      <FeatureList items={preview} />
+      {!preview.length && !timing.length && <p>{plan.suitableFor || plan.note || plan.reporting}</p>}
     </div>
-
-    {plan.note && <p className="mt-3 rounded-xl bg-electric-50 px-3 py-2 text-[11px] font-medium leading-relaxed text-electric-800">{plan.note}</p>}
-    <ul className={`mt-5 space-y-2.5 ${compact ? 'mb-5' : 'mb-6'}`}>
-      {plan.features.map((feature) => <li key={feature} className="flex items-start gap-2.5 text-[12px] leading-relaxed text-ink-900/75"><Check size={15} className="mt-0.5 shrink-0 text-electric-600" /><span>{feature}</span></li>)}
-    </ul>
-
-    {plan.reporting && <p className="mb-4 rounded-xl bg-mist-50 px-3 py-2.5 text-[11px] text-mist-500"><span className="font-semibold text-ink-800">Reporting:</span> {plan.reporting}</p>}
-    {plan.benefits?.length > 0 && <div className="mb-5 rounded-2xl bg-emerald-50/70 p-3.5"><p className="text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-800">Benefits</p><ul className="mt-2 space-y-1.5">{plan.benefits.map((benefit) => <li key={benefit} className="flex items-center gap-2 text-[11px] text-emerald-900/80"><Check size={12} />{benefit}</li>)}</ul></div>}
-
-    <Link href="/contact" className="mt-auto inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-ink-950 px-4 text-[12px] font-semibold text-white transition-colors duration-300 hover:bg-electric-600">Get Started <ArrowRight size={14} className="transition-transform group-hover:translate-x-0.5" /></Link>
+    <div className={pricing.actions}>
+      <PlanDetails name={plan.name} action={start}>
+        <div className={pricing.kicker}><span>{plan.priceType}</span>{badge}</div>
+        {price}
+        {facts.length > 0 && <dl className={pricing.facts}>
+          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>}
+        {plan.note && <p className={pricing.note}>{plan.note}</p>}
+        {features.length > 0 && <>
+          <h4>Features <span>{features.length}</span></h4>
+          <FeatureList items={features} />
+        </>}
+        {plan.benefits?.length > 0 && <>
+          <h4>Benefits</h4>
+          <FeatureList items={plan.benefits} />
+        </>}
+      </PlanDetails>
+      {start}
+    </div>
   </article>;
 }

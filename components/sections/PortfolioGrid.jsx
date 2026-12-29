@@ -1,7 +1,7 @@
 'use client';
 
+import styles from './Explorer.module.css';
 import { useMemo } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { useDispatch, useSelector } from 'react-redux';
 import { setFilter } from '@/redux/slices/portfolioSlice';
 import ProjectCard from '@/components/cards/ProjectCard';
@@ -17,9 +17,9 @@ export default function PortfolioGrid() {
   );
 
   return (
-    <section className="section bg-white pt-0">
+    <section className={styles.explorer}>
       <div className="container-x">
-        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter blueprints">
+        <div className={styles.filters} role="group" aria-label="Filter blueprints">
           {portfolioFilters.map((f) => {
             const isActive = activeFilter === f.id;
             const count = f.id === 'all' ? projects.length : projects.filter((p) => p.category === f.id).length;
@@ -27,17 +27,11 @@ export default function PortfolioGrid() {
               <button
                 key={f.id}
                 type="button"
-                role="tab"
-                aria-selected={isActive}
+                aria-pressed={isActive}
                 onClick={() => dispatch(setFilter(f.id))}
-                className={`rounded-full px-4 py-2 text-[12.5px] font-medium transition-all duration-300 ease-premium ${
-                  isActive
-                    ? 'bg-ink-950 text-white shadow-lift'
-                    : 'border border-ink-900/10 bg-white text-mist-500 hover:border-ink-900/25 hover:text-ink-900'
-                }`}
               >
                 {f.label}
-                <span className={`ml-1.5 text-[10.5px] ${isActive ? 'text-mist-400' : 'text-mist-300'}`}>
+                <span>
                   {count}
                 </span>
               </button>
@@ -45,12 +39,10 @@ export default function PortfolioGrid() {
           })}
         </div>
 
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <AnimatePresence mode="popLayout">
-            {filtered.map((project, i) => (
-              <ProjectCard key={project.slug} project={project} index={i} />
-            ))}
-          </AnimatePresence>
+        <div className={`mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 ${styles.projectGrid}`}>
+          {filtered.map((project, i) => (
+            <ProjectCard key={project.slug} project={project} index={i} />
+          ))}
         </div>
 
         {filtered.length === 0 ? (

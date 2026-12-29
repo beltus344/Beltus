@@ -1,6 +1,10 @@
-import PageHero from '@/components/sections/PageHero';
+import Link from 'next/link';
+import { ChevronRight } from 'lucide-react';
 import BlogExplorer from '@/components/blog/BlogExplorer';
+import BlogIllustration from '@/components/blog/BlogIllustration';
+import styles from '@/components/blog/Blog.module.css';
 import CtaBand from '@/components/sections/CtaBand';
+import hero from '@/components/sections/PublicHero.module.css';
 import JsonLd from '@/components/seo/JsonLd';
 import { baseUrl, buildMetadata, breadcrumbSchema } from '@/lib/seo';
 
@@ -29,13 +33,23 @@ export default function BlogPage() {
         ]}
       />
 
-      <PageHero
-        eyebrow="Insights"
-        title="Notes on building and growing digital products."
-        description="Evergreen, practical guidance on web performance, search visibility, campaign structure and custom software — no fluff, no invented statistics."
-        breadcrumbs={[{ name: 'Blog', path: '/blog', current: true }]}
-        size="lg"
-      />
+      <header className={hero.hero}>
+        <div className={`container-x ${styles.masthead}`}>
+          <div className={styles.copy}>
+            <div className={styles.kicker}>
+              <nav aria-label="Breadcrumb">
+                <Link href="/">Home</Link>
+                <ChevronRight size={14} aria-hidden="true" />
+                <span aria-current="page">Blog</span>
+              </nav>
+              <span>Insights</span>
+            </div>
+            <h1 className={hero.title}>Notes on building and growing <span>digital products.</span></h1>
+            <p className={styles.intro}>Evergreen, practical guidance on web performance, search visibility, campaign structure and custom software — no fluff, no invented statistics.</p>
+          </div>
+          <BlogIllustration />
+        </div>
+      </header>
 
       <BlogExplorer />
       <CtaBand

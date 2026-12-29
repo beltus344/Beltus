@@ -23,7 +23,7 @@ Existing buckets and visitor grants keep their stored expiry when retention sett
 
 The Accept All rate divides recorded Accept All decisions by the recorded Accept All, Reject Optional, and Customize decisions. The overall category rates include withdrawals in their denominator. The separately reported Accept All decisions that included Visitor Analytics and the grant, decline, and withdrawal counters keep older standard-only choices distinct from detailed tracking consent.
 
-Browser Sentry is enabled only for public pages after performance consent and only where a browser DSN is configured. Transport and event filters stop optional uploads when this consent is withdrawn. The contact page map makes a Google request only after the separate Load Google Maps action. Check the Google and Sentry terms, processor arrangements, regional settings and retention before enabling these services in production. The marketing toggle records permission only. Beltus includes no advertising tag.
+Browser Sentry is enabled only for public pages after performance consent and only where a browser DSN is configured. Transport and event filters stop optional uploads when this consent is withdrawn. The Contact page loads the Google Maps iframe automatically, independently of the site's optional cookie settings. Check the Google and Sentry terms, processor arrangements, regional settings and retention before enabling these services in production. The marketing toggle records permission only. Beltus includes no advertising tag.
 
 ## Runtime configuration
 

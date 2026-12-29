@@ -1,8 +1,9 @@
+import Icon from '@/components/ui/Icon';
 import Link from 'next/link';
-import { ArrowRight, Compass, Layers, LineChart, Puzzle, Rocket } from 'lucide-react';
-import PageHero from '@/components/sections/PageHero';
+import { ArrowUpRight, LineChart, Puzzle, Rocket } from 'lucide-react';
+import PublicHero from '@/components/sections/PublicHero';
+import styles from '@/components/sections/PublicHero.module.css';
 import SectionHeading from '@/components/sections/SectionHeading';
-import Reveal from '@/components/animations/Reveal';
 import { StaggerGroup, StaggerItem } from '@/components/animations/StaggerGroup';
 import ServiceCard from '@/components/cards/ServiceCard';
 import Process from '@/components/sections/Process';
@@ -60,27 +61,26 @@ export default function ServicesPage() {
         ]}
       />
 
-      <PageHero
+      <PublicHero
         eyebrow="Services"
         title="Design, engineering and growth under one roof."
         description="Five practices that work as one system. Choose the piece you need now — or bring us the whole outcome and we will sequence it."
         breadcrumbs={[{ name: 'Services', path: '/services', current: true }]}
-        size="lg"
-      >
-        <div className="mt-8 flex flex-wrap gap-2">
-          {services.map((s) => (
-            <Link
-              key={s.slug}
-              href={`/services/${s.slug}`}
-              className="rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-[11.5px] font-medium text-mist-200 transition-colors hover:border-white/30 hover:text-white"
-            >
-              {s.shortTitle}
-            </Link>
-          ))}
-        </div>
-      </PageHero>
+        accentWords={3}
+        visual={
+          <nav className={styles.directory} aria-label="Services">
+            {services.map((s) => (
+              <Link key={s.slug} href={`/services/${s.slug}`}>
+                <span><Icon name={s.icon} size={20} /></span>
+                {s.shortTitle}
+                <ArrowUpRight size={19} aria-hidden="true" />
+              </Link>
+            ))}
+          </nav>
+        }
+      />
 
-      <section className="section bg-white">
+      <section className="section bg-white !pt-16 sm:!pt-20">
         <div className="container-x">
           <SectionHeading
             eyebrow="Core practices"
@@ -88,7 +88,7 @@ export default function ServicesPage() {
             description="Every service is documented with what is included, how the engagement runs and what you receive at the end."
             align="center"
           />
-          <StaggerGroup className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3" stagger={0.07}>
+          <StaggerGroup className={styles.serviceGrid} stagger={0.07} amount={0.035}>
             {services.map((service, index) => (
               <StaggerItem key={service.slug} className="h-full">
                 <ServiceCard service={service} index={index} />

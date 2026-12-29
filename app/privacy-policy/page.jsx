@@ -34,7 +34,7 @@ const sections = [
   {
     h: 'Third-party processors',
     p: [
-      'Where configured, form submissions may be delivered through an email or webhook provider, and newsletter addresses may be stored with an email marketing platform. These providers process the data on our instructions. The contact page connects to Google Maps only when you choose to load the map. Google processes that connection under its own policy. If you allow performance reporting, configured browser error and performance diagnostics are sent to Sentry. Server security and operational monitoring serve separate purposes.',
+      'Where configured, form submissions may be delivered through an email or webhook provider, and newsletter addresses may be stored with an email marketing platform. These providers process the data on our instructions. Opening the Contact page automatically connects your browser to Google Maps to show our office, regardless of your Beltus cookie settings. Google may use cookies under its own privacy policy. If you allow performance reporting, configured browser error and performance diagnostics are sent to Sentry. Server security and operational monitoring serve separate purposes.',
     ],
   },
   {

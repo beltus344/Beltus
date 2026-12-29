@@ -1,7 +1,9 @@
+import Kolkata from '@/components/sections/Kolkata';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowRight, ArrowUpRight, Compass, Flag, Rocket, Target } from 'lucide-react';
-import PageHero from '@/components/sections/PageHero';
+import PublicHero from '@/components/sections/PublicHero';
+import styles from '@/components/sections/PublicHero.module.css';
 import SectionHeading from '@/components/sections/SectionHeading';
 import Reveal from '@/components/animations/Reveal';
 import { StaggerGroup, StaggerItem } from '@/components/animations/StaggerGroup';
@@ -81,28 +83,29 @@ export default function AboutPage() {
         ]}
       />
 
-      <PageHero
+      <PublicHero
         eyebrow="About Beltus"
         title="We build the digital infrastructure your business grows into."
         description="Beltus is an IT solutions and digital transformation company based in Kolkata, West Bengal. We design, build and grow the websites, software and search presence that businesses rely on every day."
         breadcrumbs={[{ name: 'About', path: '/about', current: true }]}
-        size="lg"
+        accentWords={3}
+        visual={<Kolkata />}
       >
-        <div className="mt-8 flex flex-wrap gap-3">
-          <Link href="/contact" className="btn-primary group text-[13.5px]">
+        <div className={styles.actions}>
+          <Link href="/contact" className={styles.primary}>
             <span className="relative z-10 inline-flex items-center gap-2">
               Start a conversation
               <ArrowRight size={15} className="transition-transform group-hover:translate-x-1" />
             </span>
           </Link>
-          <Link href="/services" className="btn-ghost-dark text-[13.5px]">
+          <Link href="/services" className={styles.secondary}>
             See our services
           </Link>
         </div>
-      </PageHero>
+      </PublicHero>
 
       {/* Story */}
-      <section className="section relative overflow-hidden bg-white">
+      <section className="section relative overflow-hidden bg-white !pt-16 sm:!pt-20">
         <div
           className="pointer-events-none absolute inset-0 grid-lines-light opacity-60 [mask-image:radial-gradient(ellipse_at_20%_10%,#000_10%,transparent_65%)]"
           aria-hidden="true"

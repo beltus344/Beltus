@@ -1,4 +1,7 @@
-import PageHero from '@/components/sections/PageHero';
+import BlueprintPreview from '@/components/sections/BlueprintPreview';
+import { projects } from '@/data/projects';
+import PublicHero from '@/components/sections/PublicHero';
+import styles from '@/components/sections/PublicHero.module.css';
 import PortfolioGrid from '@/components/sections/PortfolioGrid';
 import SectionHeading from '@/components/sections/SectionHeading';
 import CtaBand from '@/components/sections/CtaBand';
@@ -31,21 +34,28 @@ export default function PortfolioPage() {
         ]}
       />
 
-      <PageHero
+      <PublicHero
         eyebrow="Our work"
         title="Solution blueprints — how we structure each engagement."
         description="We publish blueprints rather than invented case studies. Each one shows the modules, the data model and the decisions behind a type of product we build."
         breadcrumbs={[{ name: 'Portfolio', path: '/portfolio', current: true }]}
-        size="lg"
+        accentWords={2}
+        visual={
+          <BlueprintPreview projects={projects
+            .filter((p) => p.image)
+            .map(({ title, image, slug, categoryLabel }) => ({ title, image, slug, categoryLabel }))} />
+        }
       />
 
-      <section className="bg-white pb-2 pt-14">
+      <PortfolioGrid />
+
+      <section className={styles.principles}>
         <div className="container-x">
           <StaggerGroup className="grid gap-4 sm:grid-cols-3">
             {principles.map((p) => (
               <StaggerItem key={p.k}>
-                <div className="rounded-2xl border border-ink-900/[0.07] bg-mist-50/70 p-5">
-                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-electric-600">
+                <div className="border-l-2 border-electric-400 pl-4">
+                  <p className="text-[10.5px] font-semibold uppercase tracking-[0.16em] text-electric-800">
                     {p.k}
                   </p>
                   <p className="mt-2 text-[12.5px] leading-relaxed text-mist-500">{p.v}</p>
@@ -55,8 +65,6 @@ export default function PortfolioPage() {
           </StaggerGroup>
         </div>
       </section>
-
-      <PortfolioGrid />
 
       <section className="section bg-mist-50">
         <div className="container-x">

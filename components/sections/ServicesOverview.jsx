@@ -50,7 +50,7 @@ export default function ServicesOverview({ theme = 'light' }) {
           </Reveal>
         </div>
 
-        <StaggerGroup className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3" stagger={0.08}>
+        <StaggerGroup className="mt-12 grid gap-5 sm:grid-cols-2 lg:grid-cols-3" stagger={0.08} amount={0.035}>
           {services.map((service, index) => (
             <StaggerItem key={service.slug} className="h-full">
               <ServiceCard service={service} index={index} theme={theme} />

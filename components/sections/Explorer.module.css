@@ -1,0 +1,38 @@
+.explorer { padding-block: clamp(32px, 4vw, 62px) clamp(54px, 7vw, 104px); background: white; }
+.filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.filters button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
+  border: 1px solid #ded9d6;
+  border-radius: 50px;
+  color: #57504b;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  transition: background .25s, color .25s, border-color .25s, box-shadow .25s;
+}
+.filters button:hover { background: #fff6ef; border-color: #e9b99c; }
+.filters button[aria-pressed=true] {
+  background: #231b1a;
+  border-color: #231b1a;
+  color: white;
+}
+.filters button span { font-size: 12px; font-variant-numeric: tabular-nums; color: #7a6355; }
+.filters button[aria-pressed=true] span { color: #ffb488; }
+.projectGrid article > a { box-shadow: 0 14px 36px -23px #31170730; overflow-wrap: anywhere; }
+.projectGrid article > a:hover { box-shadow: 0 18px 50px -23px #31170740; }
+.projectGrid article > a:hover h3 { color: #aa461d; }
+.projectGrid img { aspect-ratio: 16 / 9; height: auto; }
+@media (max-width: 639px) {
+  .filters { gap: 6px; }
+  .filters button { padding-inline: 11px; font-size: 12px; gap: 7px; }
+}
