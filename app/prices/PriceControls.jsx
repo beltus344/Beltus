@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, Layers, Plus, X } from 'lucide-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, LayoutGrid, Layers, List, Plus, X } from 'lucide-react';
 import styles from './prices.module.css';
 
 export function PriceCatalogue({ children }) {
@@ -22,7 +22,31 @@ export function PriceCatalogue({ children }) {
 
 export function CategoryIndex({ items, label }) {
   const [active, setActive] = useState(items[0].id);
+  const [compact, setCompact] = useState(false);
   const links = useRef(null);
+  const anchor = useRef(null);
+  const category = items.find(({ id }) => id === active) ?? items[0];
+
+  function changeView(next) {
+    if (next === compact) return;
+    // Keep the package being read in place when the rows above it change height.
+    const nav = links.current.closest('nav');
+    const edge = nav.getBoundingClientRect().bottom;
+    for (const card of nav.parentElement.querySelectorAll('article')) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom - edge < Math.min(64, rect.height / 2)) continue;
+      if (rect.top < window.innerHeight) anchor.current = { card, top: Math.max(rect.top, edge + 8) };
+      break;
+    }
+    setCompact(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!anchor.current) return;
+    const { card, top } = anchor.current;
+    anchor.current = null;
+    window.scrollBy({ top: card.getBoundingClientRect().top - top, behavior: 'instant' });
+  }, [compact]);
 
   useEffect(() => {
     const sections = items.map(({ id }) => document.getElementById(id));
@@ -58,7 +82,7 @@ export function CategoryIndex({ items, label }) {
     }
   }, [active]);
 
-  return <nav className={styles.index} aria-label={label}>
+  return <nav className={styles.index} aria-label={label} data-compact={compact || undefined}>
     <span className={styles.indexTitle}>{label}</span>
     <div ref={links} className={styles.links}>
       {items.map(({ id, label: name, count, icon }) => (
@@ -69,6 +93,11 @@ export function CategoryIndex({ items, label }) {
     </div>
     <label className={styles.picker}>
       <Layers size={17} aria-hidden="true" />
+      <span className={styles.selection} aria-hidden="true" data-long={category.label.length > 17 || undefined}>
+        {category.icon}
+        <span>{category.label}</span>
+        {category.count != null && <small>{category.count}</small>}
+      </span>
       <select aria-label={label} value={active} onChange={(event) => {
         const id = event.target.value;
         const hash = `#${encodeURIComponent(id)}`;
@@ -81,6 +110,12 @@ export function CategoryIndex({ items, label }) {
       </select>
       <ChevronDown size={18} aria-hidden="true" />
     </label>
+    {items.length > 1 && <div className={styles.views} role="group" aria-label="Package view">
+      <button type="button" aria-pressed={!compact} aria-label="Show package cards" title="Cards"
+        onClick={() => changeView(false)}><LayoutGrid size={18} aria-hidden="true" /></button>
+      <button type="button" aria-pressed={compact} aria-label="Show price list" title="Price list"
+        onClick={() => changeView(true)}><List size={20} aria-hidden="true" /></button>
+    </div>}
   </nav>;
 }
 
@@ -95,7 +130,7 @@ export function PlanDetails({ name, children, action }) {
   return <>
     <button type="button" aria-haspopup="dialog" aria-label={`More details for ${name}`}
       className={styles.more} onClick={open}>
-      <Plus size={16} aria-hidden="true" />More details
+      <Plus size={16} aria-hidden="true" /><span>More details</span>
     </button>
     <dialog ref={ref} className={styles.dialog} aria-labelledby={title}
       onClick={(event) => { if (event.target === ref.current) ref.current.close(); }}>

@@ -150,7 +150,12 @@ export default async function PricesPage() {
     </section>
 
     <CtaBand title="Not sure which package fits?" description="Tell us what you want to achieve and we’ll help you compare the right options." primaryLabel="Request a Quote" />
+    <div className={pricing.contactBar}><ContactLink /></div>
   </>;
+}
+
+function ContactLink() {
+  return <Link href="/contact">Talk to our team <ArrowRight size={14} aria-hidden="true" /></Link>;
 }
 
 function PriceSectionHeading({ icon: Icon, eyebrow, title, description }) {
@@ -160,7 +165,7 @@ function PriceSectionHeading({ icon: Icon, eyebrow, title, description }) {
       <h2>{title}</h2>
       {description && <p>{description}</p>}
     </div>
-    <Link href="/contact">Talk to our team <ArrowRight size={14} aria-hidden="true" /></Link>
+    <ContactLink />
   </div>;
 }
 
@@ -194,19 +199,22 @@ function FeatureList({ items }) {
 
 function PriceCard({ plan, Heading }) {
   const timing = [
-    ['Delivery:', plan.delivery],
-    ['Completion Time:', plan.completionTime],
-    ['Minimum Duration:', plan.minimumDuration],
-    ['Support:', plan.support],
+    ['Delivery', plan.delivery],
+    ['Completion Time', plan.completionTime],
+    ['Minimum Duration', plan.minimumDuration],
+    ['Support', plan.support],
   ].filter(([, value]) => value);
   const facts = [
     ...timing,
-    ['Suitable for:', plan.suitableFor],
-    ['Reporting:', plan.reporting],
+    ['Suitable for', plan.suitableFor],
+    ['Reporting', plan.reporting],
   ].filter(([, value]) => value);
   const features = plan.features || [];
   const preview = features.slice(0, timing.length >= 3 ? 3 : timing.length === 2 ? 4 : 5);
-  const price = <p className={pricing.price} data-long={String(plan.price).length > 22 || undefined}>{plan.price}</p>;
+  const period = String(plan.price).match(/\/(month|year)$/i)?.[0];
+  const price = <p className={pricing.price} data-long={String(plan.price).length > 22 || undefined}>
+    {period ? <>{plan.price.slice(0, -period.length)}<span className={pricing.period}>{period}</span></> : plan.price}
+  </p>;
   const badge = plan.badge && <span className={pricing.badge}><BadgeCheck size={14} aria-hidden="true" />{plan.badge}</span>;
   const start = <Link href="/contact" className={pricing.cta}>Get Started <ArrowRight size={14} aria-hidden="true" /></Link>;
 
@@ -222,8 +230,8 @@ function PriceCard({ plan, Heading }) {
       {price}
     </div>
     <div className={pricing.preview}>
-      {timing.length > 0 && <dl className={pricing.timing}>
-        {timing.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {timing.length > 0 && <dl className={pricing.timing} data-count={timing.length}>
+        {timing.map(([label, value]) => <div key={label}><dt>{label}<span>:</span></dt><dd>{value}</dd></div>)}
       </dl>}
       <FeatureList items={preview} />
       {!preview.length && !timing.length && <p>{plan.suitableFor || plan.note || plan.reporting}</p>}
@@ -233,7 +241,7 @@ function PriceCard({ plan, Heading }) {
         <div className={pricing.kicker}><span>{plan.priceType}</span>{badge}</div>
         {price}
         {facts.length > 0 && <dl className={pricing.facts}>
-          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          {facts.map(([label, value]) => <div key={label}><dt>{label}:</dt><dd>{value}</dd></div>)}
         </dl>}
         {plan.note && <p className={pricing.note}>{plan.note}</p>}
         {features.length > 0 && <>
